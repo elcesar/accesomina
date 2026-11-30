@@ -96,6 +96,25 @@ test('CSV de vehículos y alojamientos mantiene API antigua y permite ida y vuel
     assert.equal(duplicateBody.issues[0].code, 'DUPLICATE_COLUMN')
     assert.deepEqual((await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'hoteles'])).rows[0].data, beforeDuplicate)
 
+    for (const type of ['vehiculos', 'hoteles']) {
+      const beforeMissing = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type])).rows[0].data
+      const orphan = [{ ...beforeMissing[0], minaIds: ['cliente-inexistente-qa'] }]
+      await fixture.db.query('UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type, JSON.stringify(orphan)])
+      for (const suffix of ['', '?version=2']) {
+        const response = await fetch(`${fixture.base}/api/data-transfer/export/${type}${suffix}`, { headers })
+        assert.equal(response.status, 409)
+        const raw = await response.text()
+        assert.equal(JSON.parse(raw).error, 'CSV_MISSING_CLIENT_REFERENCE')
+        assert.ok(!raw.includes('cliente-inexistente-qa'))
+        const unchanged = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type])).rows[0].data
+        assert.deepEqual(unchanged, orphan)
+      }
+      await fixture.db.query('UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type, JSON.stringify(beforeMissing)])
+    }
+
+    const clients = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'minas'])).rows[0].data
+    clients.push({ id: 'id;irrepresentable', nombre: 'Nombre, irrepresentable' })
+    await fixture.db.query('UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'minas', JSON.stringify(clients)])
     const unsafe = [{ id: 'hotel-unsafe', nombre: 'QA', ciudad: 'Santiago', minaIds: ['id;irrepresentable'] }]
     await fixture.db.query('UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'hoteles', JSON.stringify(unsafe)])
     const unsafeExport = await fetch(`${fixture.base}/api/data-transfer/export/hoteles?version=2`, { headers })

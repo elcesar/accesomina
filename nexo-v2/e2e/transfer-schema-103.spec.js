@@ -31,3 +31,22 @@ test('las descargas de vehículos y alojamientos usan columnas actuales y conser
     '/api/data-transfer/export/trabajadores', '/api/data-transfer/template/trabajadores',
   ])
 })
+
+test('si una relación histórica impide exportar, muestra un aviso claro sin descargar', async ({ page }) => {
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/data-transfer/export/hoteles') {
+      return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'CSV_MISSING_CLIENT_REFERENCE' }) })
+    }
+    const response = url.pathname === '/api/auth/me'
+      ? { user: { id: 'qa-admin', role: 'client_admin' }, tenant: { id: 'qa-tenant', name: 'Empresa QA' }, csrfToken: 'qa-csrf' }
+      : url.pathname === '/api/settings' ? { settings: {} }
+        : url.pathname === '/api/state' ? { state: {}, moduleVersions: {} } : {}
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(response) })
+  })
+  await page.goto('/app/transferencia')
+  await page.getByLabel('Contenido').selectOption('hoteles')
+  await page.getByRole('button', { name: 'Descargar archivo' }).click()
+  await expect(page.getByRole('alert')).toContainText('hay relaciones de clientes que necesitan revisión')
+  await expect(page.getByRole('button', { name: 'Descargar archivo' })).toBeEnabled()
+})

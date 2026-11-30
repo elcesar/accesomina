@@ -23,6 +23,12 @@ export function clientReferenceExporter(clients = []) {
   return ids => (ids || []).map(value => {
     const id = String(value)
     const client = byId.get(id)
+    if (!client) {
+      const error = new Error('No se puede exportar porque hay relaciones con clientes que ya no existen. Revisa las relaciones del módulo antes de volver a intentarlo.')
+      error.status = 409
+      error.code = 'CSV_MISSING_CLIENT_REFERENCE'
+      throw error
+    }
     const name = String(client?.nombre || '')
     const key = name.trim().toLowerCase()
     const collidesWithId = byId.has(name.trim()) && name.trim() !== id

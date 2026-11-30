@@ -111,6 +111,7 @@ export default function ImportarExportarPage() {
   const [file, setFile] = useState(null)
   const [mode, setMode] = useState('append')
   const [sending, setSending] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [message, setMessage] = useState('')
   const [messageKind, setMessageKind] = useState('')
   const [issues, setIssues] = useState([])
@@ -142,9 +143,36 @@ export default function ImportarExportarPage() {
     return () => window.cancelAnimationFrame(frame)
   }, [issues.length, reportRevision])
 
-  const exportData = () => {
+  const exportData = async () => {
     clearImportFeedback()
-    download(exportType === 'backup' ? '/export' : `/export/${exportType}${csvVersionSuffix(exportType)}`)
+    if (!['vehiculos', 'hoteles'].includes(exportType)) {
+      download(exportType === 'backup' ? '/export' : `/export/${exportType}`)
+      return
+    }
+    setExporting(true)
+    try {
+      const response = await fetch(`/api/data-transfer/export/${exportType}?version=2`, { credentials: 'same-origin' })
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        if (['CSV_MISSING_CLIENT_REFERENCE', 'CSV_UNSAFE_CLIENT_REFERENCE'].includes(result.error)) {
+          throw new Error('No se puede descargar este archivo porque hay relaciones de clientes que necesitan revisión. Revisa los clientes asociados en este módulo o contacta a soporte.')
+        }
+        throw new Error('No fue posible descargar el archivo. Inténtalo nuevamente.')
+      }
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${exportType}_${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+    } catch (error) {
+      setMessage(error.message || 'No fue posible descargar el archivo. Inténtalo nuevamente.')
+      setMessageKind('error')
+    } finally {
+      setExporting(false)
+    }
   }
 
   const importData = async () => {
@@ -258,7 +286,7 @@ export default function ImportarExportarPage() {
             </label>
 
             <div className="nk-transfer-panel-actions">
-              <button className="nk-button nk-button-primary" onClick={exportData}>
+              <button className="nk-button nk-button-primary" onClick={exportData} disabled={exporting}>
                 <IconDownload size={16}/> Descargar archivo
               </button>
             </div>
