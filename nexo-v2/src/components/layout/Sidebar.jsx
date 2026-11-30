@@ -136,6 +136,27 @@ const NEXO_ADMIN_NAV = {
   ],
 }
 
+// Titles use stable navigation labels rather than record names or tenant data.
+export function portalTitleForPath(pathname) {
+  const path = pathname.replace(/\/+$/, '') || '/'
+  const special = {
+    '/app/trabajadores/nuevo': 'Nueva persona',
+    '/app/clientes/nuevo': 'Nuevo cliente',
+    '/app/contratos/nuevo': 'Nuevo contrato',
+    '/app/servicios/nuevo': 'Nueva orden de servicio',
+  }
+  if (special[path]) return special[path]
+  const items = [...NAV, NEXO_ADMIN_NAV].flatMap(group => group.items)
+  const exact = items.find(item => item.to === path)
+  if (exact) return exact.label
+  const detail = path.match(/^\/app\/(trabajadores|clientes|contratos|servicios)\/[^/]+$/)
+  if (detail) return {
+    trabajadores: 'Ficha de persona', clientes: 'Ficha de cliente',
+    contratos: 'Ficha de contrato', servicios: 'Orden de servicio',
+  }[detail[1]]
+  return null
+}
+
 function NavItem({ to, icon: Icon, label, badge, exact, badgeCount }) {
   return (
     <NavLink
