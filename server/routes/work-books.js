@@ -7,7 +7,7 @@ import { allowRoles } from '../middleware.js';
 import { appendAudit } from '../audit.js';
 import { sanitizeJson } from '../validation.js';
 import { canTransitionWorkBookEntry, workBookFolio } from '../work-book.js';
-import { tenantIntegration, tenantOperationalTimeZone } from './settings.js';
+import { tenantIntegration, tenantOperationalTimeZone, tenantWorkBookSignatureIntegration } from './settings.js';
 
 export const workBooksRouter = Router();
 const editors = allowRoles('domian_admin', 'client_admin', 'rrhh', 'prevencion', 'acreditacion');
@@ -184,7 +184,7 @@ workBooksRouter.get('/entries/:id', async (req, res) => {
 
 workBooksRouter.post('/entries/:id/signature-requests', editors, async (req, res) => {
   const body = signatureRequestSchema.parse(req.body);
-  const signatureTenant = await tenantIntegration(req.auth.tenantId, 'signature');
+  const signatureTenant = await tenantWorkBookSignatureIntegration(req.auth.tenantId);
   const signature = resolvedIntegration(signatureTenant, config.integrations.signature);
   const initialStatus = signature.url ? 'enviando' : 'pendiente_configuracion';
   const context = await withTenant(req.auth.tenantId, async client => {

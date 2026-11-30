@@ -5,6 +5,7 @@ on:
     paths:
       - 'server/branding.js'
       - 'server/routes/settings.js'
+      - 'server/routes/work-books.js'
       - 'server/test/branding-issue-133.test.js'
       - 'nexo-v2/src/pages/ConfiguracionPage.jsx'
       - 'nexo-v2/src/services/api.js'
@@ -12,6 +13,7 @@ on:
       - 'nexo-v2/src/components/layout/Header.jsx'
       - 'nexo-v2/src/styles/configuracion.css'
       - 'nexo-v2/e2e/qa-issue-133-d068-commercial.spec.js'
+      - 'nexo-v2/e2e/qa-config-d068.spec.js'
       - '.github/workflows/qa-issue-133-d068.yml'
   workflow_dispatch:
 
@@ -40,6 +42,9 @@ jobs:
       - name: Build UI
         working-directory: nexo-v2
         run: pnpm run build
+      - name: Install Chromium
+        working-directory: nexo-v2
+        run: pnpm exec playwright install --with-deps chromium
       - name: D-068 regressions
         working-directory: nexo-v2
-        run: pnpm exec playwright test e2e/qa-issue-133-d068-commercial.spec.js --workers=1
+        run: pnpm exec playwright test e2e/qa-issue-133-d068-commercial.spec.js e2e/qa-config-d068.spec.js --workers=1

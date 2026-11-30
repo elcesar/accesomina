@@ -46,8 +46,15 @@ test('backend rejects pending integration changes before accessing credentials',
  }
 })
 
-test('historical signature integration remains available for the separate Libro de Obra flow', async () => {
- const {tenantIntegration} = await import('../routes/settings.js')
- // This method must not short-circuit established credentials to an inactive stub.
- assert.ok(!tenantIntegration.toString().includes('INACTIVE_INTEGRATIONS.has(provider)'))
+test('historical workbook signature remains tenant-isolated while inactive integrations stay disabled', async () => {
+ const {tenantIntegration,readWorkBookSignatureIntegration}=await import('../routes/settings.js')
+ const {PGlite}=await import('@electric-sql/pglite');const db=new PGlite()
+ try {
+  await db.exec('CREATE TABLE tenant_integrations (tenant_id text,provider text,enabled boolean,public_config jsonb,encrypted_secret text)')
+  await db.query('INSERT INTO tenant_integrations VALUES ($1,$2,true,$3,NULL),($1,$4,true,$5,NULL)', ['tenant-a','signature',JSON.stringify({url:'https://signature.example'}),'whatsapp',JSON.stringify({url:'https://whatsapp.example'})])
+  assert.deepEqual(await readWorkBookSignatureIntegration(db,'tenant-a'),{enabled:true,publicConfig:{url:'https://signature.example'},secret:{}})
+  assert.equal(await readWorkBookSignatureIntegration(db,'tenant-b'),null)
+  for(const provider of ['signature','whatsapp'])assert.deepEqual(await tenantIntegration('tenant-a',provider),{enabled:false,available:false,publicConfig:{},secret:{}})
+  assert.equal((await db.query('SELECT count(*)::int AS count FROM tenant_integrations')).rows[0].count,2)
+ } finally { await db.close() }
 })

@@ -5,8 +5,6 @@ export function normalizeBranding(input = {}) {
   return branding
 }
 export function validLogoObject(file) {return Boolean(file&&!file.deleted_at&&file.malware_status==='clean'&&['image/png','image/jpeg'].includes(file.content_type)&&Number(file.byte_size)>0&&Number(file.byte_size)<=2*1024*1024)}
-// Las integraciones pendientes no admiten ediciones nuevas en Configuración.
-// No se anulan credenciales históricas: Libro de Obra conserva su flujo de firma.
 export const INACTIVE_INTEGRATIONS = new Set(['whatsapp','signature'])
 export async function tenantLogoObject(client,tenantId,fileId) {
  if(!fileId)return null
