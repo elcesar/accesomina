@@ -14,6 +14,7 @@ import { sanitizeJson, validateTenantState } from '../validation.js';
 import { assertModuleAccess, filterAccessibleModules } from '../module-access.js';
 import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS, opportunityRows, opportunityFields } from '../../shared/opportunity-domain.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
+import { csvExportShape, csvFormatVersion, normalizeCsvAliases, remapDiagnosticColumns } from '../transfer-schema.js';
 import { assertSubscriptionWorkerCapacity } from '../subscriptions.js';
 import {
   canonicalWorkerAfp,
@@ -80,12 +81,12 @@ function splitRefs(rows,value){return String(value||'').split(/[;,]/).map(x=>res
 async function moduleRows(client,tenantId,lock=false){const result=await client.query(`SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 ${lock?'FOR UPDATE':''}`,[tenantId]);return result.rows;}
 const aggregate=rows=>Object.fromEntries(rows.map(x=>[x.module_key,x.data]));
 const importValidationResponse=allIssues=>({error:'IMPORT_VALIDATION_FAILED',persisted:false,...boundedImportIssues(allIssues)});
-const sendImportValidation=(res,issues)=>res.status(400).json(importValidationResponse(issues));
+const sendImportValidation=(res,issues,columnNames={})=>res.status(400).json(remapDiagnosticColumns(importValidationResponse(issues),columnNames));
 export function csvRows(type,state){const rows=type==='oportunidades'?opportunityRows(state).map(opportunityFields):state[definitions[type].module]||[],ref=(list,id)=>(list||[]).find(x=>String(x.id)===String(id))?.nombre||id||'';if(type==='trabajadores')return rows.map(x=>({nombre:x.nombre,rut:x.rut,nacimiento:x.nacimiento||'',telefono:x.tel,email:x.email,region:x.region||'',comuna:x.ciudad||'',tipo:x.employmentProfile||x.tipo||'',cargo:x.cargo,rol:x.rol,especialidad:x.especialidad,afp:x.afp,salud:x.salud}));if(type==='minas')return rows.map(x=>({nombre:x.nombre,mandante:x.mandante,region:x.region,altura:x.altura,sistema:x.sistema,contacto:x.contacto}));if(type==='contratos')return rows.map(x=>({nombre:x.nombre,numero:x.numero,minera:ref(state.minas,x.minaId),tipo:x.tipo,inicio:x.inicio,termino:x.termino,estado:x.estado,alcance:x.alcance}));if(type==='mantenciones')return rows.map(x=>({nombre:x.nombre,minera:ref(state.minas,x.minaId),contrato:ref(state.contratos,x.contratoId),tipo:x.tipo,area:x.area,inicio:x.inicio,termino:x.termino,personal_requerido:x.personalReq,estado:x.estado}));if(type==='vehiculos')return rows.map(x=>({tipo:x.tipo,nombre:x.nombre,patente:x.patente,serie:x.serie,propiedad:x.propiedad,vencimiento_arriendo:x.arriendoVence||x.arriendoFin||x.arrendadoHasta||'',operador:ref(state.trabajadores,x.operadorId),mineras:(x.minaIds||[]).map(id=>ref(state.minas,id)).join(';'),permiso_circulacion:x.permisoCirculacion,revision_tecnica:x.revisionTecnica,seguro:x.seguro,autorizacion_minera:x.autorizacionMinera,certificacion:x.certificacion,estado:x.estado}));if(type==='hoteles')return rows.map(x=>({nombre:x.nombre,direccion:x.direccion,ciudad:x.ciudad,contacto:x.contacto,telefono:x.telefono,email:x.email,piezas:x.piezas,camas_por_pieza:x.camasPorPieza,mineras:(x.minaIds||[]).map(id=>ref(state.minas,id)).join(';')}));if(type==='turnos')return rows.map(x=>({trabajador:ref(state.trabajadores,x.trabId),proyecto:ref(state.mantenciones,x.mantId),fecha:x.fecha,regimen:x.regimen,turno:x.turno,ingreso:x.ingreso,salida:x.salida,horas:x.hh,asistencia:x.asistencia}));if(type==='credenciales')return rows.map(x=>({trabajador:ref(state.trabajadores,x.trabId),minera:ref(state.minas,x.minaId),tipo:x.tipo,numero:x.numero,emision:x.emision,vence:x.vence,zona:x.zona,campamento:x.campamento,estado:x.estado}));if(type==='subcontratos')return rows.map(x=>({razon_social:x.razon,rut:x.rut,contrato:ref(state.contratos,x.contratoId),responsable:x.responsable,servicios:x.servicios,estado:x.estado,f30:x.f30,f301:x.f301,cotizaciones:x.cotizaciones,observacion:x.observacion}));if(type==='epp')return rows.map(x=>({trabajador:ref(state.trabajadores,x.workerId),proyecto:ref(state.mantenciones,x.mantId),epp_id:x.itemId,epp:x.itemName,cantidad:x.qty,talla:x.size,condicion:x.condition,estado_entrega:x.deliveryStatus,fecha_entrega:x.deliveredAt,proxima_reposicion:x.nextReplacement,lote_serie:x.lotSerial,observacion:x.notes}));if(type==='oportunidades')return rows.map(x=>({tipo:x.type,empresa:x.company,rut:x.rut,servicio:x.service,contacto:x.contact,cargo:x.role,email:x.email,telefono:x.phone,etapa:x.stage,monto:x.amount,moneda:x.currency,probabilidad:x.probability,cierre_estimado:x.expectedClose,proxima_gestion:x.nextAction,responsable:x.owner,cliente:ref(state.minas,x.clientId),contrato:ref(state.contratos,x.contractId),notas:x.notes}));return rows.map(x=>({entidad_tipo:x.entityType,entidad:x.entityId,tipo_documento:x.documentType,numero:x.documentNumber,emisor:x.issuer,emision:x.issuedAt,vencimiento:x.expiresAt,estado:x.status,observacion:x.observations}));}
 
 dataTransferRouter.get('/export',async(req,res)=>{const payload=await withTenant(req.auth.tenantId,async client=>{const rows=await moduleRows(client,req.auth.tenantId),settings=(await client.query('SELECT branding,modules,alerts,catalogs FROM tenant_settings WHERE tenant_id=$1',[req.auth.tenantId])).rows[0]||{};return{format:BACKUP_FORMAT,version:2,exportedAt:new Date().toISOString(),tenant:{id:req.auth.tenantId,name:req.auth.companyName,rut:req.auth.rut},modules:filterAccessibleModules(req.auth,aggregate(rows)),settings};});res.set({'Content-Type':'application/json','Content-Disposition':`attachment; filename="nexo_klar_${new Date().toISOString().slice(0,10)}.json"`}).send(JSON.stringify(payload,null,2));});
-dataTransferRouter.get('/export/:type',async(req,res)=>{const def=definitions[req.params.type];if(!def)return res.status(404).json({error:'UNKNOWN_IMPORT_TYPE'});assertModuleAccess(req.auth,def.module);const state=await withTenant(req.auth.tenantId,async client=>aggregate(await moduleRows(client,req.auth.tenantId)));const csv=Papa.unparse({fields:def.headers,data:csvRows(req.params.type,state)},{header:true});res.set({'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="${req.params.type}_${new Date().toISOString().slice(0,10)}.csv"`}).send(`\uFEFF${csv}`);});
-dataTransferRouter.get('/template/:type',(req,res)=>{const def=definitions[req.params.type];if(!def)return res.status(404).json({error:'UNKNOWN_IMPORT_TYPE'});res.set({'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="plantilla_${req.params.type}.csv"`}).send(`\uFEFF${Papa.unparse([Object.fromEntries(def.headers.map(h=>[h,'']))],{columns:def.headers,header:true})}`);});
+dataTransferRouter.get('/export/:type',async(req,res)=>{const def=definitions[req.params.type];if(!def)return res.status(404).json({error:'UNKNOWN_IMPORT_TYPE'});const version=csvFormatVersion(req.query.version);if(!version)return res.status(400).json({error:'INVALID_CSV_VERSION'});assertModuleAccess(req.auth,def.module);const state=await withTenant(req.auth.tenantId,async client=>aggregate(await moduleRows(client,req.auth.tenantId)));const csv=Papa.unparse(csvExportShape(req.params.type,def.headers,csvRows(req.params.type,state),version),{header:true});res.set({'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="${req.params.type}_${new Date().toISOString().slice(0,10)}.csv"`}).send(`\uFEFF${csv}`);});
+dataTransferRouter.get('/template/:type',(req,res)=>{const def=definitions[req.params.type];if(!def)return res.status(404).json({error:'UNKNOWN_IMPORT_TYPE'});const version=csvFormatVersion(req.query.version);if(!version)return res.status(400).json({error:'INVALID_CSV_VERSION'});const fields=csvExportShape(req.params.type,def.headers,[],version).fields;res.set({'Content-Type':'text/csv; charset=utf-8','Content-Disposition':`attachment; filename="plantilla_${req.params.type}.csv"`}).send(`\uFEFF${Papa.unparse([Object.fromEntries(fields.map(h=>[h,'']))],{columns:fields,header:true})}`);});
 
 dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
   const type=req.params.type,mode=type==='backup'||req.body.mode==='replace'?'replace':'append';
@@ -95,7 +96,7 @@ dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
     if(!def)return res.status(404).json({error:'UNKNOWN_IMPORT_TYPE'});
     assertModuleAccess(req.auth,def.module);
   }
-  let importModules={},importSettings=null,rowCount=0,importDiagnostics=null;
+  let importModules={},importSettings=null,rowCount=0,importDiagnostics=null,importColumns={};
   if(type==='backup'){
     let parsed;
     try{parsed=JSON.parse(req.file.buffer.toString('utf8'));}catch{return res.status(400).json({error:'INVALID_JSON'});}
@@ -116,10 +117,13 @@ dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
     if(importDiagnostics.totalIssues)return sendImportValidation(res,importDiagnostics);
     if(!parsed.data.length)return sendImportValidation(res,[{row:1,column:'archivo',value:'',code:'EMPTY_CSV',message:'El archivo no contiene registros para importar.',suggestion:'Agrega al menos una fila debajo de la cabecera de la plantilla.'}]);
     if(parsed.data.length>10000)return res.status(413).json({error:'TOO_MANY_ROWS',persisted:false});
-    csvFileIssues(type,def,parsed.meta.fields||[],parsed.data,importDiagnostics);
-    if(importDiagnostics.truncated)return sendImportValidation(res,importDiagnostics);
+    const normalized=normalizeCsvAliases(type,parsed.meta.fields||[],parsed.data);
+    if(normalized.issues.length)return sendImportValidation(res,normalized.issues);
+    importColumns=normalized.columnNames;
+    csvFileIssues(type,def,normalized.fields,normalized.rows,importDiagnostics);
+    if(importDiagnostics.truncated)return sendImportValidation(res,importDiagnostics,importColumns);
     rowCount=parsed.data.length;
-    importModules[def.module]={rawRows:parsed.data,definition:def};
+    importModules[def.module]={rawRows:normalized.rows,definition:def};
   }
   let result;
   try{result=await withTenant(req.auth.tenantId,async client=>{
@@ -199,10 +203,10 @@ if (Object.hasOwn(importModules, 'trabajadores')) {
       error:error.code,message:error.message,persisted:false,...(error.details||{})
     });
     const issue=type==='backup'?null:globalImportIssue(error);
-    if(issue)return sendImportValidation(res,[issue]);
+    if(issue)return sendImportValidation(res,[issue],importColumns);
     throw error;
   }
-  if(result.validationDiagnostics)return sendImportValidation(res,result.validationDiagnostics);
+  if(result.validationDiagnostics)return sendImportValidation(res,result.validationDiagnostics,importColumns);
   if(result.confirmationRequired)return res.status(409).json({
     error:'OPPORTUNITY_REPLACE_CONFIRMATION_REQUIRED',
     message:'Esta importación reemplazará todas las oportunidades existentes. Confirma con REEMPLAZAR para continuar.',

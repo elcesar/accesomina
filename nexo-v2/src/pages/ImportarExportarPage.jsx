@@ -71,6 +71,8 @@ function download(path) {
   link.remove()
 }
 
+const csvVersionSuffix = type => ['vehiculos', 'hoteles'].includes(type) ? '?version=2' : ''
+
 function csvCell(value) {
   const raw = String(value ?? '')
   const protectedValue = /^\s*[=+@-]/u.test(raw) ? `'${raw}` : raw
@@ -142,7 +144,7 @@ export default function ImportarExportarPage() {
 
   const exportData = () => {
     clearImportFeedback()
-    download(exportType === 'backup' ? '/export' : `/export/${exportType}`)
+    download(exportType === 'backup' ? '/export' : `/export/${exportType}${csvVersionSuffix(exportType)}`)
   }
 
   const importData = async () => {
@@ -252,7 +254,7 @@ export default function ImportarExportarPage() {
                 <option value="backup">Respaldo completo</option>
                 {TYPES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
-              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}</small>
+              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}{['vehiculos', 'hoteles'].includes(exportType) && ' El archivo utiliza las columnas actuales de clientes; los archivos anteriores siguen siendo válidos.'}</small>
             </label>
 
             <div className="nk-transfer-panel-actions">
@@ -306,7 +308,7 @@ export default function ImportarExportarPage() {
 
             <div className="nk-transfer-panel-actions split">
               {!backupImport && (
-                <button className="nk-button nk-button-secondary" onClick={() => download(`/template/${importType}`)}>
+                <button className="nk-button nk-button-secondary" onClick={() => download(`/template/${importType}${csvVersionSuffix(importType)}`)}>
                   <IconDownload size={16}/> Descargar plantilla
                 </button>
               )}
