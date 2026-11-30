@@ -220,7 +220,12 @@ export async function getSubscriptionSummary(client,tenantId,{now=new Date(),inc
  if(!tenant)fail('SUBSCRIPTION_COMPANY_NOT_FOUND','No encontramos la empresa.',404);
  const history=includeAudit?await getSubscriptionAuditPage(client,tenantId):{events:[],nextCursor:null};
  const auditFields={audit:history.events,auditNextCursor:history.nextCursor};
- if(!tenant.subscription_managed)return {legacy:true,managed:false,canOperate:true,freeEligible:false,contract:null,capacity:null,packages:[],nonpaymentHold:null,...auditFields,daysInGraceRemaining:0,graceDaysUsed:0,separateServices:tenant.subscription_services||{}};
+ if(!tenant.subscription_managed){
+  // Legacy companies can request an initial paid subscription without changing
+  // their current conditions. Show those requests only to authorized views.
+  const requests=includeAudit?(await client.query('SELECT * FROM subscription_requests WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100',[tenantId])).rows.map(requestView):[];
+  return {legacy:true,managed:false,canOperate:true,freeEligible:false,contract:null,capacity:null,packages:[],requests,nonpaymentHold:null,...auditFields,daysInGraceRemaining:0,graceDaysUsed:0,separateServices:tenant.subscription_services||{}};
+ }
  const [contract,records,requestResult]=await Promise.all([currentContract(client,tenantId),readWorkers(client,tenantId),client.query('SELECT * FROM subscription_requests WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100',[tenantId])]);
  const used=countSubscriptionWorkers(records),at=new Date(now).getTime();
  if(!contract)return {legacy:false,managed:true,canOperate:false,freeEligible:false,contract:null,capacity:{base:0,additional:0,total:0,used,available:0,overCapacity:used},packages:[],requests:requestResult.rows.map(requestView),nonpaymentHold:null,...auditFields,daysInGraceRemaining:0,graceDaysUsed:0,separateServices:tenant.subscription_services||{}};
