@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api.js'
 import { useAuth } from '../services/auth.jsx'
@@ -118,7 +119,7 @@ export default function AcceptInvitationPage() {
 
   return <main className="nk-recovery-page">
     <section className="nk-recovery-card" aria-busy={phase === 'loading' || saving}>
-      <img className="nk-recovery-logo" src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+      <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
       {phase === 'loading' && <><h1>Comprobando invitación</h1><p className="nk-recovery-copy" role="status">Espera mientras verificamos tu enlace de acceso.</p></>}
       {phase === 'invalid' && <>
         <h1>Invitación no disponible</h1>

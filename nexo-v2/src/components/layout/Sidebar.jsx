@@ -1,4 +1,5 @@
 import { NavLink, useLocation } from 'react-router-dom'
+import { publicAsset } from '../../services/public-asset.js'
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../../services/auth.jsx'
 import { useModuleAccess } from '../../services/module-access.jsx'
@@ -234,7 +235,7 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
     <aside id="nk-primary-sidebar" className={`nk-sidebar ${mobileOpen ? 'nk-sidebar-mobile-open' : ''}`} aria-label="Menú principal">
       <div className="nk-sidebar-brand">
         <NavLink className="nk-sidebar-brand-link" to="/app" aria-label="Ir al Panel de control">
-          <img src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+          <img src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
         </NavLink>
         {mobileOpen && <button className="nk-sidebar-mobile-close" type="button" onClick={onClose} aria-label="Cerrar menú"><IconX size={22} /></button>}
       </div>

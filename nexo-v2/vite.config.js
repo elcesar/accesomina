@@ -23,10 +23,18 @@ function getCommitHash() {
   }
 }
 
+const assetVersion = getCommitHash()
+
 export default defineConfig({
   plugins: [react(), {
     name: 'public-route-metadata',
     enforce: 'post',
+    transformIndexHtml(html) {
+      const version = encodeURIComponent(assetVersion)
+      return html
+        .replaceAll('/brand/nexoklar-og.png', `/brand/nexoklar-og.png?v=${version}`)
+        .replaceAll('/brand/NK-favico.svg', `/brand/NK-favico.svg?v=${version}`)
+    },
     generateBundle(_options, bundle) {
       const source = bundle['index.html'].source
       const escape = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
@@ -48,7 +56,8 @@ export default defineConfig({
   base: '/',
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
-    __COMMIT_HASH__: JSON.stringify(getCommitHash()),
+    __COMMIT_HASH__: JSON.stringify(assetVersion),
+    __PUBLIC_ASSET_VERSION__: JSON.stringify(assetVersion),
   },
   build: {
     outDir: 'dist',

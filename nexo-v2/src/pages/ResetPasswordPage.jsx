@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { IconKey } from '@tabler/icons-react'
 import { api } from '../services/api.js'
@@ -42,7 +43,7 @@ export default function ResetPasswordPage() {
     return (
       <main className="nk-recovery-page">
         <section className="nk-recovery-card">
-          <img className="nk-recovery-logo" src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+          <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
           <h1>Enlace no válido</h1>
           <p className="nk-recovery-copy">El enlace de recuperación está incompleto o ya no es válido.</p>
           <Link className="nk-link" to="/recuperar-contrasena">Solicitar un enlace nuevo</Link>
@@ -54,7 +55,7 @@ export default function ResetPasswordPage() {
   return (
     <main className="nk-recovery-page">
       <section className="nk-recovery-card">
-        <img className="nk-recovery-logo" src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+        <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
         <p className="nk-recovery-kicker"><IconKey size={15} /> Nueva contraseña</p>
         <h1>Crea una contraseña nueva</h1>
         <p className="nk-recovery-copy">Debe tener al menos 12 caracteres, una mayúscula, una minúscula y un número.</p>
