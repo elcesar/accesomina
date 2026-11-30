@@ -15,12 +15,7 @@ const isHttps=value=>{if(!value)return true;try{return new URL(value).protocol==
 const isValidIanaTimeZone=value=>{try{new Intl.DateTimeFormat('en-US',{timeZone:value}).format();return true;}catch{return false;}};
 export async function tenantOperationalTimeZone(tenantId){return withTenant(tenantId,async client=>{const row=(await client.query('SELECT catalogs FROM tenant_settings WHERE tenant_id=$1',[tenantId])).rows[0];const value=String(row?.catalogs?.operationalTimeZone||'America/Santiago');return isValidIanaTimeZone(value)?value:'America/Santiago';});}
 
-async function readStoredIntegration(client,tenantId,provider){const row=(await client.query('SELECT enabled,public_config,encrypted_secret FROM tenant_integrations WHERE tenant_id=$1 AND provider=$2',[tenantId,provider])).rows[0];return row?{enabled:row.enabled,publicConfig:row.public_config||{},secret:decryptJson(row.encrypted_secret)}:null;}
-export async function tenantIntegration(tenantId,provider){if(INACTIVE_INTEGRATIONS.has(provider))return {enabled:false,available:false,publicConfig:{},secret:{}};return withTenant(tenantId,client=>readStoredIntegration(client,tenantId,provider));}
-// Libro de Obra conserva acceso a su proveedor histórico de firma, sin habilitar
-// la edición general ni los envíos automatizados de otras integraciones.
-export async function readWorkBookSignatureIntegration(client,tenantId){return readStoredIntegration(client,tenantId,'signature');}
-export async function tenantWorkBookSignatureIntegration(tenantId){return withTenant(tenantId,client=>readWorkBookSignatureIntegration(client,tenantId));}
+export async function tenantIntegration(tenantId,provider){if(INACTIVE_INTEGRATIONS.has(provider))return {enabled:false,available:false,publicConfig:{},secret:{}};return withTenant(tenantId,async client=>{const row=(await client.query('SELECT enabled,public_config,encrypted_secret FROM tenant_integrations WHERE tenant_id=$1 AND provider=$2',[tenantId,provider])).rows[0];return row?{enabled:row.enabled,publicConfig:row.public_config||{},secret:decryptJson(row.encrypted_secret)}:null;});}
 
 settingsRouter.get('/',async(req,res)=>{const result=await withTenant(req.auth.tenantId,async client=>{const settings=(await client.query('SELECT branding,modules,alerts,catalogs,updated_at FROM tenant_settings WHERE tenant_id=$1',[req.auth.tenantId])).rows[0]||{};const integrations=(await client.query('SELECT provider,enabled,public_config,encrypted_secret IS NOT NULL AS configured,updated_at FROM tenant_integrations WHERE tenant_id=$1 ORDER BY provider',[req.auth.tenantId])).rows;return{settings,integrations:integrations.map(row=>INACTIVE_INTEGRATIONS.has(row.provider)?{...row,enabled:false,available:false}:row)};});res.json(result);});
 
