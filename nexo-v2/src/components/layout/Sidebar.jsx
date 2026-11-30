@@ -57,8 +57,8 @@ const NAV = [
     items: [
       { to: '/app/subcontratos', label: 'Terceros y subcontratos', icon: IconSitemap },
       { to: '/app/convenios', label: 'Convenios y contratos de terceros', icon: IconFileText },
-      { to: '/app/personal-contratista', label: 'Personas de empresas colaboradoras', icon: IconUsers },
-      { to: '/app/habilitaciones-contratistas', label: 'Habilitaciones y cumplimiento', icon: IconCircleCheck },
+      { to: '/app/personas-empresas-colaboradoras', label: 'Personas de empresas colaboradoras', icon: IconUsers },
+      { to: '/app/habilitaciones-empresas-colaboradoras', label: 'Habilitaciones y cumplimiento', icon: IconCircleCheck },
       { to: '/app/evaluacion-desempeno', label: 'Evaluación de desempeño', icon: IconChartBar },
     ],
   },
