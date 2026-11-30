@@ -29,7 +29,7 @@
 .nk-contract-table-scroll{max-width:100%;overflow-x:auto}
 .nk-contract-table{min-width:46rem;width:100%}
 .nk-contract-table caption{text-align:left;padding:var(--nk-space-2) var(--nk-space-4);color:var(--nk-ink-2);font:var(--nk-font-caption)}
-.nk-contract-table td>small{display:block;margin-top:var(--nk-space-1);color:var(--nk-ink-2)}
+.nk-contract-table td>small{display:block;margin-top:var(--nk-space-1);color:var(--nk-ink-2);font-size:var(--nk-text-xs)}
 .nk-contract-table-head h2{margin:0;font:var(--nk-font-title-3)}
 .nk-contract-scroll-help{display:none;color:var(--nk-ink-2);font:var(--nk-font-caption);padding:var(--nk-space-2) var(--nk-space-4);margin:0}
 .nk-contract-client-link{border:0;padding:var(--nk-space-1) 0;background:transparent;color:var(--nk-action);font:inherit;text-align:left;cursor:pointer}
