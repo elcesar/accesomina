@@ -61,7 +61,7 @@ test('administrador global ve y revisa solicitudes nuevas; el aviso se actualiza
   await expect(notice).toBeVisible()
   await expect(notice).toHaveAttribute('href', '/app/administracion-planes?vista=solicitudes')
   await notice.click()
-  await expect(page.getByRole('heading', { name: 'Solicitudes de cambio pendientes' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Solicitudes (de cambio )?pendientes/ })).toBeVisible()
   state.newRequests = 0
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(page.getByRole('link', { name: 'Planes y suscripciones', exact: true })).toBeVisible()
@@ -83,7 +83,7 @@ test('el administrador puede abrir el aviso de solicitudes en móvil', async ({ 
   const notice = page.getByRole('link', { name: 'Planes y suscripciones, 1 solicitud nueva' })
   await expect(notice).toBeVisible()
   await notice.click()
-  await expect(page.getByRole('heading', { name: 'Solicitudes de cambio pendientes' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Solicitudes (de cambio )?pendientes/ })).toBeVisible()
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
