@@ -55,3 +55,27 @@ test('las rutas no asignadas no heredan dominios por coincidencia parcial', () =
   expect(pageDomain('/app/epp-ruta-inexistente')).toBe('')
   expect(pageDomain('/app/reportes-extra')).toBe('')
 })
+
+for (const width of [375, 1440]) test(`los cuatro títulos residuales de #84 coinciden con el menú (${width}px)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 })
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = path === '/api/auth/me'
+      ? { user: { id: 'qa', role: 'client_admin' }, tenant: { id: 'qa-company', name: 'Empresa QA' } }
+      : path === '/api/settings' ? { settings: {} }
+      : path === '/api/state' ? { state: {}, moduleVersions: {} }
+      : {}
+    return route.fulfill({ json: data })
+  })
+  const routes = [
+    ['/app/credenciales', 'Credenciales de acceso'],
+    ['/app/convenios', 'Convenios y contratos de terceros'],
+    ['/app/personal-contratista', 'Personas de empresas colaboradoras'],
+    ['/app/bodegas', 'Bodegas'],
+  ]
+  for (const [path, expected] of routes) {
+    await page.goto(path)
+    await expect(page.locator('.nk-app-main h1')).toHaveText(expected)
+    await expect(page.locator(`.nk-sidebar a[href="${path}"]`)).toHaveText(expected)
+  }
+})
