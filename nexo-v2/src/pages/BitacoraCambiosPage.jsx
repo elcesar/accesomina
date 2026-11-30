@@ -3,7 +3,7 @@ import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { IconRefresh } from '@tabler/icons-react'
 import { api } from '../services/api.js'
-import { auditActionLabel, auditEntityLabel, auditFieldLabel } from '../services/ui-labels.js'
+import { auditEventLabel, auditEventEntity, auditEventDetail } from '../services/audit-event-labels.js'
 import '../styles/audit-log.css'
 
 const PAGE_SIZE = 200
@@ -16,19 +16,6 @@ function formatDate(value) {
     dateStyle: 'short',
     timeStyle: 'short',
   }).format(date)
-}
-
-function changedSummary(row) {
-  const before = row.old_value && typeof row.old_value === 'object' ? row.old_value : null
-  const after = row.new_value && typeof row.new_value === 'object' ? row.new_value : null
-
-  if (!before && !after) return 'Evento registrado'
-  if (!before && after) return [...new Set(Object.keys(after).slice(0, 3).map(auditFieldLabel))].join(', ') || 'Registro creado'
-  if (before && !after) return 'Registro actualizado'
-
-  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
-  const changed = keys.filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-  return [...new Set(changed.slice(0, 3).map(auditFieldLabel))].join(', ') || 'Sin cambios de campos visibles'
 }
 
 export default function BitacoraCambiosPage() {
@@ -107,12 +94,12 @@ export default function BitacoraCambiosPage() {
                     <strong>{row.user_name || row.user_email || 'Sistema'}</strong>
                     {row.user_name && row.user_email && <small>{row.user_email}</small>}
                   </td>
-                  <td><span className="nk-audit-action">{auditActionLabel(row.action)}</span></td>
+                  <td><span className="nk-audit-action">{auditEventLabel(row)}</span></td>
                   <td>
-                    <strong>{auditEntityLabel(row.entity_type)}</strong>
+                    <strong>{auditEventEntity(row)}</strong>
                     {/* Los identificadores internos permanecen en el registro y la API; no son una descripción para usuarios. */}
                   </td>
-                  <td>{changedSummary(row)}</td>
+                  <td>{auditEventDetail(row)}</td>
                 </tr>
               ))}
             </tbody>
