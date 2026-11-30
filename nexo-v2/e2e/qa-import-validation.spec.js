@@ -17,6 +17,78 @@ async function installApi(page, result) {
   })
 }
 
+for (const width of [375, 1440]) test(`restaurar respaldo exige confirmación y envía una sola solicitud (${width}px)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 })
+  await installApi(page, { current: { status: 200, body: {} } })
+  let calls = 0, release
+  const paused = new Promise(resolve => { release = resolve })
+  await page.route('**/api/data-transfer/import/backup', async route => {
+    calls++
+    await paused
+    await json(route, { imported: 1 })
+  })
+  await page.goto('/app/transferencia')
+  await page.getByLabel('Tipo de archivo').selectOption('backup')
+  const opener = page.getByRole('button', { name: 'Restaurar respaldo', exact: true })
+  await expect(opener).toBeDisabled()
+  await page.locator('input[type="file"]').setInputFiles({ name: 'respaldo-qa.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+
+  await opener.click()
+  let dialog = page.getByRole('alertdialog', { name: 'Restaurar respaldo' })
+  await expect(dialog).toContainText('reemplazará la información actual')
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused()
+  await dialog.getByRole('button', { name: 'Cancelar' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  expect(calls).toBe(0)
+
+  await opener.click()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  expect(calls).toBe(0)
+
+  await opener.click()
+  dialog = page.getByRole('alertdialog', { name: 'Restaurar respaldo' })
+  await dialog.getByRole('button', { name: 'Restaurar respaldo', exact: true }).evaluate(element => { element.click(); element.click() })
+  await expect.poll(() => calls).toBe(1)
+  await expect(dialog.getByRole('button', { name: 'Procesando…' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: 'Respaldo restaurado correctamente.' })).toBeVisible()
+  expect(calls).toBe(1)
+})
+
+test('si la restauración falla no muestra éxito ni afirma que no hubo cambios', async ({ page }) => {
+  await installApi(page, { current: { status: 200, body: {} } })
+  await page.route('**/api/data-transfer/import/backup', route => json(route, { error: 'SERVER_ERROR' }, 503))
+  await page.goto('/app/transferencia')
+  await page.getByLabel('Tipo de archivo').selectOption('backup')
+  await page.locator('input[type="file"]').setInputFiles({ name: 'respaldo-qa.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  await page.getByRole('button', { name: 'Restaurar respaldo', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Restaurar respaldo' }).getByRole('button', { name: 'Restaurar respaldo', exact: true }).click()
+  await expect(page.getByText('No se pudo confirmar si la importación se completó.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Respaldo restaurado correctamente.')).toHaveCount(0)
+  await expect(page.getByText('No se guardó ningún registro:', { exact: false })).toHaveCount(0)
+})
+
+test('si cambia el archivo mientras se confirma, no restaura el archivo anterior', async ({ page }) => {
+  await installApi(page, { current: { status: 200, body: {} } })
+  let calls = 0
+  await page.route('**/api/data-transfer/import/backup', route => { calls++; return json(route, {}) })
+  await page.goto('/app/transferencia')
+  await page.getByLabel('Tipo de archivo').selectOption('backup')
+  const input = page.locator('input[type="file"]')
+  await input.setInputFiles({ name: 'original-qa.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  await page.getByRole('button', { name: 'Restaurar respaldo', exact: true }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Restaurar respaldo' })
+  await input.setInputFiles({ name: 'otro-qa.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  await dialog.getByRole('button', { name: 'Restaurar respaldo', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('La selección o el estado del plan cambió')
+  expect(calls).toBe(0)
+})
+
 test('CSV validation shows each supplied cell error, a safe report and the imported count', async ({ page }) => {
   const result = {
     current: {
