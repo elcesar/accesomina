@@ -26,6 +26,21 @@ const ownAdmin=(req,res,next)=>['client_admin','domian_admin'].includes(req.auth
 const publicLimiter=rateLimit({windowMs:15*60000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'SUBSCRIPTION_RATE_LIMITED',message:'Espera unos minutos antes de volver a enviar una solicitud.'}});
 const recommendLimiter=rateLimit({windowMs:60000,limit:60,standardHeaders:true,legacyHeaders:false});
 
+// Until the commercial offer is approved, customer-facing new offers and
+// pending requests must not reveal tentative catalogue prices. Accepted
+// contracts and completed request history keep their actual agreed values.
+const customerOffer=offer=>!offer||offer.code==='FREE'?offer:{...offer,monthlyPrice:null,netPrice:null,priceVisibility:'QUOTE'};
+function customerRequest(request){
+ if(!request||request.status==='EXECUTED'||!request.proposal)return request;
+ const proposal=request.proposal;
+ const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>[key,value&&typeof value==='object'&&'netAmount' in value?{...value,netAmount:null}:value])):request.documents;
+ return {...request,documents,proposal:{...proposal,plan:customerOffer(proposal.plan),packages:(proposal.packages||[]).map(customerOffer),monthlyNetPrice:null}};
+}
+function customerAudit(page){
+ const clean=value=>value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([key])=>key!=='monthlyPrice')):value;
+ return {...page,events:(page.events||[]).map(event=>event.entityType==='subscription_catalog'?{...event,oldValue:clean(event.oldValue),newValue:clean(event.newValue)}:event)};
+}
+
 // The public commercial model is not approved (#341).
 // Keep the unapproved catalogue inaccessible without an authenticated session.
 const PUBLIC_COMMERCIAL_OFFERS_APPROVED = false;
@@ -74,28 +89,33 @@ publicPlansRouter.post('/commercial-requests',publicLimiter,wrap(async(req,res)=
 // Private catalogue remains available to authenticated companies, with quote prices masked.
 subscriptionRouter.get('/subscription/catalog',wrap(async(req,res)=>{
  res.set('Cache-Control','private, no-store');
- res.json(await getPublicSubscriptionCatalog());
+ const catalog=await getPublicSubscriptionCatalog();
+ res.json({...catalog,plans:catalog.plans.map(customerOffer),packages:catalog.packages.map(customerOffer)});
 }));
 
 subscriptionRouter.get('/subscription',wrap(async(req,res)=>{
  const canManage=['client_admin','domian_admin'].includes(req.auth.role);
  const summary=await withTenant(req.auth.tenantId,client=>getSubscriptionSummary(client,req.auth.tenantId,{includeAudit:canManage}));
  if(!canManage)summary.requests=[];
+ else if(summary.requests)summary.requests=summary.requests.map(customerRequest);
+ if(summary.audit)summary.audit=customerAudit({events:summary.audit}).events;
  res.set('Cache-Control','private, no-store');res.json({...summary,permissions:{canManage}});
 }));
 const auditPageQuery=z.object({cursor:z.string().max(512).optional(),limit:z.coerce.number().int().min(1).max(200).default(200)}).strict();
 subscriptionRouter.get('/subscription/audit',ownAdmin,wrap(async(req,res)=>{
- const input=auditPageQuery.parse(req.query);res.set('Cache-Control','private, no-store');res.json(await withTenant(req.auth.tenantId,client=>getSubscriptionAuditPage(client,req.auth.tenantId,input)));
+ const input=auditPageQuery.parse(req.query);res.set('Cache-Control','private, no-store');res.json(customerAudit(await withTenant(req.auth.tenantId,client=>getSubscriptionAuditPage(client,req.auth.tenantId,input))));
 }));
 subscriptionRouter.post('/subscription/requests',ownAdmin,wrap(async(req,res)=>{
  const input=requestSchema.parse(req.body);if(input.type==='INITIAL')fail('SUBSCRIPTION_PERMISSION_DENIED','Solicita un plan mediante la opción de mejora.',403);
  const request=await withTenant(req.auth.tenantId,client=>createSubscriptionRequest(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,input}));
- res.status(201).json(request);
+ res.status(201).json(customerRequest(request));
 }));
 subscriptionRouter.post('/subscription/recommend',ownAdmin,wrap(async(req,res)=>{
  const input=z.object({workers:z.number().int().min(1).max(1000000)}).strict().parse(req.body);
  const result=await withTenant(req.auth.tenantId,async client=>{const summary=await getSubscriptionSummary(client,req.auth.tenantId),catalog=await getSubscriptionCatalog(client);
-  return recommendSubscription(catalog,{...input,freeEligible:summary.freeEligible,existingPackages:summary.contract?.planCode==='PUERTO_OCTAY'&&summary.canOperate?summary.packages:[]});});res.json(result);
+  return recommendSubscription(catalog,{...input,freeEligible:summary.freeEligible,existingPackages:summary.contract?.planCode==='PUERTO_OCTAY'&&summary.canOperate?summary.packages:[]});});
+ if(result.planCode&&result.planCode!=='FREE')return res.json({...result,plan:customerOffer(result.plan),packages:(result.packages||[]).map(customerOffer),additionalPackages:(result.additionalPackages||[]).map(customerOffer),monthlyNetPrice:null,priceVisibility:'QUOTE'});
+ res.json(result);
 }));
 subscriptionRouter.get('/subscription/notifications',ownAdmin,wrap(async(req,res)=>{
  const notifications=await withTenant(req.auth.tenantId,client=>listSubscriptionNotifications(client,{tenantId:req.auth.tenantId,userId:req.auth.userId}));res.json({notifications});
