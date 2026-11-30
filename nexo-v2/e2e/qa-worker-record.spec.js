@@ -104,6 +104,14 @@ test('worker documents keep distinct evidence in-session, confirm removal, re-up
   await expect(contractRow).toHaveCount(1)
   await expect(documentsCard.getByText('Currículum vitae', { exact: true })).toBeVisible()
 
+  const deleteAction = contractRow.getByRole('button', { name: 'Eliminar', exact: true })
+  await expect(deleteAction).toHaveClass(/nk-button-danger/)
+  const colors = await Promise.all([
+    deleteAction.evaluate(el => getComputedStyle(el).color),
+    downloadLink.evaluate(el => getComputedStyle(el).color),
+  ])
+  expect(colors[0]).not.toBe(colors[1])
+
   await contractRow.getByRole('button', { name: 'Eliminar', exact: true }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Eliminar documento', exact: true })
   await expect(dialog).toContainText('Contrato de trabajo')
