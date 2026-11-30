@@ -24,6 +24,7 @@ test('Configuración usa una sola confirmación local, accesible y sin duplicado
 
 test('Una mutación explícita de jornadas anuncia un solo éxito y lo limpia al navegar', async ({ page }) => {
   await page.goto('/app/turnos')
+  await expect(page.getByRole('heading', { name: 'Turnos y asistencia' })).toBeVisible()
   await page.evaluate(async () => {
     const { api } = await import('/src/services/api.js')
     await api.put('/state/modules', { changes: {}, reason: 'QA feedback' }, {
@@ -41,6 +42,7 @@ test('Una mutación explícita de jornadas anuncia un solo éxito y lo limpia al
 test('Una operación fallida no anuncia éxito anterior ni nuevo', async ({ page }) => {
   await page.route('**/api/state/modules', route => route.fulfill({ status: 503, json: { error: 'SERVER_ERROR' } }))
   await page.goto('/app/turnos')
+  await expect(page.getByRole('heading', { name: 'Turnos y asistencia' })).toBeVisible()
   await page.evaluate(async () => {
     const { api } = await import('/src/services/api.js')
     try { await api.put('/state/modules', {}, { feedback: true, successMessage: 'Jornada guardada correctamente.' }) }
