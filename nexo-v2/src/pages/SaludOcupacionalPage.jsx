@@ -1,3 +1,5 @@
+import { COMPLIANCE_FILTERS, COMPLIANCE_STATES, complianceStatus } from '../services/semantic-status.js'
+import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -47,14 +49,20 @@ const isCurrentEvaluation = (item, records) => {
 }
 
 const statusFor = (item, records = []) => {
-  if (item.referenceIssue) return { label: 'Requiere regularización', cls: 'nk-badge-warn', key: 'regularize' }
-  if (!isCurrentEvaluation(item, records)) return { label: 'Histórico', cls: 'nk-badge-none', key: 'history' }
-  if (item.vence && item.vence < operationalDayString()) return { label: 'Vencido', cls: 'nk-badge-error', key: 'expired' }
-  const raw = String(item.estado || '').toLowerCase()
-  if (/cerrad|finalizad|resuelt|vigente/.test(raw)) return { label: 'Vigente', cls: 'nk-badge-ok', key: 'ok' }
-  if (/alert|pendiente|restric|seguimiento/.test(raw)) return { label: 'Requiere revisión', cls: 'nk-badge-warn', key: 'warn' }
-  return { label: item.estado || 'Sin información', cls: 'nk-badge-none', key: 'none' }
+  // El proceso puede estar cerrado aunque no se haya acreditado su resultado.
+  // No convertir seguimiento/pendiente/cerrado en una aptitud o habilitación.
+  if (item.referenceIssue || !isCurrentEvaluation(item, records)) return COMPLIANCE_STATES.none
+  return complianceStatus({
+    outcome: item.resultadoCumplimiento || item.resultado || item.aptitud || item.condicion || '',
+    expiresOn: item.vence,
+  })
 }
+
+const workflowLabel = value => ({
+  seguimiento: 'En seguimiento',
+  pendiente: 'Pendiente',
+  cerrado: 'Cerrado',
+}[String(value || '').toLowerCase()] || value || 'Sin etapa registrada')
 
 async function uploadHealthFile(workerId, file) {
   const formData = new FormData()
@@ -88,6 +96,7 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
     protocolo: '',
     riesgo: '',
     estado: 'seguimiento',
+    resultadoCumplimiento: 'sin_informacion',
     scope: 'global',
     minaId: '',
     evaluatedOn: operationalDayString(),
@@ -135,6 +144,7 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
         protocolo: form.protocolo.trim(),
         riesgo: form.riesgo.trim(),
         estado: form.estado,
+        resultadoCumplimiento: form.resultadoCumplimiento,
         responsable: form.responsable.trim(),
         notes: form.notes.trim(),
         scope: form.scope,
@@ -179,8 +189,8 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
         <div className="nk-dialog-body">
           <div className="nk-compliance-dialog-grid">
             <div className="nk-field nk-compliance-dialog-wide">
-              <label className="nk-label">Persona</label>
-              <select
+              <label className="nk-label" htmlFor="nk-saludocupacional-1">Persona</label>
+              <select id="nk-saludocupacional-1"
                 className="nk-select"
                 required
                 value={form.workerId}
@@ -194,8 +204,8 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
             </div>
 
             <div className="nk-field nk-compliance-dialog-wide">
-              <label className="nk-label">Protocolo / seguimiento</label>
-              <input className="nk-input" required value={form.protocolo} onChange={event => setForm(current => ({ ...current, protocolo: event.target.value }))} placeholder="Ej.: Vigilancia por exposición a ruido" />
+              <label className="nk-label" htmlFor="nk-saludocupacional-2">Protocolo / seguimiento</label>
+              <input aria-label="Ej.: Vigilancia por exposición a ruido" id="nk-saludocupacional-2" className="nk-input" required value={form.protocolo} onChange={event => setForm(current => ({ ...current, protocolo: event.target.value }))} placeholder="Ej.: Vigilancia por exposición a ruido" />
             </div>
 
             <div className="nk-field">
@@ -226,8 +236,8 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
               <input id="health-expiry" className="nk-input" type="date" value={form.vence} min={form.evaluatedOn || undefined} onChange={event => setForm(current => ({ ...current, vence: event.target.value }))} />
             </div>
             <div className="nk-field">
-              <label className="nk-label">Riesgo / exposición</label>
-              <input
+              <label className="nk-label" htmlFor="nk-saludocupacional-3">Riesgo / exposición</label>
+              <input id="nk-saludocupacional-3"
                 className="nk-input"
                 value={form.riesgo}
                 onChange={event => setForm(current => ({ ...current, riesgo: event.target.value }))}
@@ -235,8 +245,8 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
             </div>
 
             <div className="nk-field">
-              <label className="nk-label">Estado</label>
-              <select
+              <label className="nk-label" htmlFor="nk-saludocupacional-4">Etapa del proceso</label>
+              <select id="nk-saludocupacional-4"
                 className="nk-select"
                 value={form.estado}
                 onChange={event => setForm(current => ({ ...current, estado: event.target.value }))}
@@ -248,8 +258,20 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
             </div>
 
             <div className="nk-field">
-              <label className="nk-label">Responsable</label>
-              <input
+              <label className="nk-label" htmlFor="health-compliance-result">Estado de cumplimiento</label>
+              <select id="health-compliance-result" className="nk-select"
+                value={form.resultadoCumplimiento}
+                onChange={event => setForm(current => ({ ...current, resultadoCumplimiento: event.target.value }))}>
+                <option value="sin_informacion">Sin información</option>
+                <option value="vigente">Vigente</option>
+                <option value="por_vencer">Por vencer</option>
+                <option value="no_habilitado">No habilitado</option>
+              </select>
+              <small className="nk-field-help">El estado del proceso no acredita el cumplimiento. Selecciona el resultado según la evidencia.</small>
+            </div>
+            <div className="nk-field">
+              <label className="nk-label" htmlFor="nk-saludocupacional-5">Responsable</label>
+              <input id="nk-saludocupacional-5"
                 className="nk-input"
                 value={form.responsable}
                 onChange={event => setForm(current => ({ ...current, responsable: event.target.value }))}
@@ -257,8 +279,8 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
             </div>
 
             <div className="nk-field">
-              <label className="nk-label">Observaciones</label>
-              <input
+              <label className="nk-label" htmlFor="nk-saludocupacional-6">Observaciones</label>
+              <input id="nk-saludocupacional-6"
                 className="nk-input"
                 value={form.notes}
                 onChange={event => setForm(current => ({ ...current, notes: event.target.value }))}
@@ -284,7 +306,7 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
 
         <footer className="nk-dialog-footer">
           <button className="nk-button nk-button-secondary" type="button" onClick={onClose}>Cancelar</button>
-          <ActionButton disabledReason="Completa los datos obligatorios y revisa las selecciones de este formulario para continuar." className="nk-button nk-button-primary" disabled={saving || !form.workerId || !form.protocolo.trim()}>
+          <ActionButton disabledReason="Completa la información obligatoria y revisa las selecciones de este formulario para continuar." className="nk-button nk-button-primary" disabled={saving || !form.workerId || !form.protocolo.trim()}>
             {saving ? 'Guardando…' : 'Guardar protocolo'}
           </ActionButton>
         </footer>
@@ -379,9 +401,10 @@ export default function SaludOcupacionalPage() {
     const key = statusFor(item, records).key
     if (key === 'ok') acc.ok += 1
     if (key === 'warn') acc.warn += 1
+    if (key === 'error') acc.error += 1
     if (key === 'none') acc.none += 1
     return acc
-  }, { total: 0, ok: 0, warn: 0, none: 0 }), [records])
+  }, { total: 0, ok: 0, warn: 0, error: 0, none: 0 }), [records])
 
   return (
     <div className="nk-compliance-page">
@@ -404,27 +427,23 @@ export default function SaludOcupacionalPage() {
 
       <section className="nk-compliance-summary">
         <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.total}</strong><span>Protocolos registrados</span></article>
-        <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.ok}</strong><span>Cerrados</span></article>
-        <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.warn}</strong><span>En revisión</span></article>
-        <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.none}</strong><span>Sin clasificación</span></article>
+        <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.ok}</strong><span>Vigentes</span></article>
+        <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.warn}</strong><span>Por vencer</span></article>
+        <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.error}</strong><span>No habilitados</span></article>
+        <article className="nk-compliance-kpi"><strong>{loading ? '…' : summary.none}</strong><span>Sin información</span></article>
       </section>
 
       <section className="nk-card">
         <div className="nk-compliance-toolbar">
           <label className="nk-search">
             <IconSearch size={16} />
-            <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar persona, protocolo o riesgo" />
+            <input aria-label="Buscar persona, protocolo o riesgo" value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar persona, protocolo o riesgo" />
           </label>
           <div className="nk-field">
-            <label className="nk-label">Estado</label>
-            <select className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+            <label className="nk-label" htmlFor="nk-saludocupacional-7">Estado</label>
+            <select id="nk-saludocupacional-7" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
               <option value="todos">Todos</option>
-              <option value="warn">Requiere revisión</option>
-              <option value="ok">Cerrado</option>
-              <option value="none">Sin información</option>
-              <option value="history">Histórico</option>
-              <option value="expired">Vencido</option>
-              <option value="regularize">Requiere regularización</option>
+              {COMPLIANCE_FILTERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>
           </div>
         </div>
@@ -439,19 +458,20 @@ export default function SaludOcupacionalPage() {
         ) : filtered.length === 0 ? (
           <div className="nk-empty nk-compliance-empty">
             <IconHeartRateMonitor size={30} />
-            <p className="nk-empty-title">Sin registros para mostrar</p>
+            <div className="nk-empty-title"><EmptyState title="Todavía no hay registros." /></div>
           </div>
         ) : (
           <div className="nk-table-wrapper">
-            <table className="nk-table">
+            <table className="nk-table"><caption className="nk-visually-hidden">Salud ocupacional</caption>
               <thead>
                 <tr>
-                  <th>Persona</th>
-                  <th>Protocolo</th>
-                  <th>Riesgo / exposición</th>
-                  <th>Responsable</th>
-                  <th>Estado</th>
-                  <th>Evidencia</th>
+                  <th scope="col">Persona</th>
+                  <th scope="col">Protocolo</th>
+                  <th scope="col">Riesgo / exposición</th>
+                  <th scope="col">Responsable</th>
+                  <th scope="col">Estado de cumplimiento</th>
+                  <th scope="col">Etapa del proceso</th>
+                  <th scope="col">Evidencia</th>
                 </tr>
               </thead>
               <tbody>
@@ -476,6 +496,7 @@ export default function SaludOcupacionalPage() {
                       <td>{item.riesgo || '—'}</td>
                       <td>{item.responsable || '—'}</td>
                       <td><span className={'nk-badge ' + status.cls}>{status.label}</span></td>
+                      <td>{workflowLabel(item.estado)}{!isCurrentEvaluation(item, records) ? ' · Histórico' : ''}{item.referenceIssue ? ' · Revisar referencia' : ''}</td>
                       <td>{item.fileId ? (
                         unavailableEvidence[item.fileId]
                           ? <span className="nk-person-text-muted" role="status" title={unavailableEvidence[item.fileId]}>Evidencia no disponible</span>

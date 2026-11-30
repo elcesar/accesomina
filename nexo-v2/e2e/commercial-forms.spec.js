@@ -59,7 +59,7 @@ async function expectNoHorizontalOverflow(page) {
 
 async function openClientForm(page) {
   await page.goto('/app/clientes/nuevo')
-  await expect(page.getByRole('heading', { name: 'Clientes', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Nuevo cliente', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Registra la relación comercial', exact: true })).toBeVisible()
 }
 
@@ -121,13 +121,13 @@ test('Cliente conserva RUT opcional y bloquea uno inválido sin desplazar su fil
   await expect(page.getByText('Ingresa un RUT chileno válido o deja el campo vacío.', { exact: true })).toBeVisible()
   expect(Math.abs((await box(page, '#client-status')).y - statusBefore.y)).toBeLessThanOrEqual(1)
 
-  await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click()
+  await page.getByRole('button', { name: 'Guardar cliente', exact: true }).click()
   expect(api.writes).toHaveLength(0)
 
   await rut.fill('')
   await rut.press('Tab')
   await expect(rut).toHaveAttribute('aria-invalid', 'false')
-  await page.getByRole('button', { name: 'Guardar cambios', exact: true }).click()
+  await page.getByRole('button', { name: 'Guardar cliente', exact: true }).click()
   await expect.poll(() => api.writes.length).toBe(1)
   await expect.poll(() => api.state().minas.some(item => item.nombre === 'Cliente ficticio QA' && item.rut === '')).toBe(true)
   await expect(page).toHaveURL(/\/app\/clientes\//)

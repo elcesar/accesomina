@@ -7,7 +7,7 @@ import { formatRut, validateRut } from '../../services/rut.js'
  */
 export function RutInput({
   value = '', onChange, required = false, disabled = false, id, name, error,
-  validationRequested = false, formatOnBlur = true, onBlur,
+  validationRequested = false, validateOnBlur = false, formatOnBlur = true, showHint = true, onBlur,
   'aria-describedby': describedBy, ...props
 }) {
   const generatedId = useId()
@@ -15,11 +15,11 @@ export function RutInput({
   const hintId = `${inputId}-rut-hint`
   const errorId = `${inputId}-error`
   const [touched, setTouched] = useState(false)
-  const validationError = (touched || validationRequested) ? validateRut(value, { required }) : null
+  const validationError = (validateOnBlur && touched) || validationRequested ? validateRut(value, { required }) : null
   const message = error || validationError
   const hasExternalError = props['aria-invalid'] === true || props['aria-invalid'] === 'true'
   const hasError = Boolean(message) || hasExternalError
-  const description = [describedBy, message ? errorId : hintId].filter(Boolean).join(' ') || undefined
+  const description = [describedBy, message ? errorId : showHint && !hasExternalError ? hintId : null].filter(Boolean).join(' ') || undefined
 
   return <>
     <input
@@ -46,7 +46,7 @@ export function RutInput({
         onBlur?.(event)
       }}
     />
-    {!message && <p id={hintId} className="nk-field-help">Formato: números, guion y dígito verificador (X.XXX.XXX-X).</p>}
+    {!hasError && showHint && <p id={hintId} className="nk-field-help">Formato: números, guion y dígito verificador (X.XXX.XXX-X).</p>}
     {(error !== undefined || message) && <p
       id={message ? errorId : undefined}
       className="nk-field-error"

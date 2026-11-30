@@ -23,6 +23,9 @@ function loadFailure(path,method,status){
 
 
 const ERROR_MESSAGES = {
+  INVALID_PRIMARY_COLOR: 'Selecciona un color principal válido.',
+  INVALID_LOGO_FILE: 'Selecciona un logo PNG o JPG disponible de hasta 2 MB.',
+  INTEGRATION_NOT_AVAILABLE: 'Esta integración aún no está disponible.',
   RECORD_VERSION_CONFLICT: 'Esta persona cambió mientras la editabas. Recarga su ficha y revisa los cambios antes de guardar.',
   AUTH_REQUIRED: 'Tu sesión ha expirado. Inicia sesión nuevamente.',
   SESSION_INVALID: 'Tu sesión ya no es válida. Inicia sesión nuevamente.',
@@ -43,12 +46,14 @@ const ERROR_MESSAGES = {
   ORIGIN_NOT_ALLOWED: 'Esta solicitud no está autorizada desde este origen.',
   PERMISSION_DENIED: 'No tienes permisos para realizar esta acción.',
   FILE_REQUIRED: 'Selecciona un archivo antes de continuar.',
+  IMPORT_VALIDATION_FAILED: 'El archivo contiene errores. Revisa el informe de filas y columnas antes de volver a importarlo.',
+  TOO_MANY_ROWS: 'El archivo supera el máximo de 10.000 filas permitido para una carga.',
   FILE_TYPE_NOT_ALLOWED: 'El formato no está permitido. Usa PDF, JPG, PNG, Word o Excel.',
   STORAGE_NOT_CONFIGURED: 'La carga de archivos aún no está configurada en este ambiente. Contacta a soporte.',
   VIRUS_SCAN_REQUIRED: 'La carga de archivos está temporalmente suspendida mientras se configura la revisión de seguridad.',
   VIRUS_SCAN_UNAVAILABLE: 'La revisión de seguridad de archivos no está disponible. Inténtalo nuevamente en unos minutos.',
   MALWARE_DETECTED: 'El archivo fue rechazado por la revisión de seguridad.',
-  LIMIT_FILE_SIZE: 'El archivo supera el tamaño máximo permitido de 25 MB.',
+  LIMIT_FILE_SIZE: 'El archivo supera el tamaño máximo permitido de 10 MB.',
   MODULE_VERSION_CONFLICT: 'La información cambió mientras la estabas editando. Actualizamos los datos; revísalos y vuelve a guardar.',
   INVALID_REFERENCE: 'Uno de los registros relacionados ya no existe o no corresponde. Actualiza la página y revisa las selecciones.',
   WORKER_NOT_AVAILABLE: 'La persona no está habilitada para recibir una asignación. Habilítala antes de continuar.',
@@ -184,7 +189,7 @@ async function parseError(res) {
 }
 
 async function request(path, options = {}) {
-  const { feedback, ...fetchOptions } = options
+  const { feedback, successMessage, ...fetchOptions } = options
   const headers = { 'Content-Type': 'application/json', ...fetchOptions.headers }
   if (csrfToken && !['GET', 'HEAD'].includes(options.method)) {
     headers['x-csrf-token'] = csrfToken
@@ -202,7 +207,7 @@ async function request(path, options = {}) {
   if(!res.ok)loadFailure(path,method,res.status)
   if (!res.ok) await parseError(res)
   const result = res.status===204 ? null : await res.json()
-  if(notify)publishEvent('nexo:mutation-completed',{message:method==='DELETE'?'Registro eliminado correctamente.':'Información guardada correctamente.'})
+  if(notify)publishEvent('nexo:mutation-completed',{message:successMessage || (method==='DELETE'?'Registro eliminado correctamente.':'Información guardada correctamente.')})
   return result
 }
 

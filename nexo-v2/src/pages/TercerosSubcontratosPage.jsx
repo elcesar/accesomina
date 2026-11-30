@@ -1,3 +1,4 @@
+import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
 import { calendarDaysUntil } from '../services/calendar-date.js'
@@ -253,12 +254,12 @@ export default function TercerosSubcontratosPage() {
       {error && <div className="nk-third-feedback error"><span>{error}</span><button className="nk-icon-button" type="button" onClick={() => setError('')}><IconX size={15} /></button></div>}
 
       <section className="nk-third-filters nk-card" aria-label="Filtros de terceros">
-        <label className="nk-search"><IconSearch size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Razón social, RUT o servicio" /></label>
-        <select className="nk-select" value={contractFilter} onChange={event => setContractFilter(event.target.value)}>
+        <label className="nk-search"><IconSearch size={16} /><input aria-label="Razón social, RUT o servicio" value={query} onChange={event => setQuery(event.target.value)} placeholder="Razón social, RUT o servicio" /></label>
+        <select aria-label="Filtrar por contratos" className="nk-select" value={contractFilter} onChange={event => setContractFilter(event.target.value)}>
           <option value="">Todos los contratos</option>
           {contracts.map(contract => <option key={contract.id} value={contract.id}>{contract.numero || contract.codigo || contract.nombre}</option>)}
         </select>
-        <select className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+        <select aria-label="Filtrar por estados" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
           <option value="">Todos los estados</option>
           <option value="vigente">Vigente</option>
           <option value="observado">Observado</option>
@@ -277,11 +278,11 @@ export default function TercerosSubcontratosPage() {
         {loading ? (
           <div className="nk-empty nk-third-empty"><IconBuildingFactory2 size={30} /><p className="nk-empty-title">Cargando terceros…</p></div>
         ) : filtered.length === 0 ? (
-          <div className="nk-empty nk-third-empty"><IconBuildingFactory2 size={30} /><p className="nk-empty-title">Sin terceros para mostrar</p><p className="nk-empty-description">Ajusta los filtros o registra una empresa colaboradora.</p></div>
+          <div className="nk-empty nk-third-empty"><IconBuildingFactory2 size={30} /><div className="nk-empty-title"><EmptyState title="Todavía no hay terceros." /></div><p className="nk-empty-description">Ajusta los filtros o registra una empresa colaboradora.</p></div>
         ) : (
           <div className="nk-table-wrapper">
-            <table className="nk-table">
-              <thead><tr><th>Empresa</th><th>Contrato</th><th>Servicio</th><th>Responsable</th><th>Vencimientos</th><th>Dotación</th><th>Estado</th><th /></tr></thead>
+            <table className="nk-table"><caption className="nk-visually-hidden">Terceros y subcontratos</caption>
+              <thead><tr><th scope="col">Empresa</th><th scope="col">Contrato</th><th scope="col">Servicio</th><th scope="col">Responsable</th><th scope="col">Vencimientos</th><th scope="col">Dotación</th><th scope="col">Estado</th><th scope="col" /></tr></thead>
               <tbody>{filtered.map(item => (
                 <tr key={item.id}>
                   <td><button className="nk-third-link nk-third-company" type="button" onClick={() => openDetail(item.id)} aria-label={`Abrir ficha de ${item.razon || item.nombre || 'empresa colaboradora'}`}><strong>{item.razon || item.nombre}</strong><span>{item.rut || 'Sin RUT'}</span></button></td>
@@ -316,7 +317,7 @@ export default function TercerosSubcontratosPage() {
 
           <div className="nk-commercial-form-grid">
             <div className="nk-field nk-commercial-span-2"><label className="nk-label" htmlFor="third-party-name">Razón social</label><input ref={nameInputRef} id="third-party-name" name="razon" className="nk-input" required aria-invalid={Boolean(nameError)} aria-describedby={nameError ? 'third-party-name-error' : undefined} value={form.razon} onChange={e => { setNameError(''); setForm(current => ({ ...current, razon: e.target.value })) }} />{nameError && <p id="third-party-name-error" className="nk-field-error" role="alert">{nameError}</p>}</div>
-            <div className="nk-field"><label className="nk-label" htmlFor="third-party-rut">RUT</label><RutInput id="third-party-rut" name="rut" required value={form.rut} error={rutServerError || undefined} validationRequested={rutValidationRequested} onChange={value => { setRutServerError(''); setForm(current => ({ ...current, rut: value })) }} /></div>
+            <div className="nk-field"><label className="nk-label" htmlFor="third-party-rut">RUT</label><RutInput id="third-party-rut" name="rut" required validateOnBlur value={form.rut} error={rutServerError || undefined} validationRequested={rutValidationRequested} onChange={value => { setRutServerError(''); setForm(current => ({ ...current, rut: value })) }} /></div>
             <div className="nk-field"><label className="nk-label" htmlFor="third-party-status">Estado</label><select id="third-party-status" name="estado" className="nk-select" value={form.estado} onChange={e => setForm(current => ({ ...current, estado: e.target.value }))}><option value="vigente">Vigente</option><option value="observado">Observado</option><option value="bloqueado">No habilitado</option></select></div>
             <div className="nk-field"><label className="nk-label" htmlFor="third-party-contract">Contrato asociado</label><select id="third-party-contract" name="contratoId" className="nk-select" value={form.contratoId} onChange={e => setForm(current => ({ ...current, contratoId: e.target.value }))}><option value="">Sin contrato</option>{contracts.map(contract => <option key={contract.id} value={contract.id}>{contract.numero || contract.codigo || contract.nombre}</option>)}</select></div>
             <div className="nk-field"><label className="nk-label" htmlFor="third-party-staffing">Dotación</label><input id="third-party-staffing" name="personal" className="nk-input" type="number" min="0" value={form.personal} onChange={e => setForm(current => ({ ...current, personal: e.target.value }))} /></div>
