@@ -40,8 +40,7 @@ async function mockPortal(page) {
       const thirdParty = Array.isArray(proposed.subcontratos) ? proposed.subcontratos.at(-1) : null
       if (client?.rut && client.rut !== validRut) return json({ error: 'INVALID_CLIENT_RUT' }, 409)
       if (thirdParty) {
-        if (!thirdParty.rut) return json({ error: 'INCOMPLETE_SUBCONTRACTOR_RUT' }, 409)
-        if (thirdParty.rut !== validRut) return json({ error: 'INVALID_SUBCONTRACTOR_RUT' }, 409)
+        if (thirdParty.rut && thirdParty.rut !== validRut) return json({ error: 'INVALID_SUBCONTRACTOR_RUT' }, 409)
       }
       state = proposed
       for (const key of Object.keys(body.changes || {})) moduleVersions[key] = Number(moduleVersions[key] || 0) + 1

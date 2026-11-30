@@ -13,7 +13,7 @@ function state() {
   }
 }
 
-test('new subcontractors require a valid RUT while an unchanged historical blank remains readable', () => {
+test('API preserves optional RUT for new and existing subcontractors while rejecting invalid RUT', () => {
   const current = state()
   current.subcontratos = [{ id: 'subc-legacy', razon: 'Tercero histórico', rut: '' }]
 
@@ -21,10 +21,7 @@ test('new subcontractors require a valid RUT while an unchanged historical blank
 
   const newBlank = structuredClone(current)
   newBlank.subcontratos.push({ id: 'subc-new', razon: 'Tercero nuevo', rut: '' })
-  assert.throws(
-    () => validateTenantState(newBlank, { previousState: current }),
-    error => error.code === 'INCOMPLETE_SUBCONTRACTOR_RUT'
-  )
+  assert.doesNotThrow(() => validateTenantState(newBlank, { previousState: current }))
 
   const invalid = structuredClone(current)
   invalid.subcontratos.push({ id: 'subc-invalid', razon: 'Tercero inválido', rut: '11.111.111-2' })
@@ -41,10 +38,7 @@ test('new subcontractors require a valid RUT while an unchanged historical blank
   previouslyIdentified.subcontratos[0].rut = '14.507.215-8'
   const cleared = structuredClone(previouslyIdentified)
   cleared.subcontratos[0].rut = ''
-  assert.throws(
-    () => validateTenantState(cleared, { previousState: previouslyIdentified }),
-    error => error.code === 'INCOMPLETE_SUBCONTRACTOR_RUT'
-  )
+  assert.doesNotThrow(() => validateTenantState(cleared, { previousState: previouslyIdentified }))
 })
 
 
