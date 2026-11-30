@@ -66,6 +66,12 @@
 .nk-subscription-packages small { color: var(--mut); }
 .nk-subscription-services { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .nk-subscription-services article { padding: 1rem; border: 1px solid var(--line); border-radius: var(--nk-radius-control, 8px); }
+.nk-my-plan-catalog { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: var(--nk-space-4); margin-block: var(--nk-space-4); }
+.nk-my-plan-offer { min-width: 0; padding: var(--nk-space-4); border: 1px solid var(--line); border-radius: var(--nk-radius-control, 8px); background: var(--surf); overflow-wrap: anywhere; }
+.nk-my-plan-offer h3 { margin-block: 0 var(--nk-space-2); }
+.nk-my-plan-offer p { margin-block: var(--nk-space-2); }
+.nk-my-plan-packages { padding: var(--nk-space-4); margin-block: var(--nk-space-4); border-radius: var(--nk-radius-control, 8px); background: var(--surf-2); }
+.nk-my-plan-packages h3 { margin-top: 0; }
 .nk-subscription-request-list { display: grid; gap: .75rem; }
 .nk-subscription-request-list article { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1rem; border: 1px solid var(--line); border-radius: var(--nk-radius-control, 8px); padding: 1rem; }
 .nk-subscription-request-list small { color: var(--mut); }
