@@ -42,7 +42,7 @@ function WorkerImportGuide() {
           </section>
           <section>
             <h4>Especialidad</h4>
-            <ul>{WORKER_IMPORT_GUIDE.specialties.map(item => <li key={item.value}>{item.value}</li>)}</ul>
+            <ul>{WORKER_IMPORT_GUIDE.specialties.map(item => <li key={item.value}>{item.label} <span>· valor compatible en CSV: <code>{item.value}</code></span></li>)}</ul>
           </section>
           <section>
             <h4>AFP</h4>
