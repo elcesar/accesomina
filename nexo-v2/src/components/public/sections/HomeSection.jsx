@@ -10,7 +10,7 @@ const productNotes = [
   ['Información conectada', 'Accede desde el cliente hasta cada persona, recurso y documento.'],
 ]
 
-export default function HomeSection({ openDemo, openPreview, onNavigate }) {
+export default function HomeSection({ openPreview, onNavigate }) {
   return (
     <section id="inicio" className="nk-hero nk-public-section">
       <div className="nk-hero-copy">
@@ -23,9 +23,9 @@ export default function HomeSection({ openDemo, openPreview, onNavigate }) {
         </p>
 
         <div className="nk-actions">
-          <button className="nk-button nk-button-primary" type="button" onClick={openDemo}>
-            Solicitar demostración
-          </button>
+          <a className="nk-button nk-button-primary" href="mailto:contacto@nexoklar.com">
+            Escribir a contacto@nexoklar.com
+          </a>
           <button
             className="nk-button nk-button-secondary"
             type="button"

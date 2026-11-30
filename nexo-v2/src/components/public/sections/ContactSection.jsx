@@ -1,4 +1,4 @@
-export default function ContactSection({ openDemo, openCompanyRegistration }) {
+export default function ContactSection() {
   return (
     <section id="contacto" className="nk-public-section nk-final-cta">
       <div>
@@ -8,14 +8,11 @@ export default function ContactSection({ openDemo, openCompanyRegistration }) {
           Cuéntanos cómo administras hoy personas, documentos, recursos y cumplimiento. Revisaremos contigo qué módulos necesita tu empresa para comenzar.
         </p>
         <p className="nk-lead">Correo comercial: <a href="mailto:contacto@nexoklar.com">contacto@nexoklar.com</a></p>
-        <p>Solicita una demostración para coordinar una conversación con nuestro equipo.</p>
+        <p>Escríbenos desde tu aplicación de correo para conversar con nuestro equipo. Si no se abre, puedes copiar la dirección de contacto.</p>
         <div className="nk-actions">
-          <button className="nk-button nk-button-primary" type="button" onClick={openDemo}>
-            Solicitar demostración
-          </button>
-          <button className="nk-button nk-button-secondary" type="button" onClick={openCompanyRegistration}>
-            Crear empresa
-          </button>
+          <a className="nk-button nk-button-primary" href="mailto:contacto@nexoklar.com">
+            Escribir a contacto@nexoklar.com
+          </a>
         </div>
       </div>
     </section>
