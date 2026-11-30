@@ -46,6 +46,63 @@ test('CSV de vehículos y alojamientos mantiene API antigua y permite ida y vuel
       }
     }
 
+    // Identical names and names containing a separator must preserve IDs.
+    await fixture.db.query("UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2", [QA_IDS.tenant, 'minas', JSON.stringify([
+      { id: 'client-a', nombre: 'Mismo cliente', mandante: 'Mandante A' }, { id: 'client-b', nombre: 'Mismo cliente', mandante: 'Mandante B' },
+      { id: 'client-c', nombre: 'Empresa, S.A.' }, { id: 'client-d', nombre: 'Empresa; Norte' },
+    ])])
+    for (const type of ['vehiculos', 'hoteles']) {
+      const current = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type])).rows[0].data
+      current[0].minaIds = ['client-b', 'client-c', 'client-d']
+      await fixture.db.query('UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type, JSON.stringify(current)])
+      for (const version of [1, 2]) {
+        const suffix = version === 1 ? '' : '?version=2'
+        const response = await fetch(`${fixture.base}/api/data-transfer/export/${type}${suffix}`, { headers })
+        assert.equal(response.status, 200)
+        const csv = await response.text()
+        const parsed = Papa.parse(csv.replace(/^\uFEFF/, ''), { header: true, skipEmptyLines: true })
+        assert.equal(parsed.data[0][version === 1 ? 'mineras' : 'clientes'], 'client-b;client-c;client-d')
+        const form = new FormData()
+        form.set('file', new Blob([csv], { type: 'text/csv' }), 'roundtrip.csv')
+        form.set('mode', 'replace')
+        const result = await fetch(`${fixture.base}/api/data-transfer/import/${type}`, { method: 'POST', headers, body: form })
+        assert.equal(result.status, 200, await result.text())
+        const stored = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type])).rows[0].data
+        assert.deepEqual(stored[0].minaIds, ['client-b', 'client-c', 'client-d'])
+      }
+      const beforeAmbiguous = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type])).rows[0].data
+      const fields = type === 'vehiculos' ? 'tipo,nombre,clientes\nCamioneta,QA,Mismo cliente' : 'nombre,ciudad,clientes\nQA,Santiago,Mismo cliente'
+      const invalid = new FormData()
+      invalid.set('file', new Blob([fields], { type: 'text/csv' }), 'ambiguous.csv')
+      invalid.set('mode', 'replace')
+      const response = await fetch(`${fixture.base}/api/data-transfer/import/${type}`, { method: 'POST', headers, body: invalid })
+      const body = await response.json()
+      assert.equal(response.status, 400)
+      assert.equal(body.persisted, false)
+      assert.equal(body.issues[0].code, 'AMBIGUOUS_REFERENCE')
+      assert.equal(body.issues[0].column, 'clientes')
+      const unchanged = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, type])).rows[0].data
+      assert.deepEqual(unchanged, beforeAmbiguous)
+    }
+
+    const duplicated = new FormData()
+    duplicated.set('file', new Blob(['nombre,ciudad,clientes,CLIENTES\nQA,Santiago,client-a,client-b'], { type: 'text/csv' }), 'duplicado.csv')
+    duplicated.set('mode', 'replace')
+    const beforeDuplicate = (await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'hoteles'])).rows[0].data
+    const duplicateResponse = await fetch(`${fixture.base}/api/data-transfer/import/hoteles`, { method: 'POST', headers, body: duplicated })
+    const duplicateBody = await duplicateResponse.json()
+    assert.equal(duplicateResponse.status, 400)
+    assert.equal(duplicateBody.persisted, false)
+    assert.equal(duplicateBody.issues[0].code, 'DUPLICATE_COLUMN')
+    assert.deepEqual((await fixture.db.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'hoteles'])).rows[0].data, beforeDuplicate)
+
+    const unsafe = [{ id: 'hotel-unsafe', nombre: 'QA', ciudad: 'Santiago', minaIds: ['id;irrepresentable'] }]
+    await fixture.db.query('UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'hoteles', JSON.stringify(unsafe)])
+    const unsafeExport = await fetch(`${fixture.base}/api/data-transfer/export/hoteles?version=2`, { headers })
+    assert.equal(unsafeExport.status, 409)
+    assert.equal((await unsafeExport.json()).error, 'CSV_UNSAFE_CLIENT_REFERENCE')
+    await fixture.db.query('UPDATE tenant_module_state SET data=$3::jsonb WHERE tenant_id=$1 AND module_key=$2', [QA_IDS.tenant, 'hoteles', JSON.stringify(beforeDuplicate)])
+
     const invalidVersion = await fetch(`${fixture.base}/api/data-transfer/export/vehiculos?version=3`, { headers })
     assert.equal(invalidVersion.status, 400)
 

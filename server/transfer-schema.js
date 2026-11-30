@@ -11,6 +11,33 @@ export function csvFormatVersion(value) {
   return null
 }
 
+// Prefer readable names, but never export a name that the CSV importer could
+// split or resolve to a different client. Identifiers remain accepted in v1.
+export function clientReferenceExporter(clients = []) {
+  const byId = new Map(clients.map(row => [String(row.id), row]))
+  const nameCounts = new Map()
+  for (const row of clients) {
+    const name = String(row.nombre || '').trim().toLowerCase()
+    nameCounts.set(name, (nameCounts.get(name) || 0) + 1)
+  }
+  return ids => (ids || []).map(value => {
+    const id = String(value)
+    const client = byId.get(id)
+    const name = String(client?.nombre || '')
+    const key = name.trim().toLowerCase()
+    const collidesWithId = byId.has(name.trim()) && name.trim() !== id
+    const safeName = name && !/[;,]/.test(name) && nameCounts.get(key) === 1 && !collidesWithId
+    const result = safeName ? name : id
+    if (!result || /[;,]/.test(result) || (!safeName && result.trim() !== result)) {
+      const error = new Error('No se puede exportar una referencia de cliente de forma inequívoca. Revisa el identificador del cliente.')
+      error.status = 409
+      error.code = 'CSV_UNSAFE_CLIENT_REFERENCE'
+      throw error
+    }
+    return result
+  }).join(';')
+}
+
 export function csvExportShape(type, headers, rows, version) {
   const aliases = version === 2 ? ALIASES[type] || {} : {}
   const renamed = Object.fromEntries(Object.entries(aliases).map(([current, legacy]) => [legacy, current]))
