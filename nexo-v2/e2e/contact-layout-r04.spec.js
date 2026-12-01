@@ -6,7 +6,7 @@ for (const width of [375, 390, 768, 1440, 1920]) {
     await expect(page.locator('.nk-contact-intro')).toBeVisible()
     await expect(page.getByRole('heading', { name: '¿Qué podemos revisar contigo?' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Solicitar demostración' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Crear empresa' })).toBeVisible()
+    await expect(page.locator('#contacto').getByRole('button', { name: 'Crear empresa', exact: true })).toBeVisible()
     const intro = await page.locator('.nk-contact-intro').boundingBox()
     const topics = await page.locator('.nk-contact-topics').boundingBox()
     if (width >= 1440) expect(topics.x).toBeGreaterThanOrEqual(intro.x + intro.width - 1)
