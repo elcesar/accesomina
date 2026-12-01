@@ -46,7 +46,7 @@ test('un cliente puede iniciar sesión y llegar al panel de control', async ({ p
 test('un Client Admin puede crear un cliente desde la ficha comercial', async ({ page }) => {
   await mockApi(page); await page.goto('/app/clientes/nuevo'); const fields = page.locator('.nk-client-form-grid')
   await fields.locator('input').nth(0).fill('Minera Automatizada QA'); await fields.locator('input').nth(1).fill('Mandante QA'); await fields.locator('input').nth(2).fill('76.345.678-5')
-  await fields.locator('select').nth(1).selectOption({ label: 'Antofagasta' }); await fields.locator('select').nth(2).selectOption({ label: 'Antofagasta' }); await page.getByRole('button', { name: 'Guardar cambios' }).click()
+  await fields.locator('select').nth(1).selectOption({ label: 'Antofagasta' }); await fields.locator('select').nth(2).selectOption({ label: 'Antofagasta' }); await page.getByRole('button', { name: 'Guardar cliente' }).click()
   await expect(page.getByRole('heading', { name: 'Minera Automatizada QA', level: 2 })).toBeVisible()
 })
 

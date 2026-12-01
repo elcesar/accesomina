@@ -1,19 +1,27 @@
 import { test, expect } from '@playwright/test'
-import { PUBLIC_PAGES } from '../src/config/public-pages.js'
+import { PUBLIC_PAGES, PUBLIC_PLANS_APPROVED } from '../src/config/public-pages.js'
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/me') return route.fulfill({ status: 401, json: { error: 'AUTH_REQUIRED' } })
     if (path === '/api/auth/register') return route.fulfill({ status: 400, json: { error: 'INVITE_CODE_INVALID' } })
     return route.fulfill({ json: path === '/api/auth/config' ? { registrationEnabled: true } : {} })
   })
 })
 test('public routes have unique titles, a main heading, canonical URL and crawlable links', async ({ page }) => {
-  for (const item of Object.values(PUBLIC_PAGES)) {
+  for (const [key, item] of Object.entries(PUBLIC_PAGES)) {
+    if (key === 'planes' && !PUBLIC_PLANS_APPROVED) continue
     await page.goto(item.path)
     await expect(page.locator('main h1')).toHaveCount(1)
     await expect(page).toHaveTitle(`Nexo Klar · ${item.title}`)
     await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', `https://nexoklar.com${item.path}`)
+  }
+  if (!PUBLIC_PLANS_APPROVED) {
+    await page.goto('/planes')
+    await expect(page).toHaveURL(/\/contacto$/)
+    await expect(page).toHaveTitle('Nexo Klar · Contacto')
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', 'https://nexoklar.com/contacto')
   }
   await page.goto('/#solucion')
   await expect(page).toHaveURL(/\/plataforma$/)
@@ -22,6 +30,65 @@ test('public routes have unique titles, a main heading, canonical URL and crawla
   await page.goBack()
   await expect(page).toHaveURL(/\/plataforma$/)
 })
+
+test('unknown public route has isolated 404 metadata and is not indexable', async ({ page }) => {
+  await page.goto('/pagina-que-no-existe-qa')
+  await expect(page).toHaveTitle('Nexo Klar · Página no encontrada')
+  await expect(page.getByRole('heading', { name: 'Página no encontrada', exact: true })).toBeVisible()
+  await expect(page.locator('link[rel=canonical]')).toHaveCount(0)
+  await expect(page.locator('meta[name=robots]')).toHaveAttribute('content', 'noindex, follow')
+  await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', 'https://nexoklar.com/pagina-que-no-existe-qa')
+  await expect(page.getByRole('link', { name: 'Ir al inicio', exact: true })).toHaveAttribute('href', '/')
+
+  await page.getByRole('link', { name: 'Ir al inicio', exact: true }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', 'https://nexoklar.com/')
+  await page.goto('/contacto')
+  await expect(page).toHaveTitle('Nexo Klar · Contacto')
+  await expect(page.locator('meta[name=robots]')).toHaveCount(0)
+  await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', 'https://nexoklar.com/contacto')
+})
+
+test('the public plans route follows the commercial publication gate', async ({ page }) => {
+  await page.goto('/planes')
+  if (PUBLIC_PLANS_APPROVED) {
+    await expect(page).toHaveTitle('Nexo Klar · Planes y precios')
+    return
+  }
+  await expect(page).toHaveURL(/\/contacto$/)
+  await expect(page).toHaveTitle('Nexo Klar · Contacto')
+  await expect(page.locator('[data-plan-code]')).toHaveCount(0)
+})
+
+test('Inicio y Producto muestran la ilustración demostrativa con la identidad oficial', async ({ page }) => {
+  const asset = await page.request.get('/product-overview.svg')
+  const svg = await asset.text()
+
+  expect(asset.ok()).toBeTruthy()
+  expect(svg).toContain("Logotipo oficial incrustado")
+  expect(svg).toContain('viewBox="0 0 565.09198 142.45332"')
+  expect(svg).not.toContain('href="/brand/NK-color-horizontal.svg"')
+  expect(svg).toContain('font-family="Manrope, Inter, sans-serif"')
+  expect(svg).not.toMatch(/AccesoMina|Arial/i)
+
+  for (const route of ['/', '/producto']) {
+    await page.setViewportSize({ width: 1440, height: 975 })
+    await page.goto(route)
+
+    const illustration = page.locator('img[src="/product-overview.svg"]')
+    await expect(illustration).toBeVisible()
+    await expect(illustration).toHaveAttribute('alt', 'Ilustración demostrativa del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas.')
+    const intrinsicSize = await illustration.evaluate(image => ({ width: image.naturalWidth, height: image.naturalHeight }))
+    expect(intrinsicSize.width).toBeGreaterThan(0)
+    expect(intrinsicSize.height).toBeGreaterThan(0)
+
+    const box = await illustration.boundingBox()
+    expect(box?.width).toBeGreaterThan(300)
+    expect(box?.height).toBeGreaterThan(180)
+    expect((await illustration.screenshot()).byteLength).toBeGreaterThan(4_000)
+  }
+})
+
 test('invalid registration reports all fields and makes invitation errors actionable', async ({ page }) => {
   await page.goto('/crear-empresa')
   await page.getByRole('button', { name: 'Crear sitio privado vacío' }).click()

@@ -102,11 +102,13 @@ async function delegatedDocument(auth, { file = pdfFile(), type = 'subscription_
   const req = { auth: globalAuth, params: { id: auth.tenantId, ...(downloadId ? { fileId: downloadId } : {}) },
     body: { entityType: type, entityId: 'qa-commercial-document' }, file: downloadId ? undefined : file,
     method: downloadId ? 'GET' : 'POST', headers: {}, url: '/', originalUrl: '/', baseUrl: '' };
-  const globalGuard = subscriptionRouter.stack.find(layer => layer.handle.name === 'requireGlobal').handle;
+  const globalGuard = subscriptionRouter.stack.find(layer => layer.handle.name === 'requireSubscriptionAdmin').handle;
   let allowed = false;
   await globalGuard(req, res, error => { if (error) res.fail(error); else allowed = true; });
   if (!allowed) return res.completed;
   const routePath = downloadId ? '/subscriptions/admin/companies/:id/documents/:fileId' : '/subscriptions/admin/companies/:id/documents';
+  const handlers=route(subscriptionRouter,routePath,downloadId?'get':'post').stack;
+  if(handlers.length>1){allowed=false;await handlers[0].handle(req,res,error=>{if(error)res.fail(error);else allowed=true;});if(!allowed)return res.completed;}
   route(subscriptionRouter, routePath, downloadId ? 'get' : 'post').stack.at(-1).handle(req, res, error => res.fail(error || new Error('Document delegation did not finish')));
   return res.completed;
 }
@@ -126,10 +128,16 @@ test('CSV append and backup restore cannot exceed capacity or change version, se
   const accepted = await snapshot(auth);
   assert.equal(accepted.data.length, 15);
   const overflow = `nombre,rut\nPersona excedida QA,${rut(40_000_001)}\n`;
-  await assert.rejects(() => invoke(dataTransferRouter, '/import/:type', 'post', { auth, params: { type: 'trabajadores' }, file: { buffer: Buffer.from(overflow) } }), error => error.code === 'SUBSCRIPTION_WORKER_LIMIT');
+  const rejectedCsv = await invoke(dataTransferRouter, '/import/:type', 'post', { auth, params: { type: 'trabajadores' }, file: { buffer: Buffer.from(overflow) } });
+  assert.equal(rejectedCsv.statusCode, 409);
+  assert.equal(rejectedCsv.body.error, 'SUBSCRIPTION_WORKER_LIMIT');
+  assert.equal(rejectedCsv.body.persisted, false);
   assert.deepEqual(await snapshot(auth), accepted);
   const backup = { format: BACKUP_FORMAT, version: 2, modules: { trabajadores: workers(16) }, settings: { branding: { displayName: 'No debe persistir' } } };
-  await assert.rejects(() => invoke(dataTransferRouter, '/import/:type', 'post', { auth, params: { type: 'backup' }, file: { buffer: Buffer.from(JSON.stringify(backup)) } }), error => error.code === 'SUBSCRIPTION_WORKER_LIMIT');
+  const rejectedBackup = await invoke(dataTransferRouter, '/import/:type', 'post', { auth, params: { type: 'backup' }, file: { buffer: Buffer.from(JSON.stringify(backup)) } });
+  assert.equal(rejectedBackup.statusCode, 409);
+  assert.equal(rejectedBackup.body.error, 'SUBSCRIPTION_WORKER_LIMIT');
+  assert.equal(rejectedBackup.body.persisted, false);
   assert.deepEqual(await snapshot(auth), accepted);
 });
 
