@@ -713,6 +713,30 @@
   .nk-final-cta > .nk-contact-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* QA #102: public controls must have touch targets >= 44 px on mobile.
+   Scoped to narrow public pages; preserve existing contact and registration flows. */
+@media (max-width: 600px) {
+  .nk-public-site .nk-button {
+    height: auto;
+    min-height: var(--nk-touch-min);
+  }
+  .nk-access-form input:not([type='checkbox']):not([type='radio']),
+  .nk-access-form select,
+  .nk-public-form input:not([type='checkbox']):not([type='radio']),
+  .nk-public-form select {
+    min-height: var(--nk-touch-min);
+  }
+  .nk-access-form-row > label {
+    grid-template-rows: auto minmax(var(--nk-touch-min), auto) auto;
+  }
+  .nk-public-footer a,
+  .nk-public-footer button {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--nk-touch-min);
+  }
+}
+
 /* =========================================================
    11. PRODUCT LIGHTBOX
    ========================================================= */
