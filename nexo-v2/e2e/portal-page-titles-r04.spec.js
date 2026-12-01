@@ -40,6 +40,37 @@ test('el título de altas es específico y una ruta inexistente conserva su 404'
     await page.goto(path)
     await expect(page).toHaveTitle(`Nexo Klar · ${title}`)
   }
+  // Existing secondary create route must never inherit the title of the previous page.
+  await page.goto('/app/llamados/nuevo')
+  await expect(page).toHaveTitle('Nexo Klar · Nueva convocatoria')
+    await page.goto('/app/ruta-inexistente-qa')
+  await expect(page).toHaveTitle('Nexo Klar · Página no encontrada')
+})
+
+test('navegación interna, regreso y acceso directo mantienen títulos correctos sin datos del tenant', async ({ page }) => {
+  await page.goto('/app')
+  await expect(page).toHaveTitle('Nexo Klar · Panel de control')
+  const personas = page.locator('a.nk-side-link[href="/app/trabajadores"]')
+  await personas.click()
+  await expect(page).toHaveTitle('Nexo Klar · Personas')
+
+  await page.goBack()
+  await expect(page).toHaveTitle('Nexo Klar · Panel de control')
+  await page.goForward()
+  await expect(page).toHaveTitle('Nexo Klar · Personas')
+
+  for (const [path, expected] of [
+    ['/app/llamados/nuevo', 'Nueva convocatoria'],
+    ['/app/trabajadores/nuevo', 'Nueva persona'],
+    ['/app/clientes/qa-id', 'Ficha de cliente'],
+    ['/app/contratos/qa-id', 'Ficha de contrato'],
+    ['/app/servicios/qa-id', 'Orden de servicio'],
+  ]) {
+    await page.goto(path)
+    await expect(page).toHaveTitle(`Nexo Klar · ${expected}`)
+    expect(await page.title()).not.toContain('Empresa QA')
+  }
+
   await page.goto('/app/ruta-inexistente-qa')
   await expect(page).toHaveTitle('Nexo Klar · Página no encontrada')
 })

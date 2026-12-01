@@ -144,6 +144,7 @@ export function portalTitleForPath(pathname) {
     '/app/clientes/nuevo': 'Nuevo cliente',
     '/app/contratos/nuevo': 'Nuevo contrato',
     '/app/servicios/nuevo': 'Nueva orden de servicio',
+    '/app/llamados/nuevo': 'Nueva convocatoria',
   }
   if (special[path]) return special[path]
   const items = [...NAV, NEXO_ADMIN_NAV].flatMap(group => group.items)
