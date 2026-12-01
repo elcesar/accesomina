@@ -165,6 +165,7 @@ export default function TercerosSubcontratosPage() {
     setRutValidationRequested(false)
     setRutServerError('')
     setNameError('')
+    setError('')
     setCreating(true)
   }
 
@@ -261,7 +262,7 @@ export default function TercerosSubcontratosPage() {
         </div>
       </header>
 
-      {error && <div className="nk-third-feedback error"><span>{error}</span><button className="nk-icon-button" type="button" onClick={() => setError('')}><IconX size={15} /></button></div>}
+      {error && !(selected || creating) && <div className="nk-third-feedback error" role="alert"><span>{error}</span><button className="nk-icon-button" type="button" onClick={() => setError('')} aria-label="Cerrar aviso"><IconX size={15} /></button></div>}
 
       <section className="nk-third-filters nk-card" aria-label="Filtros de terceros">
         <label className="nk-search"><IconSearch size={16} /><input aria-label="Razón social, RUT o servicio" value={query} onChange={event => setQuery(event.target.value)} placeholder="Razón social, RUT o servicio" /></label>
@@ -324,6 +325,8 @@ export default function TercerosSubcontratosPage() {
             <div><button className="nk-third-back" type="button" onClick={closeDetail}><IconArrowLeft size={16} />Volver a terceros y subcontratos</button><p className="nk-third-eyebrow">{creating ? 'Nuevo tercero' : 'Ficha del tercero'}</p><h2>{creating ? 'Registrar tercero' : form.razon || 'Empresa colaboradora'}</h2></div>
             <div className="nk-actions"><ActionButton disabledReason="Completa la información obligatoria y revisa las selecciones de este formulario para continuar." className="nk-button nk-button-primary" type="submit" disabled={saving}>{saving ? 'Guardando…' : creating ? 'Registrar tercero' : 'Guardar cambios'}</ActionButton></div>
           </div>
+
+          {error && <div className="nk-third-feedback error" role="alert"><span>{error}</span><button className="nk-icon-button" type="button" onClick={() => setError('')} aria-label="Cerrar aviso"><IconX size={15} /></button></div>}
 
           <div className="nk-commercial-form-grid">
             <div className="nk-field nk-commercial-span-2"><label className="nk-label" htmlFor="third-party-name">Razón social</label><input ref={nameInputRef} id="third-party-name" name="razon" className="nk-input" required aria-invalid={Boolean(nameError)} aria-describedby={nameError ? 'third-party-name-error' : undefined} value={form.razon} onChange={e => { setNameError(''); setForm(current => ({ ...current, razon: e.target.value })) }} />{nameError && <p id="third-party-name-error" className="nk-field-error" role="alert">{nameError}</p>}</div>
