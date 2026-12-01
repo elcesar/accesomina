@@ -30,3 +30,48 @@ for (const width of [375, 1440, 1920]) {
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 }
+
+test('QA #101: Contacto aprovecha el alto disponible a 1920 × 1031', async ({ page }) => {
+  const width = 1920
+  const height = 1031
+  await page.setViewportSize({ width, height })
+  await page.goto('/contacto')
+  const intro = page.locator('.nk-contact-intro')
+  const topics = page.locator('.nk-contact-topics')
+  await expect(intro).toBeVisible()
+  await expect(topics).toBeVisible()
+
+  const metrics = await page.evaluate(() => {
+    const bounds = selector => {
+      const rect = document.querySelector(selector).getBoundingClientRect()
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, height: rect.height }
+    }
+    const main = bounds('.nk-public-site main')
+    const introduction = bounds('.nk-contact-intro')
+    const support = bounds('.nk-contact-topics')
+    const contentTop = Math.min(introduction.top, support.top)
+    const contentBottom = Math.max(introduction.bottom, support.bottom)
+    return {
+      occupiedHeight: contentBottom - contentTop,
+      contentTop,
+      contentBottom,
+      mainTop: main.top,
+      mainBottom: main.bottom,
+      leftColumnRight: introduction.right,
+      rightColumnLeft: support.left,
+      documentWidth: document.documentElement.scrollWidth,
+    }
+  })
+
+  // R04 measured only 36% viewport occupancy before the two-column composition.
+  // Require a meaningful improvement, not simply two visible elements.
+  expect(metrics.occupiedHeight / height).toBeGreaterThanOrEqual(0.40)
+  // The composition must be distributed centrally, not leave most free space on one side.
+  const topGap = metrics.contentTop - metrics.mainTop
+  const bottomGap = metrics.mainBottom - metrics.contentBottom
+  expect(topGap).toBeGreaterThanOrEqual(-1)
+  expect(bottomGap).toBeGreaterThanOrEqual(-1)
+  expect(Math.abs(topGap - bottomGap)).toBeLessThanOrEqual(height * 0.15)
+  expect(metrics.rightColumnLeft).toBeGreaterThanOrEqual(metrics.leftColumnRight - 1)
+  expect(metrics.documentWidth).toBeLessThanOrEqual(width)
+})
