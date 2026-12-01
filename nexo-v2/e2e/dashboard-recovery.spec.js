@@ -67,6 +67,40 @@ async function mockDashboardApi(page, { failureStatus, failureWaitFor, retryStat
 
 const metric = (page, label) => page.locator('.nk-dashboard-metric').filter({ hasText: label })
 
+test('Panel, centro operativo y ficha de cliente excluyen órdenes finalizadas o canceladas', async ({ page }) => {
+  const statuses = ['activo', 'pendiente', 'en_revision', 'cerrado', 'cerrada', 'cancelado', 'cancelada', 'finalizado', 'finalizada']
+  const state = {
+    trabajadores: [], restricted: [], asignaciones: [], turnos: [],
+    minas: [{ id: 'client-qa', nombre: 'Cliente QA', estado: 'activo' }],
+    mantenciones: statuses.map((estado, i) => ({ id: `order-${i}`, nombre: `Orden ${estado}`, estado, minaId: 'client-qa' })),
+  }
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    const json = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    if (path === '/api/auth/me') return json(session)
+    if (path === '/api/settings') return json({ settings: { branding: { theme: 'light' } } })
+    if (path === '/api/subscription') return json({ legacy: true, canOperate: true })
+    if (path === '/api/subscriptions/admin/access') return json({ capabilities: [] })
+    if (path === '/api/state') return json({ state, moduleVersions: {} })
+    return json({})
+  })
+
+  await page.goto('/app')
+  await expect(metric(page, 'OS activas')).toContainText('3')
+  await expect(page.getByText('3 órdenes de servicio activas')).toBeVisible()
+
+  await page.goto('/app/operaciones')
+  const table = page.locator('.nk-ops-service-table')
+  await expect(table.getByRole('row')).toHaveCount(4) // encabezado + tres no terminales
+  for (const status of statuses.slice(3)) await expect(table.getByText(`Orden ${status}`, { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('Orden de servicio')).toHaveCount(1)
+  for (const status of statuses.slice(3)) await expect(page.getByLabel('Orden de servicio').getByRole('option', { name: `Orden ${status}`, exact: true })).toHaveCount(0)
+
+  await page.goto('/app/clientes')
+  await page.getByRole('button', { name: /^Cliente QA\b/ }).click()
+  await expect(page.locator('.nk-client-summary-field').filter({ hasText: 'Órdenes de servicio activas' })).toContainText('3')
+})
+
 for (const status of [500, 503]) {
   test('Panel de control: 200 → ' + status + ' → 200 conserva datos y recupera una sola vez', async ({ page }) => {
     const pendingFailure = deferred()

@@ -19,6 +19,12 @@ const OPERATIONAL_ASSIGNMENT_STATES = new Set([
 const CLOSED_RESTRICTION_STATES = new Set(['levantada', 'cerrada', 'inactiva'])
 const normalized = value => String(value || '').trim().toLocaleLowerCase()
 
+// Historic service orders use both grammatical genders for terminal states.
+// Pending and other non-terminal states retain their existing behaviour.
+export function projectIsClosed(project) {
+  return CLOSED_PROJECT_STATES.has(normalized(project?.estado))
+}
+
 const localDay = operationalDay
 
 function dateValue(record, keys) {
@@ -61,7 +67,7 @@ export function projectIsOperational(project, today = localDay()) {
 }
 
 export function projectCanAcceptAssignment(project, today = localDay()) {
-  if (!project || CLOSED_PROJECT_STATES.has(normalized(project.estado))) return false
+  if (!project || projectIsClosed(project)) return false
   const timing = windowState(project, today)
   return timing !== 'past' && (
     OPERATIONAL_PROJECT_STATES.has(normalized(project.estado)) ||
