@@ -16,6 +16,24 @@ test('disabled primary action explains its prerequisite',async({page})=>{
  expect(id).toBeTruthy()
  await expect(page.locator(`[id="${id}"]`)).toContainText('persona habilitada')
 })
+test('prevención ve por qué no puede crear bodegas ni ubicaciones',async({page})=>{
+ role='prevencion'
+ await page.route('**/api/state',route=>route.fulfill({json:{state:{bodegas:[{id:'b1',name:'Bodega QA'}]},moduleVersions:{}}}))
+ await page.goto('/app/bodegas')
+ await expect(page.getByText('Bodega QA')).toBeVisible()
+ await expect(page.getByRole('button',{name:'Crear bodega'})).toBeDisabled()
+ await expect(page.getByRole('button',{name:'Ubicación interna'})).toBeDisabled()
+ await expect(page.getByText('No tienes permiso para crear bodegas.',{exact:false})).toBeVisible()
+})
+test('administración puede abrir los formularios de bodega y ubicación',async({page})=>{
+ await page.route('**/api/state',route=>route.fulfill({json:{state:{bodegas:[{id:'b1',name:'Bodega QA'}]},moduleVersions:{}}}))
+ await page.goto('/app/bodegas')
+ await page.getByRole('button',{name:'Crear bodega'}).click()
+ await expect(page.getByRole('heading',{name:'Nueva bodega'})).toBeVisible()
+ await page.getByRole('button',{name:'Cancelar'}).click()
+ await page.getByRole('button',{name:'Ubicación interna'}).click()
+ await expect(page.getByRole('heading',{name:'Nueva ubicación interna'})).toBeVisible()
+})
 test('saving confirms success and route navigation clears feedback',async({page})=>{
  await page.goto('/app/configuracion')
  await page.getByRole('button',{name:'Guardar configuración',exact:true}).click()

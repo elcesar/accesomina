@@ -4,11 +4,16 @@ import { includesSearch } from '../services/search.js'
 import { useEffect, useMemo, useState } from 'react'
 import { IconBuildingWarehouse, IconMapPin, IconPlus, IconRefresh, IconSearch } from '@tabler/icons-react'
 import { api } from '../services/api.js'
+import { useAuth } from '../services/auth.jsx'
+import { useModuleAccess } from '../services/module-access.jsx'
+import { roleCanWriteStateKey } from '../../../shared/role-access.js'
 import '../styles/bodegas.css'
 
 const rows = value => Array.isArray(value) ? value : []
 
 export default function BodegasPage() {
+  const { session } = useAuth()
+  const { canWrite } = useModuleAccess()
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -29,6 +34,8 @@ export default function BodegasPage() {
   const state = response?.state || response || {}
   const versions = response?.moduleVersions || {}
   const warehouseKey = rows(state.warehouses).length ? 'warehouses' : 'bodegas'
+  const canCreateWarehouse = canWrite('vehiculos') && roleCanWriteStateKey(session?.user?.role, warehouseKey)
+  const canCreateLocation = canWrite('vehiculos') && roleCanWriteStateKey(session?.user?.role, 'inventoryLocations')
   const warehouses = rows(state[warehouseKey])
   const locations = rows(state.inventoryLocations)
   const items = rows(state.inventoryItems)
@@ -55,16 +62,19 @@ export default function BodegasPage() {
   }), [warehouses, locations, items])
 
   function openWarehouse() {
+    if (!canCreateWarehouse) return
     setForm({ name: '', type: 'Central', zone: '', responsible: '' })
     setEditor('warehouse')
   }
 
   function openLocation() {
+    if (!canCreateLocation || !warehouses.length) return
     setForm({ warehouseId: warehouses[0]?.id || '', name: '', code: '', zone: '', responsible: '' })
     setEditor('location')
   }
 
   async function save() {
+    if ((editor === 'warehouse' && !canCreateWarehouse) || (editor === 'location' && !canCreateLocation)) { setError('No tienes permiso para crear este registro. Solicita acceso al administrador de tu empresa.'); return }
     if (editor === 'warehouse' && !String(form.name || '').trim()) { setError('Ingresa el nombre de la bodega.'); return }
     if (editor === 'location' && (!form.warehouseId || !String(form.name || '').trim())) { setError('Selecciona la bodega e ingresa el nombre de la ubicación interna.'); return }
     setSaving(true); setError('')
@@ -99,8 +109,8 @@ export default function BodegasPage() {
         </div>
         <div className="nk-page-header-actions">
           <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</ActionButton>
-          <ActionButton disabledReason="Primero debes crear una bodega." className="nk-button nk-button-secondary" onClick={openLocation} disabled={!warehouses.length}><IconMapPin size={15}/> Ubicación interna</ActionButton>
-          <button className="nk-button nk-button-primary" onClick={openWarehouse}><IconPlus size={15}/> Crear bodega</button>
+          <ActionButton disabledReason={!canCreateLocation ? 'No tienes permiso para crear ubicaciones. Solicita acceso al administrador de tu empresa.' : 'Primero debes crear una bodega.'} className="nk-button nk-button-secondary" onClick={openLocation} disabled={!canCreateLocation || !warehouses.length}><IconMapPin size={15}/> Ubicación interna</ActionButton>
+          <ActionButton disabledReason="No tienes permiso para crear bodegas. Solicita acceso al administrador de tu empresa." className="nk-button nk-button-primary" onClick={openWarehouse} disabled={!canCreateWarehouse}><IconPlus size={15}/> Crear bodega</ActionButton>
         </div>
       </header>
 
