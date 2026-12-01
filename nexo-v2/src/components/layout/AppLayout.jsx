@@ -3,7 +3,7 @@ import { ErrorPage } from '../ui/ErrorPage.jsx'
 import { IconLock } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import Sidebar from './Sidebar.jsx'
+import Sidebar, { portalTitleForPath } from './Sidebar.jsx'
 import Header from './Header.jsx'
 import { api } from '../../services/api.js'
 import { applyTenantBranding } from '../../services/theme.js'
@@ -73,6 +73,11 @@ function AppLayoutContent() {
   const [branding, setBranding] = useState({})
   const [modules, setModules] = useState({})
   const [loadingModules, setLoadingModules] = useState(true)
+
+  useEffect(() => {
+    const title = portalTitleForPath(pathname)
+    if (title) document.title = `Nexo Klar · ${title}`
+  }, [pathname])
 
   useEffect(() => {
     let active = true
