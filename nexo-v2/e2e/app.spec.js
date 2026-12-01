@@ -29,8 +29,12 @@ async function mockApi(page, { session = clientAdmin, signedIn = true } = {}) {
 test('la navegación pública muestra una sección distinta por opción', async ({ page }) => {
   await mockApi(page, { signedIn: false }); await page.goto('/')
   await expect(page.getByRole('heading', { name: /Convierte información dispersa/i })).toBeVisible()
-  await page.getByRole('button', { name: 'Plataforma' }).click(); await expect(page.getByRole('heading', { name: /De la oportunidad al servicio cerrado/i })).toBeVisible()
-  await page.getByRole('button', { name: 'Propósito' }).click(); await expect(page.locator('[data-public-page="proposito"]')).toBeVisible(); await expect(page.getByRole('heading', { name: /Creemos que las mejores decisiones nacen de información confiable/i })).toBeVisible()
+  const platform = page.getByRole('link', { name: 'Plataforma', exact: true })
+  await expect(platform).toHaveAttribute('href', '/plataforma'); await platform.click()
+  await expect(page).toHaveURL(/\/plataforma$/); await expect(page.getByRole('heading', { name: /De la oportunidad al servicio cerrado/i })).toBeVisible()
+  const purpose = page.getByRole('link', { name: 'Propósito', exact: true })
+  await expect(purpose).toHaveAttribute('href', '/proposito'); await purpose.click()
+  await expect(page).toHaveURL(/\/proposito$/); await expect(page.locator('[data-public-page="proposito"]')).toBeVisible(); await expect(page.getByRole('heading', { name: /Creemos que las mejores decisiones nacen de información confiable/i })).toBeVisible()
 })
 
 test('un cliente puede iniciar sesión y llegar al panel de control', async ({ page }) => {
@@ -42,7 +46,7 @@ test('un cliente puede iniciar sesión y llegar al panel de control', async ({ p
 test('un Client Admin puede crear un cliente desde la ficha comercial', async ({ page }) => {
   await mockApi(page); await page.goto('/app/clientes/nuevo'); const fields = page.locator('.nk-client-form-grid')
   await fields.locator('input').nth(0).fill('Minera Automatizada QA'); await fields.locator('input').nth(1).fill('Mandante QA'); await fields.locator('input').nth(2).fill('76.345.678-5')
-  await fields.locator('select').nth(1).selectOption({ label: 'Antofagasta' }); await fields.locator('select').nth(2).selectOption({ label: 'Antofagasta' }); await page.getByRole('button', { name: 'Guardar cambios' }).click()
+  await fields.locator('select').nth(1).selectOption({ label: 'Antofagasta' }); await fields.locator('select').nth(2).selectOption({ label: 'Antofagasta' }); await page.getByRole('button', { name: 'Guardar cliente' }).click()
   await expect(page.getByRole('heading', { name: 'Minera Automatizada QA', level: 2 })).toBeVisible()
 })
 
