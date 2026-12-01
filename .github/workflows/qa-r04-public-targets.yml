@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'nexo-v2/src/styles/landing.css'
+      - 'nexo-v2/src/styles/control-targets.css'
       - 'nexo-v2/e2e/public-mobile-targets-r04.spec.js'
       - '.github/workflows/qa-r04-public-targets.yml'
   workflow_dispatch:
