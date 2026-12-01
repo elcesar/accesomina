@@ -716,6 +716,23 @@
 
 .nk-contact-topics li + li { margin-top: var(--nk-space-3); }
 
+/* QA #101: use the desktop viewport vertically rather than centering a short strip.
+   Stretch both real content regions; the supporting panel remains visually present. */
+@media (min-width: 1024px) {
+  .nk-final-cta > .nk-contact-layout {
+    min-height: 46vh;
+    align-items: stretch;
+  }
+
+  .nk-contact-intro,
+  .nk-contact-topics {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+}
+
+
 @media (max-width: 700px) {
   .nk-final-cta > .nk-contact-layout { grid-template-columns: minmax(0, 1fr); }
 }
