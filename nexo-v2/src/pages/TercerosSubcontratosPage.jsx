@@ -86,6 +86,7 @@ export default function TercerosSubcontratosPage() {
   const [rutServerError, setRutServerError] = useState('')
   const [nameError, setNameError] = useState('')
   const nameInputRef = useRef(null)
+  const newThirdButtonRef = useRef(null)
 
   async function load() {
     setLoading(true)
@@ -129,6 +130,10 @@ export default function TercerosSubcontratosPage() {
     }
   }, [creating, selectedId])
 
+  // The editor is below the table: focus brings it into view for both mouse
+  // and keyboard users, including when many existing rows are present.
+  useEffect(() => { if (creating) nameInputRef.current?.focus() }, [creating])
+
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase()
     return rows.filter(item => {
@@ -152,6 +157,10 @@ export default function TercerosSubcontratosPage() {
   }
 
   function openNew() {
+    if (creating) {
+      nameInputRef.current?.focus()
+      return
+    }
     setSelectedId(null)
     setRutValidationRequested(false)
     setRutServerError('')
@@ -174,6 +183,7 @@ export default function TercerosSubcontratosPage() {
     setRutServerError('')
     setNameError('')
     setForm(EMPTY_FORM)
+    newThirdButtonRef.current?.focus()
   }
 
   async function save(event) {
@@ -247,7 +257,7 @@ export default function TercerosSubcontratosPage() {
         </div>
         <div className="nk-actions">
           <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={15} /> Actualizar</ActionButton>
-          <button className="nk-button nk-button-primary" type="button" onClick={openNew}><IconPlus size={15} /> Nuevo tercero</button>
+          <button ref={newThirdButtonRef} className="nk-button nk-button-primary" type="button" onClick={openNew}><IconPlus size={15} /> Nuevo tercero</button>
         </div>
       </header>
 
