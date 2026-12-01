@@ -166,9 +166,7 @@ export default function UsuariosPermisosPage() {
     setMessage('')
     try {
       const result = await api.post(`/users/${user.id}/reset-password`, {})
-      setMessage(result?.temporaryPassword
-        ? `Acceso restablecido para ${user.email}. Contraseña temporal: ${result.temporaryPassword}`
-        : `Acceso restablecido para ${user.email}.`)
+      setMessage(result?.message || `Se envió un enlace de restablecimiento a ${user.email}.`)
     } catch (error) { throw new Error(error.message || 'No fue posible restablecer el acceso.') }
     finally { setBusy('') }
   }
@@ -237,7 +235,7 @@ export default function UsuariosPermisosPage() {
                     <td>
                       <div className="nk-user-actions">
                         {admin && !self && !protectedUser ? <>
-                          {pendingInvitation ? <ActionButton disabledReason={user.active ? 'Espera mientras se completa la operación en curso.' : 'Activa la cuenta antes de reenviar su invitación.'} className="nk-button nk-button-secondary nk-button-sm" disabled={Boolean(busy) || !user.active} onClick={() => confirmation.ask({title:'Reenviar invitación',description:`Se enviará un enlace nuevo a ${user.email}. El enlace anterior dejará de funcionar.`,confirmLabel:'Reenviar invitación',onConfirm:()=>resendInvitation(user)})}>Reenviar invitación</ActionButton> : <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={busy === user.id} onClick={() => confirmation.ask({title:'Restablecer acceso',description:`Se restablecerá el acceso de ${user.email}. Las sesiones activas se cerrarán.`,confirmLabel:'Restablecer acceso',variant:'danger',onConfirm:()=>reset(user)})}><IconKey size={14}/> Restablecer acceso</ActionButton>}
+                          {pendingInvitation ? <ActionButton disabledReason={user.active ? 'Espera mientras se completa la operación en curso.' : 'Activa la cuenta antes de reenviar su invitación.'} className="nk-button nk-button-secondary nk-button-sm" disabled={Boolean(busy) || !user.active} onClick={() => confirmation.ask({title:'Reenviar invitación',description:`Se enviará un enlace nuevo a ${user.email}. El enlace anterior dejará de funcionar.`,confirmLabel:'Reenviar invitación',onConfirm:()=>resendInvitation(user)})}>Reenviar invitación</ActionButton> : <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={busy === user.id} onClick={() => confirmation.ask({title:'Restablecer acceso',description:`Se enviará un enlace de un solo uso a ${user.email} para que establezca una nueva contraseña. Las sesiones anteriores se cerrarán cuando complete el cambio.`,confirmLabel:'Restablecer acceso',variant:'danger',onConfirm:()=>reset(user)})}><IconKey size={14}/> Restablecer acceso</ActionButton>}
                           {user.mfa_enabled && <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={busy === user.id} onClick={() => confirmation.ask({title:'Restablecer verificación adicional',description:`Se restablecerá la verificación adicional de ${user.email}. Deberá configurarla nuevamente al ingresar.`,confirmLabel:'Restablecer MFA',variant:'danger',onConfirm:()=>resetMfa(user)})}>Restablecer MFA</ActionButton>}
                           <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={busy === user.id} onClick={() => patchUser(user, { active: !user.active })}>{user.active ? 'Suspender' : 'Activar'}</ActionButton>
                         </> : <span>—</span>}
