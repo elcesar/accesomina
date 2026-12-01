@@ -1,4 +1,6 @@
 import EmptyState from '../ui/EmptyState.jsx'
+import { ActionButton } from '../ui/ActionButton.jsx'
+import { useInventoryWrite, INVENTORY_WRITE_REASON } from '../../services/inventory-write.jsx'
 import { includesSearch } from '../../services/search.js'
 import { useEffect, useMemo, useState } from 'react'
 import { IconPlus, IconRefresh, IconSearch } from '@tabler/icons-react'
@@ -21,6 +23,7 @@ const movementType = movement => String(movement?.type || movement?.tipo || '').
 const isConsumption = movement => ['egreso','salida','entrega','consumo','consumido'].includes(movementType(movement))
 
 export default function ConsumablesInventoryPage() {
+  const canEdit = useInventoryWrite()('inventoryItems')
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -68,6 +71,7 @@ export default function ConsumablesInventoryPage() {
   const lastConsumption = item => consumptionMovements.filter(m => String(m.itemId || m.assetId) === String(item.id)).sort((a,b) => movementDate(b).localeCompare(movementDate(a)))[0]
 
   async function save() {
+    if (!canEdit) { setError(INVENTORY_WRITE_REASON); return }
     if (!form.name.trim()) return setError('Ingresa el nombre del insumo.')
     if (!form.warehouseId) return setError('Selecciona una bodega para registrar el insumo.')
     setSaving(true); setError('')
@@ -82,10 +86,10 @@ export default function ConsumablesInventoryPage() {
     finally { setSaving(false) }
   }
 
-  function openNew() { setForm({ name:'', code:'', type:'Insumo', unit:'unidad', warehouseId:'', locationId:'', stock:0, minStock:0 }); setFormOpen(true) }
+  function openNew() { if (!canEdit) return; setForm({ name:'', code:'', type:'Insumo', unit:'unidad', warehouseId:'', locationId:'', stock:0, minStock:0 }); setFormOpen(true) }
 
   return <div className="nk-invcat-page nk-invcat-page--consumables">
-    <header className="nk-invcat-header"><div><h1 className="nk-page-title">Insumos y consumibles</h1><p className="nk-page-description">Controla consumos, existencias disponibles, mínimos y reposición de insumos por bodega.</p></div><div className="nk-invcat-actions"><button className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</button><button className="nk-button nk-button-primary" onClick={openNew}><IconPlus size={15}/> Agregar insumo</button></div></header>
+    <header className="nk-invcat-header"><div><h1 className="nk-page-title">Insumos y consumibles</h1><p className="nk-page-description">Controla consumos, existencias disponibles, mínimos y reposición de insumos por bodega.</p></div><div className="nk-invcat-actions"><button className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</button><ActionButton className="nk-button nk-button-primary" onClick={openNew} disabled={!canEdit} disabledReason={INVENTORY_WRITE_REASON}><IconPlus size={15}/> Agregar insumo</ActionButton></div></header>
     {error && <div className="nk-invcat-feedback"><span>{error}</span><button className="nk-button nk-button-quiet nk-button-sm" onClick={() => setError('')}>Cerrar</button></div>}
     <section className="nk-card nk-invcat-filters nk-consumables-filters"><label className="nk-search"><IconSearch size={16}/><input aria-label="Buscar insumos por nombre, código o ubicación" value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar insumo, código o ubicación..."/></label><select aria-label="Filtrar por bodega" className="nk-select" value={warehouseFilter} onChange={e => setWarehouseFilter(e.target.value)}><option value="">Todas las bodegas</option>{warehouses.map(w => <option key={w.id} value={w.id}>{w.name || w.nombre || w.label || 'Bodega'}</option>)}</select><select aria-label="Filtrar por estado de disponibilidad" className="nk-select" value={status} onChange={e => setStatus(e.target.value)}><option value="">Todos los estados</option><option value="Disponible">Disponible</option><option value="Reponer">Reponer</option></select></section>
     <section className="nk-invcat-kpis"><article><strong>{summary.total}</strong><span>Insumos registrados</span></article><article><strong>{summary.units}</strong><span>Unidades disponibles</span></article><article><strong>{summary.low}</strong><span>Requieren reposición</span></article><article><strong>{summary.consumed}</strong><span>Unidades consumidas registradas</span></article></section>

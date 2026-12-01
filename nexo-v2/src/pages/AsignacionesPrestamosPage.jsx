@@ -4,6 +4,7 @@ import { localDate } from '../services/calendar-date.js'
 import { useEffect, useMemo, useState } from 'react'
 import { IconPlus, IconRefresh, IconSearch } from '@tabler/icons-react'
 import { api } from '../services/api.js'
+import { useInventoryWrite, INVENTORY_WRITE_REASON } from '../services/inventory-write.jsx'
 import '../styles/asignaciones-prestamos.css'
 
 const rows = value => Array.isArray(value) ? value : []
@@ -30,6 +31,7 @@ function orderLabel(order) {
 }
 
 export default function AsignacionesPrestamosPage() {
+  const canEdit=useInventoryWrite()('inventoryItems','inventoryMovements')
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -82,12 +84,14 @@ export default function AsignacionesPrestamosPage() {
   }), [activeLoans, returnedLoans])
 
   function openNew() {
+    if (!canEdit) return
     setForm({ itemId: '', warehouseId: '', workerId: '', projectId: '', qty: 1, expectedReturnAt: '', notes: '' })
     setFormOpen(true)
     setError('')
   }
 
   async function saveAssignment() {
+    if (!canEdit) { setError(INVENTORY_WRITE_REASON); return }
     if (!form.itemId) { setError('Selecciona un recurso.'); return }
     if (!form.workerId) { setError('Selecciona una persona responsable.'); return }
     if (!form.warehouseId) { setError('Selecciona la bodega de origen.'); return }
@@ -148,6 +152,7 @@ export default function AsignacionesPrestamosPage() {
   }
 
   async function returnLoan(move) {
+    if (!canEdit) { setError(INVENTORY_WRITE_REASON); return }
     const item = items.find(entry => String(entry.id) === String(move.itemId))
     if (!item) { setError('No se encontró el recurso asociado.'); return }
     const qty = Number(move.qty || 1)
@@ -184,7 +189,7 @@ export default function AsignacionesPrestamosPage() {
     <div className="nk-assign-page">
       <header className="nk-assign-header">
         <div className="nk-assign-heading"><h1>Asignaciones y préstamos</h1><p>Entrega maquinaria, equipos o herramientas a una persona u orden de servicio y controla su devolución.</p></div>
-        <div className="nk-assign-actions"><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</ActionButton><button className="nk-button nk-button-primary" onClick={openNew}><IconPlus size={15}/> Asignar recurso</button></div>
+        <div className="nk-assign-actions"><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</ActionButton><ActionButton className="nk-button nk-button-primary" onClick={openNew} disabled={!canEdit} disabledReason={INVENTORY_WRITE_REASON}><IconPlus size={15}/> Asignar recurso</ActionButton></div>
       </header>
 
       {error && <div className="nk-assign-feedback"><span>{error}</span><button className="nk-button nk-button-quiet nk-button-sm" onClick={() => setError('')}>Cerrar</button></div>}
@@ -203,7 +208,7 @@ export default function AsignacionesPrestamosPage() {
         const order = orders.find(entry => String(entry.id) === String(move.projectId || move.mantId))
         const due = move.expectedReturnAt ? String(move.expectedReturnAt).slice(0, 10) : ''
         const overdue = due && due < today()
-        return <tr key={move.id}><td><strong className="nk-assign-primary">{item?.name || 'Recurso'}</strong><small className="nk-assign-secondary">{item?.code || item?.serial || 'Sin código'}</small></td><td><span className="nk-assign-primary">{workerLabel(worker)}</span></td><td><span className="nk-assign-primary">{orderLabel(order)}</span></td><td>{Number(move.qty || 1)}</td><td>{String(move.at || '').slice(0, 10) || '—'}</td><td><div className="nk-assign-due"><span>{due || 'Sin fecha'}</span>{overdue && <span className="nk-badge nk-badge-error">Vencida</span>}</div></td><td><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" onClick={() => returnLoan(move)} disabled={saving}>Devolver</ActionButton></td></tr>
+        return <tr key={move.id}><td><strong className="nk-assign-primary">{item?.name || 'Recurso'}</strong><small className="nk-assign-secondary">{item?.code || item?.serial || 'Sin código'}</small></td><td><span className="nk-assign-primary">{workerLabel(worker)}</span></td><td><span className="nk-assign-primary">{orderLabel(order)}</span></td><td>{Number(move.qty || 1)}</td><td>{String(move.at || '').slice(0, 10) || '—'}</td><td><div className="nk-assign-due"><span>{due || 'Sin fecha'}</span>{overdue && <span className="nk-badge nk-badge-error">Vencida</span>}</div></td><td><ActionButton disabledReason={!canEdit ? INVENTORY_WRITE_REASON : "Espera mientras se completa la operación en curso."} className="nk-button nk-button-secondary nk-button-sm" onClick={() => returnLoan(move)} disabled={!canEdit || saving}>Devolver</ActionButton></td></tr>
       }) : <tr><td colSpan="7" className="nk-assign-empty"><EmptyState title="No hay resultados para estos criterios." filtered description="Ajusta la búsqueda o limpia los filtros para ver más resultados." /></td></tr>}</tbody></table></div></section>
 
       {formOpen && <section className="nk-card nk-assign-editor"><div className="nk-assign-editor-head"><h2>Asignar recurso</h2><button className="nk-button nk-button-quiet nk-button-sm" onClick={() => setFormOpen(false)}>Cerrar</button></div><div className="nk-assign-form">

@@ -5,6 +5,7 @@ import { localDate } from '../services/calendar-date.js'
 import { useEffect, useMemo, useState } from 'react'
 import { IconPlus, IconRefresh, IconSearch } from '@tabler/icons-react'
 import { api } from '../services/api.js'
+import { useInventoryWrite, INVENTORY_WRITE_REASON } from '../services/inventory-write.jsx'
 import '../styles/movimientos-inventario.css'
 
 const rows = value => Array.isArray(value) ? value : []
@@ -26,6 +27,7 @@ function movementLabel(type) {
 }
 
 export default function MovimientosInventarioPage() {
+  const canEdit=useInventoryWrite()('inventoryItems','inventoryMovements')
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -99,11 +101,13 @@ export default function MovimientosInventarioPage() {
   }
 
   function openNew() {
+    if (!canEdit) return
     setForm({ itemId: '', type: 'reposicion', qty: 1, warehouseId: '', warehouseToId: '', workerId: '', projectId: '', at: today(), notes: '', signed: false })
     setOpen(true)
   }
 
   async function saveMovement() {
+    if (!canEdit) { setError(INVENTORY_WRITE_REASON); return }
     const qty = Number(form.qty || 0)
     if (!form.itemId || !form.warehouseId || qty <= 0) {
       setError('Completa recurso, bodega y cantidad.')
@@ -191,7 +195,7 @@ export default function MovimientosInventarioPage() {
   return <div className="nk-mov-page">
     <header className="nk-mov-header">
       <div className="nk-mov-heading"><h1>Movimientos de inventario</h1><p>Registra ingresos, egresos, traslados y ajustes con trazabilidad por recurso, bodega y referencia operacional.</p></div>
-      <div className="nk-mov-actions"><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</ActionButton><button className="nk-button nk-button-primary" onClick={openNew}><IconPlus size={15}/> Nuevo movimiento</button></div>
+      <div className="nk-mov-actions"><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</ActionButton><ActionButton className="nk-button nk-button-primary" onClick={openNew} disabled={!canEdit} disabledReason={INVENTORY_WRITE_REASON}><IconPlus size={15}/> Nuevo movimiento</ActionButton></div>
     </header>
 
     {error && <div className="nk-mov-feedback"><span>{error}</span><button className="nk-button nk-button-quiet nk-button-sm" onClick={() => setError('')}>Cerrar</button></div>}

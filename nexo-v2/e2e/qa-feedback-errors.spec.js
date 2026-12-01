@@ -34,6 +34,58 @@ test('administración puede abrir los formularios de bodega y ubicación',async(
  await page.getByRole('button',{name:'Ubicación interna'}).click()
  await expect(page.getByRole('heading',{name:'Nueva ubicación interna'})).toBeVisible()
 })
+const inventoryActions=[
+ ['/app/materiales','Agregar material','.nk-invcat-editor'],
+ ['/app/insumos','Agregar insumo','.nk-invcat-editor'],
+ ['/app/maquinaria','Agregar maquinaria','.nk-invcat-editor'],
+ ['/app/equipos-instrumentos','Agregar equipo','.nk-invcat-editor'],
+ ['/app/herramientas','Agregar herramienta','.nk-invcat-editor'],
+ ['/app/epp-inventario','Agregar EPP','.nk-invcat-editor'],
+ ['/app/activos-inventario','Registrar activo o existencia','.nk-assets-editor'],
+ ['/app/movimientos-inventario','Nuevo movimiento','.nk-mov-editor'],
+ ['/app/asignaciones-prestamos','Asignar recurso','.nk-assign-editor'],
+ ['/app/mantenimiento','Programar preventivo','.nk-maint-editor'],
+ ['/app/mantenimiento','Registrar mantenimiento','.nk-maint-editor'],
+]
+for(const [path,label,editor] of inventoryActions){
+ test(`Prevención no puede iniciar ${label} sin permiso de escritura`,async({page})=>{
+  role='prevencion'
+  await page.goto(path)
+  const action=page.getByRole('button',{name:label,exact:true}).first()
+  await expect(action).toBeDisabled()
+  const description=await action.getAttribute('aria-describedby')
+  expect(description).toBeTruthy()
+  await expect(page.locator(`[id="${description}"]`)).toContainText('No tienes permiso')
+  await expect(page.locator(editor)).toHaveCount(0)
+ })
+ test(`administración puede abrir ${label}`,async({page})=>{
+  await page.goto(path)
+  await page.getByRole('button',{name:label,exact:true}).first().click()
+  await expect(page.locator(editor)).toBeVisible()
+ })
+}
+for(const restrictedRole of ['rrhh','acreditacion']){
+ test(`${restrictedRole} consulta inventario EPP sin ofrecer alta que no puede guardar`,async({page})=>{
+  role=restrictedRole
+  await page.goto('/app/epp-inventario')
+  const action=page.getByRole('button',{name:'Agregar EPP',exact:true})
+  await expect(action).toBeDisabled()
+  const description=await action.getAttribute('aria-describedby')
+  expect(description).toBeTruthy()
+  await expect(page.locator(`[id="${description}"]`)).toContainText('No tienes permiso')
+ })
+}
+test('Prevención conoce la restricción de conteos y reposiciones',async({page})=>{
+ role='prevencion'
+ await page.route('**/api/state',route=>route.fulfill({json:{state:{bodegas:[{id:'b1',name:'Bodega QA'}]},moduleVersions:{}}}))
+ await page.goto('/app/activos-inventario')
+ for(const name of ['Conteo físico','Recibir reposición']){
+  const action=page.getByRole('button',{name,exact:true})
+  await expect(action).toBeDisabled()
+  const id=await action.getAttribute('aria-describedby')
+  await expect(page.locator(`[id="${id}"]`)).toContainText('No tienes permiso')
+ }
+})
 test('saving confirms success and route navigation clears feedback',async({page})=>{
  await page.goto('/app/configuracion')
  await page.getByRole('button',{name:'Guardar configuración',exact:true}).click()
