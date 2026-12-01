@@ -18,6 +18,9 @@ test.beforeEach(async ({ page }) => {
 test('cada módulo usa su nombre de navegación como título de pestaña', async ({ page }) => {
   await page.goto('/app')
   await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible()
+  // The navigation container is visible before the session and modules load.
+  // Wait for the menu groups before opening them, or the loop may run zero times.
+  await expect(page.getByRole('button', { name: 'Gestión Operacional', exact: true })).toBeVisible()
   const closedGroups = page.locator('.nk-side-group-title[aria-expanded="false"]')
   while (await closedGroups.count()) await closedGroups.first().click()
   const links = await page.locator('.nk-sidebar a.nk-side-link').evaluateAll(elements =>
