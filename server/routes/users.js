@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { withTenant } from '../db.js';
 import { appendAudit } from '../audit.js';
 import { allowRoles } from '../middleware.js';
-import { hashPassword, normalizeEmail, randomToken, validatePassword } from '../security.js';
+import { hashPassword, normalizeEmail, clientIp, validatePassword } from '../security.js';
+import { createPasswordReset, deliverPasswordReset, logPasswordResetOperationalEvent, recordPasswordResetDelivery } from '../password-reset.js';
 import { sanitizeJson, userSchema } from '../validation.js';
 import { createUserInvitation, invitationSummary, sendAndRecordUserInvitation } from '../user-invitations.js';
 
@@ -66,19 +67,47 @@ usersRouter.patch('/:id', allowRoles('domian_admin','client_admin'), async (req,
   if(!row)return res.status(404).json({error:'USER_NOT_FOUND'});res.json(row);
 });
 usersRouter.post('/:id/reset-password', allowRoles('domian_admin','client_admin'), async (req, res) => {
-  if(req.params.id===req.auth.userId)return res.status(409).json({error:'CANNOT_RESET_SELF',message:'Use the personal password change option for your own account.'});
-  const temporary=`${randomToken(12)}Aa1`,credentials=await hashPassword(temporary);
-  const user=await withTenant(req.auth.tenantId,async client=>{
-    const before=(await client.query('SELECT id,email,full_name,role,active FROM app_users WHERE id=$1 AND tenant_id=$2',[req.params.id,req.auth.tenantId])).rows[0];
-    if(!before)return null;
-    if(before.role==='domian_admin'&&req.auth.role!=='domian_admin')throw Object.assign(new Error('The Domian global administrator account is protected'),{status:403,code:'DOMIAN_ADMIN_PROTECTED'});
-    const updated=(await client.query(`UPDATE app_users SET password_hash=$1,password_salt=$2,must_change_password=true,failed_login_count=0,locked_until=NULL,updated_at=now() WHERE id=$3 AND tenant_id=$4 RETURNING id,email,full_name,role,active,must_change_password`,[credentials.hash,credentials.salt,req.params.id,req.auth.tenantId])).rows[0];
-    await client.query('UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND tenant_id=$2 AND revoked_at IS NULL',[req.params.id,req.auth.tenantId]);
-    await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'user',entityId:req.params.id,action:'user.password_reset_by_company_admin',oldValue:{email:before.email},newValue:{mustChangePassword:true,sessionsRevoked:true}});
-    return updated;
+  if (req.params.id === req.auth.userId) return res.status(409).json({ error: 'CANNOT_RESET_SELF', message: 'Usa la opción de cambio de contraseña de tu propia cuenta.' });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(req.params.id)) return res.status(404).json({ error: 'USER_NOT_FOUND' });
+
+  const user = await withTenant(req.auth.tenantId, async client => (
+    await client.query('SELECT id,email,full_name,role,active FROM app_users WHERE id=$1 AND tenant_id=$2', [req.params.id, req.auth.tenantId])
+  ).rows[0]);
+  if (!user) return res.status(404).json({ error: 'USER_NOT_FOUND' });
+  if (user.role === 'domian_admin' && req.auth.role !== 'domian_admin') return res.status(403).json({ error: 'DOMIAN_ADMIN_PROTECTED' });
+  if (!user.active) return res.status(409).json({ error: 'ACCOUNT_DISABLED', message: 'Activa la cuenta antes de restablecer su acceso.' });
+
+  // Preserve the current password until the account owner redeems the one-use link.
+  const reset = await createPasswordReset({
+    tenantId: req.auth.tenantId,
+    user,
+    requestedBy: req.auth.userId,
+    ip: clientIp(req),
+    reason: 'company_admin',
   });
-  if(!user)return res.status(404).json({error:'USER_NOT_FOUND'});
-  res.json({user,temporaryPassword:temporary,mustChangePassword:true});
+  const delivery = await deliverPasswordReset({ email: user.email, fullName: user.full_name, url: reset.url });
+  logPasswordResetOperationalEvent({
+    event: 'password_reset.smtp_delivery',
+    outcome: delivery.delivered ? 'accepted_by_smtp' : 'failed',
+    code: delivery.delivered ? 'SMTP_ACCEPTED' : delivery.reason,
+    requestId: req.requestId,
+  });
+  try {
+    await recordPasswordResetDelivery({ tenantId: req.auth.tenantId, user, delivery });
+  } catch {
+    logPasswordResetOperationalEvent({
+      event: 'password_reset.audit_delivery',
+      outcome: 'failed',
+      code: 'AUDIT_WRITE_FAILED',
+      requestId: req.requestId,
+    });
+  }
+  if (!delivery.delivered) return res.status(503).json({
+    error: 'RESET_DELIVERY_UNAVAILABLE',
+    message: 'No fue posible enviar el enlace. Inténtalo nuevamente o contacta a soporte.',
+  });
+  // No temporary password, token, reset URL or provider information in the API response.
+  return res.json({ message: 'Se envió un enlace de restablecimiento al correo del usuario. Vence en 30 minutos y es de un solo uso.' });
 });
 
 usersRouter.post('/:id/reset-mfa',allowRoles('domian_admin','client_admin'),async(req,res)=>{if(req.params.id===req.auth.userId)return res.status(409).json({error:'CANNOT_RESET_SELF_MFA'});const user=await withTenant(req.auth.tenantId,async client=>{const before=(await client.query('SELECT id,email,full_name,role,mfa_enabled FROM app_users WHERE id=$1 AND tenant_id=$2',[req.params.id,req.auth.tenantId])).rows[0];if(!before)return null;if(before.role==='domian_admin'&&req.auth.role!=='domian_admin')throw Object.assign(new Error('The Domian global administrator account is protected'),{status:403,code:'DOMIAN_ADMIN_PROTECTED'});const updated=(await client.query("UPDATE app_users SET mfa_enabled=false,mfa_secret_encrypted=NULL,mfa_pending_secret_encrypted=NULL,mfa_recovery_code_hashes='[]'::jsonb,mfa_enrolled_at=NULL,updated_at=now() WHERE id=$1 AND tenant_id=$2 RETURNING id,email,full_name,role,mfa_enabled",[req.params.id,req.auth.tenantId])).rows[0];await client.query('UPDATE user_sessions SET revoked_at=now() WHERE user_id=$1 AND tenant_id=$2 AND revoked_at IS NULL',[req.params.id,req.auth.tenantId]);await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'user',entityId:req.params.id,action:'user.mfa_reset_by_admin',oldValue:{mfaEnabled:before.mfa_enabled},newValue:{mfaEnabled:false,sessionsRevoked:true}});return updated;});if(!user)return res.status(404).json({error:'USER_NOT_FOUND'});res.json({user,mfaReset:true,message:'El usuario deberá configurar MFA nuevamente en su próximo ingreso.'});});
