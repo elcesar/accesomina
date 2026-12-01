@@ -141,6 +141,7 @@ export default function MantenimientoPage() {
       let nextDue = plan?.nextDue || ''
       let nextPlans = plans
       if (plan?.frequencyDays) {
+        if (!mayWrite('assetMaintenancePlans')) { setError(INVENTORY_WRITE_REASON); return }
         const due = new Date(`${recordForm.date}T12:00:00`)
         due.setDate(due.getDate() + Number(plan.frequencyDays))
         nextDue = localDate(due)

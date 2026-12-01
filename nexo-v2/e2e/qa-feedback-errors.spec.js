@@ -86,6 +86,21 @@ test('Prevención conoce la restricción de conteos y reposiciones',async({page}
   await expect(page.locator(`[id="${id}"]`)).toContainText('No tienes permiso')
  }
 })
+test('administración puede registrar EPP con Vehículos deshabilitado',async({page})=>{
+ let writes=0
+ await page.route('**/api/settings',route=>route.fulfill({json:{settings:{modules:{epp:true,vehiculos:false}}}}))
+ await page.route('**/api/state',route=>route.fulfill({json:{state:{bodegas:[{id:'b1',name:'Bodega QA'}]},moduleVersions:{}}}))
+ await page.route('**/api/state/modules',route=>{writes++;return route.fulfill({json:{moduleVersions:{inventoryItems:1}}})})
+ await page.goto('/app/epp-inventario')
+ await page.getByRole('button',{name:'Agregar EPP',exact:true}).click()
+ const form=page.locator('.nk-invcat-editor')
+ await expect(form).toBeVisible()
+ await form.locator('label').filter({hasText:'Nombre'}).locator('input').fill('Casco QA')
+ await form.locator('label').filter({hasText:'Bodega'}).locator('select').selectOption('b1')
+ await form.getByRole('button',{name:'Guardar',exact:true}).click()
+ await expect.poll(()=>writes).toBe(1)
+ await expect(form).toHaveCount(0)
+})
 test('saving confirms success and route navigation clears feedback',async({page})=>{
  await page.goto('/app/configuracion')
  await page.getByRole('button',{name:'Guardar configuración',exact:true}).click()
