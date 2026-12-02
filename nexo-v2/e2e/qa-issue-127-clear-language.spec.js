@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import './r04-127-order-labels.spec.js'
 import {
   roleLabel,
   auditActionLabel,
@@ -62,6 +63,7 @@ test('la bitácora traduce los códigos sin cambiar los eventos almacenados', as
 test('la configuración explica los términos técnicos', async ({ page }) => {
   await page.goto('/app/configuracion')
   await expect(page.locator('.nk-app-main')).toBeVisible()
+  await expect(page.locator('.nk-app-main')).toContainText('Identificador del número de WhatsApp')
   const copy = await page.locator('.nk-app-main').innerText()
   expect(copy).not.toContain('Phone Number ID')
   expect(copy).toContain('Identificador del número de WhatsApp')
