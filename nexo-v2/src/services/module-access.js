@@ -36,6 +36,8 @@ export const ROUTE_MODULES = [
   ['/app/convenios', 'subcontratos'],
   ['/app/personal-contratista', 'subcontratos'],
   ['/app/habilitaciones-contratistas', 'subcontratos'],
+  ['/app/personas-empresas-colaboradoras', 'subcontratos'],
+  ['/app/habilitaciones-empresas-colaboradoras', 'subcontratos'],
   ['/app/evaluacion-desempeno', 'subcontratos'],
   ['/app/credenciales', 'credenciales'],
   ['/app/incidentes', 'incidentes'],
