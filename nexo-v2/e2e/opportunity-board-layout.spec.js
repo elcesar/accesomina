@@ -53,4 +53,7 @@ test('tablero vacío informa el desplazamiento y se puede recorrer con teclado',
   await expect(board).toBeFocused()
   await page.keyboard.press('ArrowRight')
   await expect.poll(() => board.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+  await page.setViewportSize({ width: 2560, height: 900 })
+  await expect(page.getByText('Desplázate horizontalmente para ver todas las etapas.')).toHaveCount(0)
+  await expect(board).not.toHaveAttribute('aria-describedby', 'nk-kanban-overflow-hint')
 })
