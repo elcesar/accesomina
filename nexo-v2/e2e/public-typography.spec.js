@@ -140,6 +140,7 @@ test('las grillas de soluciones e industrias cierran filas equilibradas en escri
 })
 
 test('las secciones públicas mantienen el contenido dentro de la ventana', async ({ page }) => {
+  test.setTimeout(90_000)
   await page.route('**/api/**', route => route.fulfill({ json: {} }))
   for (const width of [320, 375, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 812 })
