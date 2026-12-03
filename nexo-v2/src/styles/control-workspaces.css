@@ -330,7 +330,7 @@
   flex-basis: 100%;
 }
 
-.nk-staffing-roster-card .nk-table-wrapper:focus-visible {
+.nk-control-workspace .nk-staffing-scroll-region:focus-visible {
   outline: var(--nk-focus-width) solid var(--nk-focus);
   outline-offset: calc(-1 * var(--nk-focus-width));
 }

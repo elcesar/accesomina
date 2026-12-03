@@ -90,14 +90,38 @@ test.describe('Distribución de candidatos y personas disponibles', () => {
     const longWorker = { ...worker, cargo: 'Técnico de mantenimiento industrial' }
     await page.route('**/api/state', route => route.fulfill({ json: { state: { ...state, trabajadores: [longWorker, blocked] }, moduleVersions: {} } }))
   })
-for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
+for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
   test(`la tabla mantiene ocho columnas y acciones accesibles a ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport)
     await page.goto('/app/reclutamiento?proyecto=qa-order')
     const region = page.getByRole('region', { name: 'Candidatos y personas disponibles' })
+    const coverageRegion = page.getByRole('region', { name: 'Cobertura por especialidad' })
+    await expect(coverageRegion.locator('thead th')).toHaveCount(8)
+    const overflowingCoverageHeaders = await coverageRegion.locator('thead').evaluate(head => [...head.querySelectorAll('th')].filter(cell => {
+      const range = document.createRange()
+      range.selectNodeContents(cell)
+      const text = range.getBoundingClientRect(), rect = cell.getBoundingClientRect()
+      return text.left < rect.left - 1 || text.right > rect.right + 1
+    }).map(cell => cell.textContent.trim()))
+    expect(overflowingCoverageHeaders).toEqual([])
+    const coverageScrolls = await coverageRegion.evaluate(el => el.scrollWidth > el.clientWidth + 1)
+    if (coverageScrolls) {
+      await expect(page.locator('#staffing-coverage-scroll-hint')).toBeVisible()
+      await coverageRegion.focus()
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('ArrowRight')
+      await expect.poll(() => coverageRegion.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    } else {
+      await expect(page.locator('#staffing-coverage-scroll-hint')).toHaveCount(0)
+    }
     const table = region.locator('table')
     await expect(table.locator('tbody tr')).toHaveCount(2)
-    await expect(page.getByText('Desplázate horizontalmente para ver todas las columnas y acciones.')).toBeVisible()
+    const rosterScrolls = await region.evaluate(el => el.scrollWidth > el.clientWidth + 1)
+    if (rosterScrolls) {
+      await expect(page.locator('#staffing-scroll-hint')).toBeVisible()
+    } else {
+      await expect(page.locator('#staffing-scroll-hint')).toHaveCount(0)
+    }
     await expect(table.locator('thead th')).toHaveCount(8)
     const geometry = await table.evaluate(root => {
       const within = (child, cell) => {
@@ -116,13 +140,27 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768
     expect(geometry.contents.filter(item => !item.fits)).toEqual([])
     expect(geometry.headers[7].width).toBeGreaterThan(120)
     expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewportWidth + 1)
-    await region.focus()
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('ArrowRight')
-    await expect.poll(() => region.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    if (rosterScrolls) {
+      await region.focus()
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('ArrowRight')
+      await expect.poll(() => region.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    }
     const row = table.locator('tbody tr').filter({ hasText: worker.nombre })
     await row.getByRole('button', { name: 'Ficha', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/app/trabajadores/${worker.id}$`))
+  })
+}
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`sin coincidencias no muestra indicación de tabla vacía a ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/app/reclutamiento?proyecto=qa-order')
+    await expect(page.getByRole('region', { name: 'Candidatos y personas disponibles' })).toBeVisible()
+    await page.getByRole('textbox', { name: 'Buscar persona, RUT, cargo o especialidad' }).fill('QA sin coincidencias')
+    await expect(page.getByText('No hay resultados para estos criterios.')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Candidatos y personas disponibles' })).toHaveCount(0)
+    await expect(page.locator('#staffing-scroll-hint')).toHaveCount(0)
   })
 }
 
