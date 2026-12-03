@@ -256,6 +256,47 @@ function CommercialLead({ lead, companies, onSaved, capabilities }) {
   return <article className="nk-subscription-lead"><header><h3>{lead.companyName || lead.company_name}</h3><span className="nk-subscription-status">{requestStates[lead.status] || (lead.status === 'LINKED' ? 'Vinculada a empresa' : lead.status)}</span></header><p>{lead.rut} · {lead.planName || lead.planCode || lead.requestedPlanCode} · {count(lead.workers || lead.workersQuantity)} trabajadores</p><p>{lead.contactName} {lead.contactLastName} · {lead.email || lead.contactEmail} · {lead.phone}</p>{lead.comments && <p>{lead.comments}</p>}{!['LINKED', 'REJECTED'].includes(lead.status) && capabilities.includes('requests.review') && <form onSubmit={event => submit(event, event.nativeEvent.submitter?.value || 'UNDER_REVIEW')}><div className="nk-subscription-form-grid"><label className="nk-field"><span className="nk-label">Empresa para tramitar la contratación</span><select className="nk-select" value={tenantId} onChange={event => setTenantId(event.target.value)} disabled={busy}><option value="">Selecciona una empresa existente</option>{companies.map(company => <option value={company.id} key={company.id}>{companyName(company)} · {company.rut}</option>)}</select></label><label className="nk-field"><span className="nk-label">Motivo y observaciones *</span><textarea className="nk-textarea" required maxLength="2000" rows="2" value={reason} onChange={event => setReason(event.target.value)} disabled={busy} /></label></div><p>{capabilities.includes('catalog.manage') ? <>Si la empresa aún no existe, registra y valida su cuenta desde <Link to="/app/administracion-clientes">Administración de clientes</Link>.</> : 'Pide a administración global registrar y validar la empresa.'} Vincular crea una solicitud para revisar; no activa el plan.</p><Feedback error>{failure}</Feedback><div className="nk-plan-actions"><ActionButton className="nk-button nk-button-secondary" value="UNDER_REVIEW" disabled={busy} disabledReason="Espera mientras se procesa la decisión.">Marcar en revisión</ActionButton><ActionButton className="nk-button nk-button-primary" value="LINKED" disabled={busy || !tenantId} disabledReason="Selecciona la empresa validada para vincular la solicitud.">Vincular y tramitar</ActionButton><ActionButton className="nk-button nk-button-danger" value="REJECTED" disabled={busy} disabledReason="Espera mientras se procesa la decisión.">Rechazar solicitud</ActionButton></div></form>}</article>
 }
 
+function PendingRequests({ inbox, companies, onSaved, capabilities, navigate }) {
+  const [items, setItems] = useState([])
+  const [cursor, setCursor] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [failure, setFailure] = useState('')
+  const generation = useRef(0)
+  useEffect(() => {
+    const current = ++generation.current
+    setLoading(true); setFailure(''); setItems([]); setCursor(null)
+    api.get(`${prefix}/requests-pending`).then(result => {
+      if (current !== generation.current) return
+      setItems(result.items || []); setCursor(result.nextCursor || null)
+    }).catch(error => { if (current === generation.current) setFailure(errorMessage(error)) })
+      .finally(() => { if (current === generation.current) setLoading(false) })
+    return () => { generation.current++ }
+  }, [inbox])
+  const loadMore = async () => {
+    if (!cursor || loading) return
+    const current = generation.current
+    setLoading(true); setFailure('')
+    try {
+      const result = await api.get(`${prefix}/requests-pending?cursor=${encodeURIComponent(cursor)}`)
+      if (current !== generation.current) return
+      setItems(previous => [...previous, ...(result.items || [])]); setCursor(result.nextCursor || null)
+    } catch (error) { if (current === generation.current) setFailure(errorMessage(error)) }
+    finally { if (current === generation.current) setLoading(false) }
+  }
+  return <section className="nk-module-card">
+    <h2>Solicitudes pendientes</h2>
+    <p>Revisa las solicitudes de las empresas. Actualiza la bandeja para ver cambios recientes.</p>
+    <Feedback error>{failure}</Feedback>
+    {!loading && !failure && !items.length && <p>No hay solicitudes pendientes.</p>}
+    <div className="nk-subscription-request-list">{items.map(({kind, request}) => kind === 'commercial'
+      ? <CommercialLead lead={request} key={`${kind}:${request.id}`} companies={companies} onSaved={onSaved} capabilities={capabilities} />
+      : <article key={`${kind}:${request.id}`}><div><strong>{request.companyName || 'Empresa'}</strong><p>{requestTypes[request.type] || request.type} · {requestPlanName(request)}</p><span>{requestStates[request.status] || request.status}</span></div><button className="nk-button nk-button-secondary" onClick={() => navigate('empresas', request.tenantId, request.id)}>Revisar solicitud</button></article>)}</div>
+    {loading && <p role="status">Cargando solicitudes…</p>}
+    {cursor && <ActionButton className="nk-button nk-button-secondary" onClick={loadMore} disabled={loading} disabledReason="Se están cargando solicitudes.">Cargar más solicitudes</ActionButton>}
+    <details className="nk-subscription-details"><summary>Solicitudes públicas anteriores</summary><p>Se muestran las 500 más recientes de la bandeja histórica.</p>{(inbox?.commercialRequests || []).filter(lead => ['LINKED', 'REJECTED'].includes(lead.status)).map(lead => <CommercialLead lead={lead} key={lead.id} companies={companies} onSaved={onSaved} capabilities={capabilities} />)}</details>
+  </section>
+}
+
 export default function AdministracionPlanesPage() {
   const { administration, administrationLoading, administrationError, refreshAdministration } = useSubscription()
   const capabilities = administration?.capabilities || []
@@ -273,6 +314,7 @@ export default function AdministracionPlanesPage() {
   const selectedCompany = useRef('')
   const [summaryCompanyId, setSummaryCompanyId] = useState('')
   const companyId = searchParams.get('empresa') || ''
+  const requestId = searchParams.get('solicitud') || ''
   selectedCompany.current = companyId
   const tab = searchParams.get('vista') || 'empresas'
   const company = companies.find(item => item.id === companyId)
@@ -290,20 +332,25 @@ export default function AdministracionPlanesPage() {
     setError('')
     if (!requestedCompany) { setLoadingCompany(false); return }
     setLoadingCompany(true)
-    try { const result = await api.get(`${prefix}/companies/${requestedCompany}`); if (generation !== companyRequest.current || selectedCompany.current !== requestedCompany) return; setSummary(result); setSummaryCompanyId(requestedCompany) }
+    try {
+      const [result, selected] = await Promise.all([api.get(`${prefix}/companies/${requestedCompany}`), requestId ? api.get(`${prefix}/companies/${requestedCompany}/requests/${requestId}`) : Promise.resolve(null)])
+      if (generation !== companyRequest.current || selectedCompany.current !== requestedCompany) return
+      if (selected?.request && !result.requests?.some(request => request.id === selected.request.id)) result.requests = [selected.request, ...(result.requests || [])]
+      setSummary(result); setSummaryCompanyId(requestedCompany)
+    }
     catch (failure) { if (generation === companyRequest.current && selectedCompany.current === requestedCompany) setError(errorMessage(failure)) }
     finally { if (generation === companyRequest.current && selectedCompany.current === requestedCompany) setLoadingCompany(false) }
   }
   useEffect(() => { if (isAdmin) load() }, [isAdmin])
-  useEffect(() => { if (isAdmin) loadCompany(); else { setSummary(null); setSummaryCompanyId(''); setLoadingCompany(false) } return () => { companyRequest.current++ } }, [isAdmin, companyId])
+  useEffect(() => { if (isAdmin) loadCompany(); else { setSummary(null); setSummaryCompanyId(''); setLoadingCompany(false) } return () => { companyRequest.current++ } }, [isAdmin, companyId, requestId])
   const refresh = async (nextNotice = '') => { if (nextNotice) setNotice(nextNotice); await Promise.all([load(), loadCompany()]); window.dispatchEvent(new Event('nexo:subscription-changed')) }
-  const navigate = (name, id = '') => {
-    if (tab === name && companyId === id) return
-    if (companyId !== id) { companyRequest.current++; selectedCompany.current = id; setSummary(null); setSummaryCompanyId('') }
-    setSearchParams({ vista: name, ...(id ? { empresa: id } : {}) })
+  const navigate = (name, id = '', request = '') => {
+    if (tab === name && companyId === id && requestId === request) return
+    if (companyId !== id || requestId !== request) { companyRequest.current++; selectedCompany.current = id; setSummary(null); setSummaryCompanyId('') }
+    setSearchParams({ vista: name, ...(id ? { empresa: id } : {}), ...(request ? { solicitud: request } : {}) })
   }
   const filtered = companies.filter(item => `${companyName(item)} ${item.rut || ''}`.toLowerCase().includes(search.trim().toLowerCase()))
   if (administrationLoading && !administration) return <p role="status">Validando permisos comerciales…</p>
   if (!isAdmin) return <section className="nk-module-page"><h1>Acceso reservado a Nexo Klar</h1><p>Esta administración requiere un permiso global.</p><Feedback error>{administrationError}</Feedback>{administrationError && <button type="button" className="nk-button nk-button-secondary" onClick={refreshAdministration}>Reintentar permisos</button>}<Link to="/app" className="nk-button nk-button-primary">Ir al panel</Link></section>
-  return <section className="nk-module-page nk-subscription-admin"><header className="nk-module-header"><div><h1>Planes y suscripciones</h1><p>Administra catálogo, contratación, capacidad y solicitudes con trazabilidad.</p></div><ActionButton className="nk-button nk-button-secondary" onClick={refresh} disabled={loading || loadingCompany} disabledReason="Se está actualizando la información.">Actualizar</ActionButton></header><nav className="nk-subscription-tabs" aria-label="Administración comercial">{[['empresas', 'Empresas y suscripciones'], ['catalogo', 'Catálogo de planes'], ['solicitudes', 'Solicitudes comerciales'], ...(canGovern ? [['gobierno', 'Permisos y políticas']] : [])].map(([name, label]) => <button className={`nk-button ${tab === name ? 'nk-button-primary' : 'nk-button-secondary'}`} aria-current={tab === name ? 'page' : undefined} key={name} onClick={() => navigate(name)}>{label}</button>)}</nav><Feedback error>{error}</Feedback><Feedback>{notice}</Feedback>{tab === 'gobierno' && canGovern && <SubscriptionGovernancePanel access={administration} onAccessChanged={refreshAdministration} />}{loading && !catalog && <p role="status">Cargando administración comercial…</p>}{tab === 'catalogo' && catalog && <CatalogEditor catalog={catalog} onSaved={refresh} canManage={capabilities.includes('catalog.manage')} />}{tab === 'solicitudes' && <section className="nk-module-card"><h2>Solicitudes recibidas desde Planes y precios</h2>{inbox?.commercialRequests?.length ? inbox.commercialRequests.map(lead => <CommercialLead lead={lead} key={lead.id} companies={companies} onSaved={refresh} capabilities={capabilities} />) : <p>No hay solicitudes públicas registradas.</p>}<h2>Solicitudes de cambio pendientes</h2><div className="nk-subscription-request-list">{(inbox?.requests || []).filter(item => !['EXECUTED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(item.status)).map(item => <article key={item.id}><div><strong>{item.companyName || item.tenantName || 'Empresa'}</strong><p>{requestTypes[item.type] || item.type} · {requestPlanName(item)}</p><span>{requestStates[item.status] || item.status}</span></div><button className="nk-button nk-button-secondary" onClick={() => navigate('empresas', item.tenantId || item.companyId)}>Revisar solicitud</button></article>)}</div></section>}{tab === 'empresas' && <><section className="nk-module-card"><h2>Seleccionar empresa</h2><label className="nk-field"><span className="nk-label">Buscar por nombre o RUT</span><input className="nk-input" type="search" value={search} onChange={event => setSearch(event.target.value)} /></label><div className="nk-subscription-company-list">{filtered.map(item => <button key={item.id} className={`nk-subscription-company${companyId === item.id ? ' is-selected' : ''}`} onClick={() => navigate('empresas', item.id)}><strong>{companyName(item)}</strong><span>{item.rut} · {item.managed || item.subscriptionManaged ? 'Suscripción parametrizada' : 'Condiciones actuales'}</span></button>)}{!loading && !filtered.length && <p>No se encontraron empresas.</p>}</div></section>{loadingCompany && <p role="status">Cargando la suscripción de la empresa…</p>}{company && summary && summaryCompanyId === companyId && <CompanySubscription company={company} summary={summary} catalog={catalog} onSaved={refresh} capabilities={capabilities} />}</>}</section>
+  return <section className="nk-module-page nk-subscription-admin"><header className="nk-module-header"><div><h1>Planes y suscripciones</h1><p>Administra catálogo, contratación, capacidad y solicitudes con trazabilidad.</p></div><ActionButton className="nk-button nk-button-secondary" onClick={refresh} disabled={loading || loadingCompany} disabledReason="Se está actualizando la información.">Actualizar</ActionButton></header><nav className="nk-subscription-tabs" aria-label="Administración comercial">{[['empresas', 'Empresas y suscripciones'], ['catalogo', 'Catálogo de planes'], ['solicitudes', 'Solicitudes comerciales'], ...(canGovern ? [['gobierno', 'Permisos y políticas']] : [])].map(([name, label]) => <button className={`nk-button ${tab === name ? 'nk-button-primary' : 'nk-button-secondary'}`} aria-current={tab === name ? 'page' : undefined} key={name} onClick={() => navigate(name)}>{label}</button>)}</nav><Feedback error>{error}</Feedback><Feedback>{notice}</Feedback>{tab === 'gobierno' && canGovern && <SubscriptionGovernancePanel access={administration} onAccessChanged={refreshAdministration} />}{loading && !catalog && <p role="status">Cargando administración comercial…</p>}{tab === 'catalogo' && catalog && <CatalogEditor catalog={catalog} onSaved={refresh} canManage={capabilities.includes('catalog.manage')} />}{tab === 'solicitudes' && <PendingRequests inbox={inbox} companies={companies} onSaved={refresh} capabilities={capabilities} navigate={navigate} />}{tab === 'empresas' && <><section className="nk-module-card"><h2>Seleccionar empresa</h2><label className="nk-field"><span className="nk-label">Buscar por nombre o RUT</span><input className="nk-input" type="search" value={search} onChange={event => setSearch(event.target.value)} /></label><div className="nk-subscription-company-list">{filtered.map(item => <button key={item.id} className={`nk-subscription-company${companyId === item.id ? ' is-selected' : ''}`} onClick={() => navigate('empresas', item.id)}><strong>{companyName(item)}</strong><span>{item.rut} · {item.managed || item.subscriptionManaged ? 'Suscripción parametrizada' : 'Condiciones actuales'}</span></button>)}{!loading && !filtered.length && <p>No se encontraron empresas.</p>}</div></section>{loadingCompany && <p role="status">Cargando la suscripción de la empresa…</p>}{company && summary && summaryCompanyId === companyId && <CompanySubscription company={company} summary={summary} catalog={catalog} onSaved={refresh} capabilities={capabilities} />}</>}</section>
 }
