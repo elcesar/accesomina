@@ -277,7 +277,7 @@ export default function UsuariosPermisosPage() {
                     <td>{user.email}</td>
                     <td>
                       {admin && !protectedUser && !self ? (
-                        <select className="nk-input nk-user-role" value={user.role} disabled={busy === user.id} onChange={event => patchUser(user, { role: event.target.value })}>
+                        <select aria-label={`Permiso de ${user.full_name || 'usuario'} (${user.email})`} className="nk-input nk-user-role" value={user.role} disabled={busy === user.id} onChange={event => patchUser(user, { role: event.target.value })}>
                           {EDITABLE_ROLES.map(role => <option value={role} key={role}>{ROLE_LABEL[role]}</option>)}
                         </select>
                       ) : <span className="nk-user-role-badge">{ROLE_LABEL[user.role] || user.role}</span>}

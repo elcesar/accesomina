@@ -100,3 +100,27 @@ test('Centro Operativo: formularios de Libro diario y acciones correctivas tiene
     expect(result.tables, tab).toEqual([])
   }
 })
+
+for (const width of [375, 1440]) test(`nombra los plazos y permisos por fila con datos reales de la vista (${width}px)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 })
+  await page.route('**/api/state', route => route.fulfill({ json: {
+    state: { empresa: { nombre: 'Empresa QA' }, minas: [{ id: 'c1', nombre: 'Cliente Alfa' }, { id: 'c2', nombre: 'Cliente Beta' }], trabajadores: [], vehiculos: [], mantenciones: [], acreditacionesMandante: [] },
+    moduleVersions: { acreditacionesMandante: 0 },
+  } }))
+  await page.route('**/api/users', route => route.fulfill({ json: [
+    { id: 'u1', full_name: 'Persona Uno', email: 'uno@ejemplo.test', role: 'consulta', active: true },
+    { id: 'u2', full_name: 'Persona Dos', email: 'dos@ejemplo.test', role: 'rrhh', active: true },
+  ] }))
+
+  await page.goto('/app/habilitacion-cliente')
+  const dates = page.locator('.nk-clientreq-table input[type="date"]')
+  await expect(dates).toHaveCount(2)
+  await expect(dates.nth(0)).toHaveAccessibleName('Plazo de Empresa QA para Cliente Alfa')
+  await expect(dates.nth(1)).toHaveAccessibleName('Plazo de Empresa QA para Cliente Beta')
+
+  await page.goto('/app/usuarios')
+  const roleSelectors = page.locator('.nk-users-table select.nk-user-role')
+  await expect(roleSelectors).toHaveCount(2)
+  await expect(roleSelectors.nth(0)).toHaveAccessibleName('Permiso de Persona Uno (uno@ejemplo.test)')
+  await expect(roleSelectors.nth(1)).toHaveAccessibleName('Permiso de Persona Dos (dos@ejemplo.test)')
+})
