@@ -1,0 +1,48 @@
+name: Worker profile persistence QA
+
+on:
+  pull_request:
+    paths:
+      - 'server/worker-records.js'
+      - 'server/routes/state.js'
+      - 'server/test/worker-records*.test.js'
+      - 'nexo-v2/src/pages/FichaTrabajadorPage.jsx'
+      - 'nexo-v2/e2e/worker-profile-client-links.spec.js'
+      - '.github/workflows/worker-profile-links-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node --test server/test/worker-records.test.js server/test/worker-records-route.test.js
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: nexo-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run build
+      - run: pnpm exec playwright test e2e/worker-profile-client-links.spec.js
