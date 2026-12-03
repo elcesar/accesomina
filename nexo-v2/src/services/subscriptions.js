@@ -17,6 +17,8 @@ export function errorMessage(error) {
     SUBSCRIPTION_DOCUMENT_DATE: 'Revisa la fecha de emisión: debe ser anterior o igual a la aceptación y no estar en el futuro.',
     SUBSCRIPTION_DOCUMENT_UNAVAILABLE: 'El archivo comercial ya no está disponible en esta empresa. Adjunta el documento vigente.',
     SUBSCRIPTION_DOCUMENTS_INVALID: 'Revisa los datos de cotización, orden de compra y factura.',
+    SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED: 'Registra en la cotización aceptada el monto mensual neto del plan y sus bolsas. Si la solicitud antigua no admite cambios, cancélala y crea una nueva.',
+    SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH: 'El monto mensual neto de la cotización no coincide con la propuesta. Revisa la oferta aprobada y crea una nueva solicitud.',
     SUBSCRIPTION_SELF_APPROVAL_DENIED: 'La aprobación requiere otra persona autorizada. Quien creó la solicitud no puede aprobarla.',
     SUBSCRIPTION_DOCUMENT_INVALID: 'Revisa los datos y el archivo privado del documento comercial.',
     SUBSCRIPTION_DOCUMENT_METADATA_REQUIRED: 'Completa monto neto, fecha de emisión, estado y responsable del documento.',

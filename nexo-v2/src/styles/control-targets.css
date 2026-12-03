@@ -77,6 +77,22 @@
   box-sizing: border-box;
 }
 
+/* QA #102: public error, account recovery and login screens live outside
+   .nk-app-main, so the portal-only geometry contract does not reach them. */
+.nk-error-page-actions .nk-touch-target,
+.nk-recovery-actions .nk-touch-target {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--nk-touch-min);
+  min-height: var(--nk-touch-min);
+}
+
+.nk-login-password-toggle {
+  min-width: var(--nk-touch-min);
+  min-height: var(--nk-touch-min);
+}
+
 /* Links styled as buttons and the global header live outside the selector
    used for native controls, but need the same mobile target size. */
 @media (max-width: 700px) {

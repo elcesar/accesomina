@@ -19,7 +19,7 @@ import { RutInput } from '../components/ui/RutInput.jsx'
 import { VisibleFeedback } from '../components/ui/VisibleFeedback.jsx'
 import { AFP_CHILE, PREVISION_SALUD_CHILE } from '../services/chile-social-security.js'
 import { comunasDeRegion, regionesChile } from '../config/chile-geography.js'
-import { WORKER_REGIMENS, WORKER_SPECIALTIES } from '../config/worker-catalogs.js'
+import { WORKER_REGIMENS, WORKER_SPECIALTIES, workerSpecialtyLabel } from '../config/worker-catalogs.js'
 import { PPE_SIZE_FIELDS } from '../config/ppe-catalog.js'
 import '../styles/nuevo-trabajador.css'
 
@@ -260,7 +260,7 @@ function StepResumen({ data, mantenciones }) {
   const rows = [
     ['Nombre', data.nombre], ['RUT', data.rut], ['Fecha de nacimiento', formatChileDate(data.nacimiento)], ['Teléfono', formatChilePhone(data.tel)], ['Correo', data.email],
     ['Región', data.region], ['Comuna', data.ciudad], ['Tipo de persona', tipoLabel], ['Turno / jornada', data.regimen],
-    ['Cargo contractual', data.cargo], ['Rol operacional', data.rol], ['Especialidad', data.especialidad],
+    ['Cargo contractual', data.cargo], ['Rol operacional', data.rol], ['Especialidad', workerSpecialtyLabel(data.especialidad)],
     ['Proyecto / servicio inicial', mantLabel], ['AFP', data.afp], ['Previsión de salud', data.salud],
     ['Casco', data.eppCasco], ['Camisa de trabajo', data.eppCamisa], ['Pantalón de trabajo', data.eppPantalon], ['Calzado de seguridad', data.eppCalzado],
     ['Guante', data.eppGuante], ['Arnés', data.eppArnes], ['Fit Test', data.eppFitTest ? 'Aprobado' : 'No aprobado'],
