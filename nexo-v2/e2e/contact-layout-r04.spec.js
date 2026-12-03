@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-for (const width of [375, 390, 768, 1440, 1920]) {
+for (const width of [320, 375, 390, 768, 1440, 1920]) {
   test(`contacto presenta sus acciones y temas sin desborde a ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1031 })
     await page.route('**/api/**', route => route.fulfill({ status: 401, json: { error: 'AUTH_REQUIRED' } }))
