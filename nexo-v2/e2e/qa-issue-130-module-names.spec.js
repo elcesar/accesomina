@@ -73,7 +73,7 @@ for (const width of [375, 1440]) test(`los cuatro títulos residuales de #84 coi
   const routes = [
     ['/app/credenciales', 'Credenciales de acceso'],
     ['/app/convenios', 'Convenios y contratos de terceros'],
-    ['/app/personal-contratista', 'Personas de empresas colaboradoras'],
+    ['/app/personas-empresas-colaboradoras', 'Personas de empresas colaboradoras'],
     ['/app/bodegas', 'Bodegas'],
   ]
   for (const [path, expected] of routes) {
