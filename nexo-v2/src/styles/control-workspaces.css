@@ -314,6 +314,13 @@
 .nk-staffing-table th:nth-child(7) { width: 10%; }
 .nk-staffing-table th:nth-child(8) { width: 16%; }
 
+.nk-staffing-action-owner {
+  margin-bottom: var(--nk-space-2);
+  color: var(--nk-ink-2);
+  font: var(--nk-font-caption);
+  overflow-wrap: anywhere;
+}
+
 .nk-control-workspace .nk-staffing-table .nk-staffing-actions {
   display: flex;
   align-items: center;

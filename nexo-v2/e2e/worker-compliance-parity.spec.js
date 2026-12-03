@@ -133,7 +133,7 @@ for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 90
         range.selectNodeContents(cell)
         return { text: cell.textContent.trim(), fits: within(range, cell), width: cell.getBoundingClientRect().width }
       })
-      const contents = [...root.querySelectorAll('tbody td')].flatMap(cell => [...cell.querySelectorAll('.nk-badge, .nk-staffing-actions button, .nk-disabled-action-help')].map(child => ({ text: child.textContent.trim(), fits: within(child, cell) })))
+      const contents = [...root.querySelectorAll('tbody td')].flatMap(cell => [...cell.querySelectorAll('.nk-badge, .nk-staffing-action-owner, .nk-staffing-actions button, .nk-disabled-action-help')].map(child => ({ text: child.textContent.trim(), fits: within(child, cell) })))
       return { headers, contents, pageWidth: document.documentElement.scrollWidth, viewportWidth: document.documentElement.clientWidth }
     })
     expect(geometry.headers.filter(item => !item.fits)).toEqual([])
@@ -145,6 +145,19 @@ for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 90
       await page.keyboard.press('ArrowRight')
       await page.keyboard.press('ArrowRight')
       await expect.poll(() => region.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    }
+    await region.evaluate(el => { el.scrollLeft = el.scrollWidth })
+    for (const row of await table.locator('tbody tr').all()) {
+      const personName = await row.locator('td').first().locator('strong').innerText()
+      await expect(row.locator('.nk-staffing-action-owner')).toHaveText(`Persona: ${personName}`)
+      const bothVisible = await row.evaluate((tr, scrollRegion) => {
+        const view = scrollRegion.getBoundingClientRect()
+        return [...tr.querySelectorAll('.nk-staffing-action-owner, .nk-staffing-actions button')].every(el => {
+          const rect = el.getBoundingClientRect()
+          return rect.left >= view.left - 1 && rect.right <= view.right + 1
+        })
+      }, await region.elementHandle())
+      expect(bothVisible).toBe(true)
     }
     const row = table.locator('tbody tr').filter({ hasText: worker.nombre })
     await row.getByRole('button', { name: 'Ficha', exact: true }).click()
