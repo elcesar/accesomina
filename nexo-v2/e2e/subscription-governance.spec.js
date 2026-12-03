@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 
 const allCapabilities = ['read', 'catalog.manage', 'operators.manage', 'policies.manage', 'requests.create', 'requests.review', 'requests.approve', 'requests.reject', 'requests.schedule', 'requests.cancel', 'requests.documents', 'requests.execute', 'services.manage', 'suspensions.suspend', 'suspensions.reactivate']
 const readOnlyCapabilities = ['read']
-async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policiesUnavailable = false, nonpayment = false, held = false } = {}) {
+async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policiesUnavailable = false, nonpayment = false, held = false, newRequests = 0 } = {}) {
   const detailedHold = nonpayment && held ? { id: 'hold-qa', status: 'SUSPENDED_NONPAYMENT', effectiveAt: '2026-11-21T12:00:00.000Z', createdAt: '2026-11-21T12:00:00.000Z', reason: 'Factura vencida QA', billingReference: 'FAC-PRIVADA-QA-001' } : null
   const hold = profile === 'SUPER_ADMIN' ? detailedHold : detailedHold ? { id: detailedHold.id, status: detailedHold.status, effectiveAt: detailedHold.effectiveAt, createdAt: detailedHold.createdAt } : null
   const state = { calls: [], policiesUnavailable, companies: nonpayment ? [{ id: 'company-qa', name: 'Empresa QA', rut: '13.848.379-7', managed: true }] : [], summary: nonpayment ? { legacy: false, managed: true, canOperate: !hold, contract: { id: 'contract-qa', planName: 'La Unión', status: hold ? hold.status : 'ACTIVE', monthlyNetPrice: 1000, currency: 'CLP', startsAt: '2026-11-01T12:00:00.000Z', endsAt: '2026-12-01T12:00:00.000Z', graceEndsAt: '2026-12-31T12:00:00.000Z' }, capacity: { base: 60, additional: 0, total: 60, used: 3, available: 57 }, requests: [], packages: [], separateServices: {}, nonpaymentHold: hold, nonpaymentHolds: hold ? [hold] : [] } : null, operators: [
@@ -10,6 +10,7 @@ async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policies
     { userId: 'delegated', name: 'Persona QA', email: 'persona@ejemplo.test', role: 'consulta', active: true, profile: null },
   ], policies: capped ? Array.from({ length: 200 }, (_, index) => ({ id: `cancel-${203 - index}`, kind: 'CANCELLATION', version: 203 - index, status: 'DRAFT', noticeDays: null, retentionDays: null, reference: '', reason: 'Versión histórica QA' })) : [], latestVersions: { CANCELLATION: capped ? 203 : 0, RETENTION: capped ? 7 : 0 } }
   const capabilities = profile === 'SUPER_ADMIN' ? allCapabilities : readOnlyCapabilities
+  state.newRequests = newRequests
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, method = request.method()
     const payload = request.postData() && request.headers()['content-type']?.includes('application/json') ? request.postDataJSON() : null
@@ -20,6 +21,7 @@ async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policies
     if (path === '/api/state') return json({ state: { trabajadores: [], mantenciones: [], restricted: [], asignaciones: [], prospectos: [] } })
     if (path === '/api/subscription') return json({ legacy: true, managed: false, canOperate: true, capacity: { base: 15, additional: 0, total: 15, used: 0, available: 15 }, requests: [], packages: [], separateServices: {} })
     if (path === '/api/subscriptions/admin/access') return json({ profile, capabilities })
+    if (path === '/api/subscriptions/admin/new-request-count') return json({ count: state.newRequests })
     if (path === '/api/subscriptions/admin/operators') return json({ operators: state.operators })
     if (path === '/api/subscriptions/admin/operators/delegated' && method === 'PATCH') {
       state.operators[1].profile = payload.profile
@@ -51,6 +53,39 @@ async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policies
   })
   return state
 }
+
+test('administrador global ve y revisa solicitudes nuevas; el aviso se actualiza', async ({ page }) => {
+  const state = await fixture(page, { newRequests: 2 })
+  await page.goto('/app/administracion-planes')
+  const notice = page.getByRole('link', { name: 'Planes y suscripciones, 2 solicitudes nuevas' })
+  await expect(notice).toBeVisible()
+  await expect(notice).toHaveAttribute('href', '/app/administracion-planes?vista=solicitudes')
+  await notice.click()
+  await expect(page.getByRole('heading', { name: /Solicitudes (de cambio )?pendientes/ })).toBeVisible()
+  state.newRequests = 0
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('link', { name: 'Planes y suscripciones', exact: true })).toBeVisible()
+})
+
+test('perfil de consulta no pide el contador reservado al administrador global', async ({ page }) => {
+  const state = await fixture(page, { profile: 'COMMERCIAL', newRequests: 2 })
+  await page.goto('/app/administracion-planes')
+  await expect(page.getByRole('heading', { name: 'Planes y suscripciones', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Planes y suscripciones', exact: true })).toBeVisible()
+  expect(state.calls.filter(call => call.path === '/api/subscriptions/admin/new-request-count')).toHaveLength(0)
+})
+
+test('el administrador puede abrir el aviso de solicitudes en móvil', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 })
+  await fixture(page, { newRequests: 1 })
+  await page.goto('/app/administracion-planes')
+  await page.getByRole('button', { name: 'Abrir navegación' }).click()
+  const notice = page.getByRole('link', { name: 'Planes y suscripciones, 1 solicitud nueva' })
+  await expect(notice).toBeVisible()
+  await notice.click()
+  await expect(page.getByRole('heading', { name: /Solicitudes (de cambio )?pendientes/ })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
 
 for (const width of [375, 1440]) {
   test(`perfiles y políticas requieren confirmación y mantienen plazos vacíos a ${width}px`, async ({ page }) => {
