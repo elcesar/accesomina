@@ -82,3 +82,99 @@ test('the same compliance policy governs Personas, ficha, auditoría, CSV, Clien
   await page.goto('/app/reclutamiento?proyecto=qa-order')
   await expect(page.locator('.nk-staffing-table').filter({ hasText: worker.nombre })).toContainText('Requiere revisión · 91%')
 })
+
+// La tabla de gestión debe conservar ocho columnas utilizables a cada ancho.
+test.describe('Distribución de candidatos y personas disponibles', () => {
+  test.beforeEach(async ({ page }) => {
+    const blocked = { id: 'qa-blocked', nombre: 'Persona QA con restricción', rut: '11.111.112-K', cargo: 'Supervisor de mantenimiento', especialidad: 'Mecánico Industrial', bloqueado: true, workerItems: [] }
+    const longWorker = { ...worker, cargo: 'Técnico de mantenimiento industrial' }
+    await page.route('**/api/state', route => route.fulfill({ json: { state: { ...state, trabajadores: [longWorker, blocked] }, moduleVersions: {} } }))
+  })
+for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
+  test(`la tabla mantiene ocho columnas y acciones accesibles a ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/app/reclutamiento?proyecto=qa-order')
+    const region = page.getByRole('region', { name: 'Candidatos y personas disponibles' })
+    const coverageRegion = page.getByRole('region', { name: 'Cobertura por especialidad' })
+    await expect(coverageRegion.locator('thead th')).toHaveCount(8)
+    const overflowingCoverageHeaders = await coverageRegion.locator('thead').evaluate(head => [...head.querySelectorAll('th')].filter(cell => {
+      const range = document.createRange()
+      range.selectNodeContents(cell)
+      const text = range.getBoundingClientRect(), rect = cell.getBoundingClientRect()
+      return text.left < rect.left - 1 || text.right > rect.right + 1
+    }).map(cell => cell.textContent.trim()))
+    expect(overflowingCoverageHeaders).toEqual([])
+    const coverageScrolls = await coverageRegion.evaluate(el => el.scrollWidth > el.clientWidth + 1)
+    if (coverageScrolls) {
+      await expect(page.locator('#staffing-coverage-scroll-hint')).toBeVisible()
+      await coverageRegion.focus()
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('ArrowRight')
+      await expect.poll(() => coverageRegion.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    } else {
+      await expect(page.locator('#staffing-coverage-scroll-hint')).toHaveCount(0)
+    }
+    const table = region.locator('table')
+    await expect(table.locator('tbody tr')).toHaveCount(2)
+    const rosterScrolls = await region.evaluate(el => el.scrollWidth > el.clientWidth + 1)
+    if (rosterScrolls) {
+      await expect(page.locator('#staffing-scroll-hint')).toBeVisible()
+    } else {
+      await expect(page.locator('#staffing-scroll-hint')).toHaveCount(0)
+    }
+    await expect(table.locator('thead th')).toHaveCount(8)
+    const geometry = await table.evaluate(root => {
+      const within = (child, cell) => {
+        const a = child.getBoundingClientRect(), b = cell.getBoundingClientRect()
+        return a.left >= b.left - 1 && a.right <= b.right + 1
+      }
+      const headers = [...root.querySelectorAll('thead th')].map(cell => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        return { text: cell.textContent.trim(), fits: within(range, cell), width: cell.getBoundingClientRect().width }
+      })
+      const contents = [...root.querySelectorAll('tbody td')].flatMap(cell => [...cell.querySelectorAll('.nk-badge, .nk-staffing-action-owner, .nk-staffing-actions button, .nk-disabled-action-help')].map(child => ({ text: child.textContent.trim(), fits: within(child, cell) })))
+      return { headers, contents, pageWidth: document.documentElement.scrollWidth, viewportWidth: document.documentElement.clientWidth }
+    })
+    expect(geometry.headers.filter(item => !item.fits)).toEqual([])
+    expect(geometry.contents.filter(item => !item.fits)).toEqual([])
+    expect(geometry.headers[7].width).toBeGreaterThan(120)
+    expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewportWidth + 1)
+    if (rosterScrolls) {
+      await region.focus()
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('ArrowRight')
+      await expect.poll(() => region.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    }
+    await region.evaluate(el => { el.scrollLeft = el.scrollWidth })
+    for (const row of await table.locator('tbody tr').all()) {
+      const personName = await row.locator('td').first().locator('strong').innerText()
+      await expect(row.locator('.nk-staffing-action-owner')).toHaveText(`Persona: ${personName}`)
+      const bothVisible = await row.evaluate((tr, scrollRegion) => {
+        const view = scrollRegion.getBoundingClientRect()
+        return [...tr.querySelectorAll('.nk-staffing-action-owner, .nk-staffing-actions button')].every(el => {
+          const rect = el.getBoundingClientRect()
+          return rect.left >= view.left - 1 && rect.right <= view.right + 1
+        })
+      }, await region.elementHandle())
+      expect(bothVisible).toBe(true)
+    }
+    const row = table.locator('tbody tr').filter({ hasText: worker.nombre })
+    await row.getByRole('button', { name: 'Ficha', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/app/trabajadores/${worker.id}$`))
+  })
+}
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`sin coincidencias no muestra indicación de tabla vacía a ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/app/reclutamiento?proyecto=qa-order')
+    await expect(page.getByRole('region', { name: 'Candidatos y personas disponibles' })).toBeVisible()
+    await page.getByRole('textbox', { name: 'Buscar persona, RUT, cargo o especialidad' }).fill('QA sin coincidencias')
+    await expect(page.getByText('No hay resultados para estos criterios.')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Candidatos y personas disponibles' })).toHaveCount(0)
+    await expect(page.locator('#staffing-scroll-hint')).toHaveCount(0)
+  })
+}
+
+})
