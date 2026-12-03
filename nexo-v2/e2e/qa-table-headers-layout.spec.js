@@ -6,7 +6,7 @@ async function mockPortal(page) {
     minas: [{ id: 'c1', nombre: 'Cliente ficticio QA' }],
     trabajadores: [{ id: 'w1', nombre: 'Persona ficticia QA', rut: '11.111.111-1', mineras: ['c1'] }],
     mantenciones: [{ id: 'os1', codigo: 'QA-OS-01', minaId: 'c1', nombre: 'Orden ficticia QA' }],
-    acreditacionesMandante: [{ id: 'acc_empresa_empresa_c1', tipo: 'empresa', refId: 'empresa', minaId: 'c1', estado: 'pendiente', fileId: 'qa-file', evidenceName: 'evidencia-qa.pdf' }],
+    acreditacionesMandante: [{ id: 'acc_empresa_empresa_c1', tipo: 'empresa', refId: 'empresa', minaId: 'c1', estado: 'pendiente', responsable: 'Responsable QA', fileId: 'qa-file', evidenceName: 'evidencia-qa.pdf' }],
     inventoryItems: [{ id: 'item1', name: 'Herramienta ficticia QA', type: 'Herramienta', stock: 2, warehouseId: 'warehouse1', code: 'QA-HERR' }],
     warehouses: [{ id: 'warehouse1', name: 'Bodega ficticia QA' }],
     inventoryMovements: [{ id: 'move1', type: 'prestamo', itemId: 'item1', workerId: 'w1', projectId: 'os1', warehouseId: 'warehouse1', qty: 1, status: 'activo', expectedReturnAt: '2027-01-01' }],
@@ -50,6 +50,13 @@ for (const width of [375, 768, 1024, 1440]) {
       }))
       expect(issues).toEqual([])
       if (title === 'Habilitación del cliente') {
+        const firstRow = table.locator('tbody tr').first()
+        const responsible = firstRow.getByRole('textbox', { name: 'Responsable', exact: true })
+        await expect(responsible).toHaveValue('Responsable QA')
+        const responsibleBox = await responsible.boundingBox()
+        const dateBox = await firstRow.locator('input[type="date"]').boundingBox()
+        expect(responsibleBox.width).toBeGreaterThanOrEqual(130)
+        expect(dateBox.y).toBeGreaterThanOrEqual(responsibleBox.y + responsibleBox.height)
         const evidence = table.locator('tbody tr').first().locator('td').last()
         const button = evidence.getByRole('button', { name: 'Cargar' })
         await button.scrollIntoViewIfNeeded()
