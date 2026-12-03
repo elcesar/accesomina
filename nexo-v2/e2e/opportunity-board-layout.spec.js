@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test'
 
-async function mockPortal(page) {
+async function mockPortal(page, { empty = false } = {}) {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     const json = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
     if (path === '/api/auth/me') return json({ user: { id: 'qa-admin', role: 'client_admin' }, tenant: { id: 'qa', name: 'Empresa QA' }, csrfToken: 'qa-csrf' })
     if (path === '/api/settings') return json({ settings: {} })
     if (path === '/api/subscription') return json({ legacy: true, canOperate: true })
-    if (path === '/api/state') return json({ state: { prospectos: [{ id: 'qa-oportunidad', company: 'EmpresaFicticiaOperacionalDePruebaSinEspacios', service: 'Servicio de prueba', stage: 'prospecto' }], minas: [], contratos: [], trabajadores: [], mantenciones: [] }, moduleVersions: { prospectos: 1 } })
+    if (path === '/api/state') return json({ state: { prospectos: empty ? [] : [{ id: 'qa-oportunidad', company: 'EmpresaFicticiaOperacionalDePruebaSinEspacios', service: 'Servicio de prueba', stage: 'prospecto' }], minas: [], contratos: [], trabajadores: [], mantenciones: [] }, moduleVersions: { prospectos: 1 } })
     return json({})
   })
 }
@@ -38,3 +38,19 @@ for (const width of [375, 768, 1024, 1440]) {
     await expect(firstColumn.getByRole('button', { name: 'Avanzar' })).toBeVisible()
   })
 }
+
+
+test('tablero vacío informa el desplazamiento y se puede recorrer con teclado', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 })
+  await mockPortal(page, { empty: true })
+  await page.goto('/app/oportunidades')
+  const board = page.getByRole('region', { name: 'Etapas del embudo comercial' })
+  await expect(board.locator('.nk-empty-state')).toHaveCount(8)
+  await expect(board).toHaveAttribute('tabindex', '0')
+  await expect(board).toHaveAttribute('aria-describedby', 'nk-kanban-overflow-hint')
+  await expect(page.getByText('Desplázate horizontalmente para ver todas las etapas.')).toBeVisible()
+  await board.focus()
+  await expect(board).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect.poll(() => board.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+})

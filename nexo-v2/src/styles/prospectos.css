@@ -16,6 +16,8 @@
 .nk-kanban-head div{display:flex;flex-direction:column;gap:var(--nk-space-1)}
 .nk-kanban-head span{font:var(--nk-font-caption);color:var(--nk-ink-2)}
 .nk-kanban{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(calc(var(--nk-space-20) * 2),1fr);gap:var(--nk-space-3);overflow-x:auto;padding-top:var(--nk-space-3)}
+.nk-kanban-hint{margin:var(--nk-space-2) var(--nk-space-0) var(--nk-space-0);font:var(--nk-font-caption);color:var(--nk-ink-2)}
+.nk-kanban:focus-visible{outline:var(--nk-focus-width) solid var(--nk-focus);outline-offset:calc(var(--nk-focus-offset) * -1)}
 .nk-kanban-column{background:var(--nk-surface-2);border:var(--nk-stroke-thin) solid var(--nk-line);border-radius:var(--nk-radius-md);padding:var(--nk-space-2);min-height:calc(var(--nk-space-20) * 2)}
 .nk-kanban-column>header{display:flex;justify-content:space-between;gap:var(--nk-space-2)}
 .nk-kanban-column>header strong{min-width:0;overflow-wrap:anywhere}
