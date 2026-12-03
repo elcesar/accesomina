@@ -272,7 +272,7 @@
 
 .nk-staffing-roster-card {
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .nk-staffing-roster-head {
@@ -295,6 +295,8 @@
 
 .nk-staffing-table {
   width: 100%;
+  /* Eight columns need room for badges and actions; the wrapper scrolls. */
+  min-width: calc(var(--nk-space-20) * 22);
   table-layout: fixed;
 }
 
@@ -303,19 +305,32 @@
   vertical-align: middle;
 }
 
-.nk-staffing-table th:nth-child(1) { width: 19%; }
-.nk-staffing-table th:nth-child(2) { width: 10%; }
-.nk-staffing-table th:nth-child(3) { width: 18%; }
+.nk-staffing-table th:nth-child(1) { width: 13%; }
+.nk-staffing-table th:nth-child(2) { width: 12%; }
+.nk-staffing-table th:nth-child(3) { width: 13%; }
 .nk-staffing-table th:nth-child(4) { width: 12%; }
-.nk-staffing-table th:nth-child(5) { width: 13%; }
-.nk-staffing-table th:nth-child(6) { width: 13%; }
-.nk-staffing-table th:nth-child(7) { width: 15%; }
+.nk-staffing-table th:nth-child(5) { width: 14%; }
+.nk-staffing-table th:nth-child(6) { width: 10%; }
+.nk-staffing-table th:nth-child(7) { width: 10%; }
+.nk-staffing-table th:nth-child(8) { width: 16%; }
 
-.nk-staffing-actions {
-  justify-content: flex-end;
-  flex-wrap: nowrap;
+.nk-control-workspace .nk-staffing-table .nk-staffing-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
 }
 
-.nk-staffing-actions .nk-button {
+.nk-control-workspace .nk-staffing-table .nk-staffing-actions .nk-button {
+  width: auto;
   white-space: nowrap;
+}
+
+.nk-control-workspace .nk-staffing-table .nk-disabled-action-help {
+  flex-basis: 100%;
+}
+
+.nk-staffing-roster-card .nk-table-wrapper:focus-visible {
+  outline: var(--nk-focus-width) solid var(--nk-focus);
+  outline-offset: calc(-1 * var(--nk-focus-width));
 }

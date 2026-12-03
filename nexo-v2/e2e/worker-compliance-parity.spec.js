@@ -82,3 +82,48 @@ test('the same compliance policy governs Personas, ficha, auditoría, CSV, Clien
   await page.goto('/app/reclutamiento?proyecto=qa-order')
   await expect(page.locator('.nk-staffing-table').filter({ hasText: worker.nombre })).toContainText('Requiere revisión · 91%')
 })
+
+// La tabla de gestión debe conservar ocho columnas utilizables a cada ancho.
+test.describe('Distribución de candidatos y personas disponibles', () => {
+  test.beforeEach(async ({ page }) => {
+    const blocked = { id: 'qa-blocked', nombre: 'Persona QA con restricción', rut: '11.111.112-K', cargo: 'Supervisor de mantenimiento', especialidad: 'Mecánico Industrial', bloqueado: true, workerItems: [] }
+    const longWorker = { ...worker, cargo: 'Técnico de mantenimiento industrial' }
+    await page.route('**/api/state', route => route.fulfill({ json: { state: { ...state, trabajadores: [longWorker, blocked] }, moduleVersions: {} } }))
+  })
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
+  test(`la tabla mantiene ocho columnas y acciones accesibles a ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.goto('/app/reclutamiento?proyecto=qa-order')
+    const region = page.getByRole('region', { name: 'Candidatos y personas disponibles' })
+    const table = region.locator('table')
+    await expect(table.locator('tbody tr')).toHaveCount(2)
+    await expect(page.getByText('Desplázate horizontalmente para ver todas las columnas y acciones.')).toBeVisible()
+    await expect(table.locator('thead th')).toHaveCount(8)
+    const geometry = await table.evaluate(root => {
+      const within = (child, cell) => {
+        const a = child.getBoundingClientRect(), b = cell.getBoundingClientRect()
+        return a.left >= b.left - 1 && a.right <= b.right + 1
+      }
+      const headers = [...root.querySelectorAll('thead th')].map(cell => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        return { text: cell.textContent.trim(), fits: within(range, cell), width: cell.getBoundingClientRect().width }
+      })
+      const contents = [...root.querySelectorAll('tbody td')].flatMap(cell => [...cell.querySelectorAll('.nk-badge, .nk-staffing-actions button, .nk-disabled-action-help')].map(child => ({ text: child.textContent.trim(), fits: within(child, cell) })))
+      return { headers, contents, pageWidth: document.documentElement.scrollWidth, viewportWidth: document.documentElement.clientWidth }
+    })
+    expect(geometry.headers.filter(item => !item.fits)).toEqual([])
+    expect(geometry.contents.filter(item => !item.fits)).toEqual([])
+    expect(geometry.headers[7].width).toBeGreaterThan(120)
+    expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewportWidth + 1)
+    await region.focus()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(() => region.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    const row = table.locator('tbody tr').filter({ hasText: worker.nombre })
+    await row.getByRole('button', { name: 'Ficha', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/app/trabajadores/${worker.id}$`))
+  })
+}
+
+})
