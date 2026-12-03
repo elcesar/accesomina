@@ -47,8 +47,9 @@ async function fixture(page, { role = null, summary = fixtureSummary(), stalePri
     if (path === '/api/subscriptions/admin/catalog') {
       if (method === 'GET') return json(state.catalog)
       const records = payload.kind === 'plan' ? state.catalog.plans : state.catalog.packages
-      const record = records.find(item => item.code === payload.code); Object.assign(record, payload, { versionId: `${payload.code}-v2`, status: payload.action === 'publish' ? 'PUBLISHED' : 'DRAFT' }); return json(record, 201)
+      let record = records.find(item => item.code === payload.code); if (!record) { record = {}; records.push(record) }; Object.assign(record, payload, { versionId: `${payload.code}-v2`, status: payload.action === 'publish' ? 'PUBLISHED' : 'DRAFT' }); return json(record, 201)
     }
+    if (path === '/api/subscriptions/admin/catalog/publish-batch' && method === 'POST') return json(state.catalog)
     if (path === '/api/subscriptions/admin/companies') return json({ companies: [company] })
     if (path === '/api/subscriptions/admin/requests') return json({ requests: state.summary.requests, commercialRequests: state.commercial })
     if (path === '/api/subscriptions/admin/companies/company-qa') return json(state.summary)
@@ -66,6 +67,169 @@ async function fillCommercial(page) {
   for (const [field, value] of Object.entries({ companyName: 'Empresa QA Planes', rut: '11.111.111-1', contactName: 'Persona', contactLastName: 'Ficticia', email: 'qa@ejemplo.test', phone: '+56912345678', workers: '137' })) await page.locator(`#commercial-${field}`).fill(value)
   await page.locator('#commercial-acceptedTerms').check()
 }
+
+test('catálogo UF muestra centésimas y no confunde CLP histórico con UF', async ({ page }) => {
+  const state = await fixture(page, { role: 'client_admin', summary: fixtureSummary({ legacy: true }) })
+  Object.assign(state.catalog.plans.find(item => item.code === 'PURRANQUE'), { name: 'Plan QA', pricingBasis: 'UF', monthlyPriceUfCents: 470, monthlyPrice: 2000, priceVisibility: 'PUBLISHED' })
+  await page.goto('/app/mi-plan')
+  await page.locator('#subscription-request-plan').selectOption('PURRANQUE')
+  await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).toContainText('4,7 UF')
+  await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).not.toContainText('2.000')
+  Object.assign(state.catalog.plans.find(item => item.code === 'PURRANQUE'), { priceVisibility: 'QUOTE' })
+  await page.reload()
+  await page.locator('#subscription-request-plan').selectOption('PURRANQUE')
+  await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).toContainText('Precio por definir')
+  await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).not.toContainText('4,7 UF')
+})
+
+test('administración parametriza UF sin enviar monto CLP ni mezclar contratos históricos', async ({ page }) => {
+  const state = await fixture(page, { role: 'domian_admin' })
+  await page.goto('/app/administracion-planes?vista=catalogo')
+  await page.getByRole('button', { name: 'Editar Purranque', exact: true }).click()
+  await page.getByLabel('Unidad del precio').selectOption('UF')
+  await page.getByLabel('Precio mensual neto UF').fill('4,7')
+  await expect(page.getByRole('button', { name: 'Publicar versión', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Guardar borrador' }).click()
+  await expect(page.getByText('Borrador guardado.')).toBeVisible()
+  const request = state.calls.filter(item => item.path === '/api/subscriptions/admin/catalog' && item.method === 'POST').at(-1).payload
+  expect(request).toMatchObject({ pricingBasis: 'UF', monthlyPriceUfCents: 470 })
+  expect(request).not.toHaveProperty('monthlyPrice')
+  expect(state.summary.contract.monthlyNetPrice).toBe(1000)
+})
+
+test('un catálogo UF ya activo permite publicar una revisión compatible', async ({ page }) => {
+  const state = await fixture(page, { role: 'domian_admin' })
+  Object.assign(state.catalog.plans.find(item => item.code === 'PURRANQUE'), { pricingBasis: 'UF', currency: 'UF', monthlyPrice: null, monthlyPriceUfCents: 470, priceVisibility: 'PUBLISHED' })
+  await page.goto('/app/administracion-planes?vista=catalogo')
+  await page.getByRole('button', { name: 'Editar Purranque', exact: true }).click()
+  await page.getByLabel('Precio mensual neto UF').fill('4,8')
+  await page.getByRole('button', { name: 'Publicar versión', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Publicar versión', exact: true }).click()
+  const request = state.calls.filter(item => item.path === '/api/subscriptions/admin/catalog' && item.method === 'POST').at(-1).payload
+  expect(request).toMatchObject({ action: 'publish', pricingBasis: 'UF', monthlyPriceUfCents: 480 })
+})
+
+test('catálogo de prueba gratuita puede registrar precio posterior sin activarlo', async ({ page }) => {
+  const state = await fixture(page, { role: 'domian_admin' })
+  await page.goto('/app/administracion-planes?vista=catalogo')
+  await page.getByRole('button', { name: 'Editar Free', exact: true }).click()
+  await page.getByLabel('Precio mensual neto UF después de la gratuidad').fill('3,21')
+  await page.getByRole('button', { name: 'Guardar borrador' }).click()
+  await expect(page.getByText('Borrador guardado.')).toBeVisible()
+  const request = state.calls.filter(item => item.path === '/api/subscriptions/admin/catalog' && item.method === 'POST').at(-1).payload
+  expect(request).toMatchObject({ code: 'FREE', pricingBasis: 'CLP', monthlyPrice: 0, postTrialPriceUfCents: 321 })
+})
+
+test('administración crea un paquete nuevo sin editar el historial', async ({ page }) => {
+  const state = await fixture(page, { role: 'domian_admin' })
+  await page.goto('/app/administracion-planes?vista=catalogo')
+  await page.getByRole('button', { name: 'Agregar paquete', exact: true }).click()
+  await page.getByLabel('Código del paquete').selectOption('EXTRA_400')
+  await page.getByLabel('Nombre público').fill('Paquete QA')
+  await page.getByLabel('Precio mensual neto UF').fill('4,55')
+  await page.getByRole('button', { name: 'Guardar borrador' }).click()
+  await expect(page.getByText('Borrador guardado.')).toBeVisible()
+  const request = state.calls.filter(item => item.path === '/api/subscriptions/admin/catalog' && item.method === 'POST').at(-1).payload
+  expect(request).toMatchObject({ code: 'EXTRA_400', workersQuantity: 400, pricingBasis: 'UF', monthlyPriceUfCents: 455, repeatable: false })
+  expect(request).not.toHaveProperty('monthlyPrice')
+})
+
+test('publicación conjunta exige borradores completos y retira bolsa anterior en una acción', async ({ page }) => {
+  const state = await fixture(page, { role: 'domian_admin' })
+  state.catalog.plans.push(...state.catalog.plans.map(item => ({ ...item, state: 'DRAFT', version: 2, versionId: `${item.code}-draft` })))
+  state.catalog.packages.push(...['EXTRA_100', 'EXTRA_200', 'EXTRA_400', 'EXTRA_800', 'EXTRA_1600'].map(code => ({ code, name: `QA ${code}`, workersQuantity: Number(code.slice(6)), state: 'DRAFT', version: 2, versionId: `${code}-draft` })))
+  await page.goto('/app/administracion-planes?vista=catalogo')
+  await page.getByRole('button', { name: 'Publicar catálogo completo', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Publicar catálogo completo', exact: true }).click()
+  const request = state.calls.find(item => item.path === '/api/subscriptions/admin/catalog/publish-batch' && item.method === 'POST').payload
+  expect(request.entries).toHaveLength(10)
+  expect(request.retireLegacyPackageVersionId).toBe('EXTRA_500-v1')
+  expect(request.entries).toContainEqual({ kind: 'package', code: 'EXTRA_1600', versionId: 'EXTRA_1600-draft' })
+})
+
+test('tras prueba gratuita se solicita continuidad pagada sin activar ni cobrar', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'FREE' })
+  summary.contract.commercialPhase = 'TRIAL'
+  const state = await fixture(page, { role: 'client_admin', summary })
+  Object.assign(state.catalog.plans.find(item => item.code === 'FREE'), { postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' })
+  await page.goto('/app/mi-plan')
+  await page.getByRole('dialog').getByRole('button', { name: 'Continuar', exact: true }).click()
+  await page.getByLabel('Tipo de solicitud').selectOption('RENEWAL')
+  await expect(page.locator('#subscription-request-plan')).toHaveValue('FREE')
+  await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).toContainText('3,21 UF')
+  await page.locator('#subscription-request-reason').fill('Continuidad de prueba QA')
+  await page.getByRole('button', { name: 'Enviar solicitud', exact: true }).click()
+  await expect.poll(() => state.summary.requests.length).toBe(1)
+  await expect(page.getByText('Solicitud registrada. Nexo Klar revisará')).toBeVisible()
+  expect(state.summary.requests[0]).toMatchObject({ type: 'RENEWAL', planCode: 'FREE', status: 'REQUESTED' })
+  expect(state.summary.contract.commercialPhase).toBe('TRIAL')
+})
+
+test('continuidad por cotizar sigue solicitándose sin mostrar importe oculto', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'FREE' })
+  summary.contract.commercialPhase = 'TRIAL'
+  const state = await fixture(page, { role: 'client_admin', summary })
+  Object.assign(state.catalog.plans.find(item => item.code === 'FREE'), { postTrialAvailable: true, postTrialPriceUfCents: null, priceVisibility: 'QUOTE' })
+  await page.goto('/app/mi-plan')
+  await page.getByRole('dialog').getByRole('button', { name: 'Continuar', exact: true }).click()
+  await page.getByLabel('Tipo de solicitud').selectOption('RENEWAL')
+  await expect(page.locator('#subscription-request-plan')).toHaveValue('FREE')
+  await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).toContainText('Precio por definir')
+  await page.locator('#subscription-request-reason').fill('Solicitar continuidad QA')
+  await page.getByRole('button', { name: 'Enviar solicitud', exact: true }).click()
+  await expect.poll(() => state.summary.requests.length).toBe(1)
+  expect(state.summary.requests[0]).toMatchObject({ type: 'RENEWAL', planCode: 'FREE', status: 'REQUESTED' })
+})
+
+test('plan pagado con código histórico de prueba se muestra como mensual, sin aviso de gratuidad', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'FREE' })
+  summary.contract.commercialPhase = 'PAID'
+  const state = await fixture(page, { role: 'client_admin', summary })
+  Object.assign(state.catalog.plans.find(item => item.code === 'FREE'), { postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' })
+  await page.goto('/app/mi-plan')
+  await expect(page.getByText('Fin de gratuidad', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Días gratuitos restantes', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Mensual, renovación manual', { exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog')).not.toBeVisible()
+  await page.goto('/app')
+  await expect(page.getByRole('link', { name: 'Renovar plan', exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Solicitar reducción', exact: true })).toHaveCount(0)
+})
+
+test('plan pagado suspendido no se confunde con fin de gratuidad', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'FREE', status: 'SUSPENDED' })
+  summary.contract.commercialPhase = 'PAID'
+  await fixture(page, { role: 'client_admin', summary })
+  await page.goto('/app/trabajadores')
+  await expect(page.getByRole('heading', { name: 'Tu plan requiere renovación' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Tu período gratuito de Nexo Klar ha finalizado' })).toHaveCount(0)
+})
+
+test('paquete histórico retirado no desaparece silenciosamente de una solicitud', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'PUERTO_OCTAY' })
+  summary.packages = [{ code: 'EXTRA_500', quantity: 1, workersQuantity: 500 }]
+  const state = await fixture(page, { role: 'client_admin', summary })
+  state.catalog.packages = state.catalog.packages.filter(item => item.code !== 'EXTRA_500')
+  await page.goto('/app/mi-plan')
+  await expect(page.getByText(/tu contrato tiene paquetes que ya no están disponibles/i)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Enviar solicitud', exact: true })).toBeDisabled()
+  expect(state.calls.filter(item => item.path === '/api/subscription/requests' && item.method === 'POST')).toHaveLength(0)
+})
+
+test('publicación de catálogo UF completo y bloqueo de catálogo incompleto', async ({ page }) => {
+  test.skip(process.env.VITE_PUBLIC_PLANS_APPROVED !== 'true', 'Requiere habilitación local explícita de la página pública')
+  const state = await fixture(page)
+  state.catalog.plans.forEach((plan, index) => Object.assign(plan, index ? { name: `Plan QA ${index}`, pricingBasis: 'UF', monthlyPriceUfCents: 123, monthlyPrice: null, currency: 'UF', priceVisibility: 'PUBLISHED' } : { name: 'Plan QA gratuito', postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' }))
+  state.catalog.packages = ['EXTRA_100', 'EXTRA_200', 'EXTRA_400', 'EXTRA_800', 'EXTRA_1600'].map((code, index) => ({ code, name: `Paquete QA ${index}`, workersQuantity: Number(code.slice(6)), pricingBasis: 'UF', monthlyPriceUfCents: 123, currency: 'UF', active: true, state: 'PUBLISHED', priceVisibility: 'PUBLISHED', maxQuantity: 1 }))
+  await page.goto('/planes')
+  await expect(page.locator('[data-plan-code]')).toHaveCount(5)
+  await expect(page.locator('[data-plan-code="PURRANQUE"]')).toContainText('1,23 UF')
+  await expect(page.locator('[data-plan-code="FREE"]')).toContainText('3,21 UF')
+  state.catalog.packages.pop()
+  await page.reload()
+  await expect(page.locator('[data-plan-code]')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText('Los planes no están disponibles')
+})
 
 for (const width of [375, 768, 1024, 1440]) {
   test.skip(`planes públicos, formulario y recomendador a ${width}px (ocultos por decisión comercial #341)`, async ({ page }) => {

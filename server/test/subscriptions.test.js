@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {pool,withTenant} from '../db.js';
 import {activateFreeSubscription,activateInitialSubscription,assertSubscriptionOperational,assertSubscriptionWorkerCapacity,calendarMonthsAfter,countSubscriptionWorkers,
- createSubscriptionRequest,executeSubscriptionRequest,getSubscriptionCatalog,getSubscriptionSummary,lockSubscriptionTenant,
+ createSubscriptionRequest,executeSubscriptionRequest,getSubscriptionCatalog,getPublicSubscriptionCatalog,publicSubscriptionRecommendation,getSubscriptionSummary,lockSubscriptionTenant,
  processDueSubscriptionRequests,reactivateSubscriptionAfterPayment,recommendSubscription,refreshSubscriptionLifecycle,resolvePackageComposition,saveSubscriptionCatalogVersion,
  suspendSubscriptionForNonpayment,transitionSubscriptionRequest,withSubscriptionAdmin} from '../subscriptions.js';
 
@@ -277,4 +277,67 @@ test('a pending paid initial request activates the tenant only after the authori
  assert.equal((await db.query('SELECT count(*)::int n FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[pendingTenant])).rows[0].n,1);
  assert.equal((await db.query('SELECT count(*)::int n FROM subscription_free_benefits WHERE tenant_id=$1',[pendingTenant])).rows[0].n,0);
  assert.equal((await db.query("SELECT count(*)::int n FROM audit_log WHERE tenant_id=$1 AND action='tenant.activated_by_initial_subscription'",[pendingTenant])).rows[0].n,1);
+});
+
+test('UF catalogue requires exclusive precise values and quote-only offers do not disclose them',async()=>{
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'LA_UNION',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:125,priceVisibility:'QUOTE'}}));
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'FREE',action:'publish',postTrialPriceUfCents:225,priceVisibility:'QUOTE'}}));
+ const admin=await getSubscriptionCatalog(db),pub=await getPublicSubscriptionCatalog(db);
+ const la=admin.plans.find(p=>p.code==='LA_UNION'),shown=pub.plans.find(p=>p.code==='LA_UNION');
+ assert.equal(la.monthlyPriceUfCents,125);assert.equal(la.monthlyPrice,null);assert.equal(la.currency,'UF');
+ assert.equal(shown.monthlyPriceUfCents,null);assert.equal(shown.monthlyPrice,null);
+ assert.equal(pub.plans.find(p=>p.code==='FREE').postTrialPriceUfCents,null);
+ const freeRec=publicSubscriptionRecommendation(admin,{workers:10});assert.equal(freeRec.plan.postTrialPriceUfCents,null);
+ const paidRec=publicSubscriptionRecommendation(admin,{workers:20});assert.equal(paidRec.monthlyNetPriceUfCents,null);
+ await assert.rejects(()=>db.query("INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price,pricing_basis,monthly_price_uf_cents) VALUES('EXTRA_400',1,'QA',400,NULL,'UF',NULL)"));
+});
+
+test('manual paid renewal of trial requires independent approval and retains UF plus accepted CLP without auto-renewal',async()=>{
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'FREE',action:'publish',postTrialPriceUfCents:125}}));
+ const trial=await free();assert.equal(trial.contract.commercialPhase,'TRIAL');assert.equal(trial.contract.monthlyNetPrice,0);
+ const renewal=await request({type:'RENEWAL',planCode:'FREE'});
+ assert.equal(renewal.proposal.pricingBasis,'UF');assert.equal(renewal.proposal.monthlyNetPriceUfCents,125);assert.equal(renewal.proposal.monthlyNetPrice,null);
+ assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}))).contract.id,trial.contract.id);
+ await transition(renewal.id,{action:'review'});
+ await assert.rejects(()=>tx(c=>transitionSubscriptionRequest(c,{tenantId:TENANT,requestId:renewal.id,userId:ADMIN,input:{action:'approve',reason:'QA independiente'},now:NOW})),{code:'SUBSCRIPTION_SELF_APPROVAL_DENIED'});
+ await transition(renewal.id,{action:'approve'});
+ const docs=await documents();docs.quote.netAmount=12345;
+ await transition(renewal.id,{action:'schedule',effectiveAt:trial.contract.endsAt,documents:docs});
+ await assert.rejects(()=>transition(renewal.id,{action:'execute'}),{code:'SUBSCRIPTION_NOT_DUE'});
+ const due=new Date(trial.contract.endsAt);
+ await db.query("UPDATE subscription_requests SET documents=jsonb_set(documents,'{quote,netAmount}',to_jsonb($2::int)) WHERE id=$1",[renewal.id,12346]);
+ await assert.rejects(()=>transition(renewal.id,{action:'execute'},due),{code:'SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH'});
+ await db.query("UPDATE subscription_requests SET documents=jsonb_set(documents,'{quote,netAmount}',to_jsonb($2::int)) WHERE id=$1",[renewal.id,12345]);
+ await transition(renewal.id,{action:'execute'},due);
+ const renewed=await tx(c=>getSubscriptionSummary(c,TENANT,{now:due}));
+ assert.equal(renewed.contract.commercialPhase,'PAID');assert.equal(renewed.contract.monthlyNetPriceUfCents,125);assert.equal(renewed.contract.monthlyNetPrice,12345);
+ assert.equal(renewed.contract.snapshot.conversionMethod,'MANUAL_QUOTE_UNVERIFIED');assert.equal(renewed.contract.currency,'CLP');
+ assert.equal(renewed.contract.endsAt,(await calendarMonthsAfter(db,due,1,'America/Santiago',31)).toISOString());
+ assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:new Date(renewed.contract.endsAt)}))).contract.status,'GRACE_PERIOD');
+ await suspendForNonpayment({},due);assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:due}))).contract.status,'SUSPENDED_NONPAYMENT');
+ assert.equal((await db.query('SELECT count(*)::int n FROM subscription_free_benefits')).rows[0].n,1);
+});
+
+test('UF packages compose in exact hundredths and cannot mix with historic CLP packages',async()=>{
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'PUERTO_OCTAY',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:1001,priceVisibility:'PUBLISHED'}}));
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'package',code:'EXTRA_400',name:'QA package',workersQuantity:400,action:'publish',pricingBasis:'UF',monthlyPriceUfCents:125,priceVisibility:'PUBLISHED'}}));
+ const cat=await getSubscriptionCatalog(db),plan=cat.plans.find(p=>p.code==='PUERTO_OCTAY');
+ const r=recommendSubscription({...cat,packages:cat.packages.filter(p=>p.code==='EXTRA_400')},{workers:1000});
+ assert.equal(r.monthlyNetPriceUfCents,1126);assert.equal(r.monthlyNetPrice,null);
+ assert.equal(resolvePackageComposition(plan,[{code:'EXTRA_400',quantity:1}],cat.packages)[0].monthlyPriceUfCents,125);
+ assert.throws(()=>recommendSubscription({...cat,packages:cat.packages.filter(p=>p.code==='EXTRA_500')},{workers:1000}),{code:'SUBSCRIPTION_PACKAGE_CURRENCY'});
+});
+
+test('historic CLP package snapshot survives newer UF offers and package retirement',async()=>{
+ const original=await paid('PUERTO_OCTAY',[{code:'EXTRA_500',quantity:1}]);
+ assert.equal(original.capacity.total,1220);const oldId=original.contract.id,oldSnapshot=JSON.stringify(original.contract.snapshot),oldPackage=JSON.stringify(original.packages[0]);
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'PUERTO_OCTAY',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:1999,priceVisibility:'QUOTE'}}));
+ for(const [code,workers,price] of [['EXTRA_100',100,150],['EXTRA_200',200,250],['EXTRA_400',400,350],['EXTRA_800',800,450],['EXTRA_1600',1600,550]])
+  await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'package',code,name:'QA test package',workersQuantity:workers,action:'publish',pricingBasis:'UF',monthlyPriceUfCents:price,priceVisibility:'QUOTE'}}));
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'package',code:'EXTRA_500',action:'publish',active:false}}));
+ const after=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));
+ assert.equal(after.contract.id,oldId);assert.equal(JSON.stringify(after.contract.snapshot),oldSnapshot);assert.equal(JSON.stringify(after.packages[0]),oldPackage);assert.equal(after.capacity.total,1220);assert.equal(after.contract.currency,'CLP');
+ const cat=await getSubscriptionCatalog(db);assert.equal(cat.packages.length,5);assert.equal(cat.packages.some(p=>p.code==='EXTRA_500'),false);
+ const recommendation=recommendSubscription(cat,{workers:1300,existingPackages:after.packages});assert.equal(recommendation.requiresQuote,true);assert.equal(recommendation.reason,'EXISTING_PACKAGE_NOT_OFFERED');
+ await assert.rejects(()=>request({type:'RENEWAL',planCode:'PUERTO_OCTAY',packages:[]}),{code:'SUBSCRIPTION_RENEWAL_PACKAGE_CHANGE'});
 });

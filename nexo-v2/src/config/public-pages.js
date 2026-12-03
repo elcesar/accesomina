@@ -1,5 +1,6 @@
 // Public commercial offers remain hidden until the commercial committee approves publication.
-export const PUBLIC_PLANS_APPROVED = false
+// Requires an explicit release-time build setting; a missing setting stays closed.
+export const PUBLIC_PLANS_APPROVED = import.meta.env?.VITE_PUBLIC_PLANS_APPROVED === 'true'
 
 export const PUBLIC_PAGES = {
   inicio: { path: '/', title: 'Control operacional y cumplimiento', description: 'Nexo Klar conecta personas, contratos, documentos y recursos para controlar la operación y el cumplimiento.' },
@@ -11,7 +12,7 @@ export const PUBLIC_PAGES = {
   implementacion: { path: '/implementacion', title: 'Implementación y privacidad', description: 'Configura tu empresa, prioriza la carga de información y conoce cómo se protege tu espacio privado.' },
   proposito: { path: '/proposito', title: 'Propósito', description: 'Información confiable, conectada y accesible para tomar mejores decisiones.' },
   contacto: { path: '/contacto', title: 'Contacto', description: 'Escribe a contacto@nexoklar.com o solicita una demostración para tu empresa.' },
-  planes: { path: '/planes', title: 'Planes y precios', description: 'Compara Free, La Unión, Purranque, Frutillar y Puerto Octay. Planes mensuales y capacidad para tu empresa.' },
+  planes: { path: '/planes', title: 'Planes y precios', description: 'Compara planes mensuales y capacidad para tu empresa.' },
   'registro-empresa': { path: '/crear-empresa', title: 'Crear empresa', description: 'Registra tu empresa y su administrador con una invitación de Nexo Klar.' },
 }
 export function publicPageKey(pathname) {

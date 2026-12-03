@@ -10,8 +10,8 @@ const ADMIN_ROLES = ['client_admin', 'domian_admin'];
 const LEASE_MINUTES = 5;
 const MAX_ATTEMPTS = 5;
 
-function reminderContinuation(planCode) {
-  return planCode === 'FREE'
+function reminderContinuation(planCode, commercialPhase) {
+  return planCode === 'FREE' && commercialPhase !== 'PAID'
     ? { action: 'solicitar la contratación de un plan pagado', confirmation: 'Si ya solicitaste la contratación, la activación del plan pagado requiere la confirmación administrativa correspondiente.' }
     : { action: 'solicitar la renovación manual', confirmation: 'Si ya solicitaste la renovación, su activación requiere la confirmación administrativa correspondiente.' };
 }
@@ -49,7 +49,7 @@ export async function scheduleSubscriptionNotifications(client, { tenantId, subs
 
 export async function listSubscriptionNotifications(client, { tenantId, userId }) {
   const rows = (await client.query(`SELECT n.id,n.days_before,n.scheduled_at,n.sent_at,n.read_at,n.created_at,
-      p.ends_at,c.plan_code,c.timezone,c.snapshot->'plan'->>'name' AS plan_name
+      p.ends_at,c.plan_code,c.timezone,c.snapshot->'plan'->>'name' AS plan_name,c.snapshot->>'commercialPhase' AS commercial_phase
     FROM subscription_notifications n
     JOIN app_users u ON u.id=n.recipient_user_id AND u.tenant_id=n.tenant_id
     JOIN subscription_contracts c ON c.id=n.subscription_id AND c.tenant_id=n.tenant_id
@@ -60,7 +60,7 @@ export async function listSubscriptionNotifications(client, { tenantId, userId }
   const iso = value => value ? new Date(value).toISOString() : null;
   return rows.map(row => {
     const endDate = new Intl.DateTimeFormat('es-CL', { timeZone: row.timezone, dateStyle: 'long' }).format(new Date(row.ends_at));
-    const continuation = reminderContinuation(row.plan_code);
+    const continuation = reminderContinuation(row.plan_code,row.commercial_phase);
     return { id: row.id, subject: `Tu suscripción vence en ${row.days_before} días`,
       message: `La suscripción ${row.plan_name || row.plan_code} vence el ${endDate}. Ingresa a Mi plan para ${continuation.action}. Este aviso no genera cobros ni cambia tu plan. ${continuation.confirmation}`,
       threshold: row.days_before, daysBefore: row.days_before, channel: 'IN_APP', status: 'sent',
@@ -71,7 +71,7 @@ export async function listSubscriptionNotifications(client, { tenantId, userId }
 
 const currentReminderSql = `
   SELECT n.*, u.email AS current_recipient_email, t.company_name, c.timezone,
-    c.plan_code, p.ends_at AS period_ends_at
+    c.plan_code, c.snapshot->>'commercialPhase' AS commercial_phase, p.ends_at AS period_ends_at
   FROM subscription_notifications n
   JOIN subscription_contracts c ON c.id=n.subscription_id AND c.tenant_id=n.tenant_id
   JOIN subscription_periods p ON p.id=n.period_id AND p.subscription_id=c.id AND p.tenant_id=n.tenant_id
@@ -86,7 +86,7 @@ export async function deliverSubscriptionReminder({ reminder, smtpConfig = confi
   let timer, transport;
   try {
     const endDate = new Intl.DateTimeFormat('es-CL', { timeZone: reminder.timezone || 'America/Santiago', dateStyle: 'long' }).format(new Date(reminder.period_ends_at));
-    const continuation = reminderContinuation(reminder.plan_code);
+    const continuation = reminderContinuation(reminder.plan_code,reminder.commercial_phase);
     const recipient = String(reminder.current_recipient_email || reminder.recipient_email).trim();
     transport = createTransport({ host: smtpConfig.host, port: Number(smtpConfig.port), secure: smtpConfig.secure === true,
       auth: smtpConfig.user ? { user: smtpConfig.user, pass: smtpConfig.pass } : undefined,

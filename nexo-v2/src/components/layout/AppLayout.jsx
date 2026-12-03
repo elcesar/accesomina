@@ -13,6 +13,7 @@ import { moduleForPath } from '../../services/module-access.js'
 import { useAuth } from '../../services/auth.jsx'
 import { SubscriptionProvider, useSubscription } from '../../services/subscription.jsx'
 import { FreePlanNotice } from '../ui/SubscriptionComponents.jsx'
+import { isTrialContract } from '../../services/subscriptions.js'
 import '../../styles/layout/app-layout.css'
 
 function ModuleOutlet() {
@@ -41,7 +42,7 @@ function ModuleOutlet() {
     return <ErrorPage as="section" title="Este servicio requiere contratación independiente" description="Libro de Obra y Gestor de Oportunidades tienen condiciones propias. Consulta a tu administrador para habilitar el servicio." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app/mi-plan">Ver mi plan</Link>} />
   }
   if (summary?.managed && summary.canOperate === false && pathname !== '/app/mi-plan' && !pathname.startsWith('/app/administracion-') && !separateAllowed && !retainedRead) {
-    const freeEnded = summary.contract?.planCode === 'FREE'
+    const freeEnded = isTrialContract(summary.contract)
     return <section className="nk-module-page"><header className="nk-module-header"><div><h1>{freeEnded ? 'Tu período gratuito de Nexo Klar ha finalizado' : summary.contract ? 'Tu plan requiere renovación' : 'Tu plan está pendiente de activación'}</h1><p>Tu información permanece registrada. Gestiona la contratación o renovación desde Mi plan.</p></div></header>{freeEnded && <Link className="nk-button nk-button-primary" to="/planes">Ver planes</Link>} <Link className="nk-button nk-button-secondary" to="/app/mi-plan">Ir a Mi plan</Link></section>
   }
   if (moduleKey === 'administracion-clientes' && !isNexoAdmin) {
