@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../services/auth.jsx'
 import { isValidRut } from '../services/rut.js'
@@ -99,7 +100,7 @@ export default function LoginPage() {
       <div className="nk-login-brand">
         <img
           className="nk-login-brand-logo"
-          src="/brand/NK-blanco-horizontal.svg"
+          src={publicAsset('/brand/NK-blanco-horizontal.svg')}
           alt="Nexo Klar"
         />
 
@@ -131,7 +132,7 @@ export default function LoginPage() {
       <div className="nk-login-content">
         <div className="nk-login-form-wrap">
           <div className="nk-login-mobile-logo">
-            <img src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+            <img src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
           </div>
 
           {!mfaRequired ? (

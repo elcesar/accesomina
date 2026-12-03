@@ -19,6 +19,7 @@ import { operationalStatus, workerOperationalAssignments, workerSegment } from '
 import { workerComplianceSummary } from '../services/worker-document-status.js'
 import { matchesWorkerSearch, workerClientIds, workerListCsv } from '../services/worker-list.js'
 import { StatusBadge } from '../components/ui/StatusBadge.jsx'
+import { workerSpecialtyLabel } from '../config/worker-catalogs.js'
 import '../styles/trabajadores.css'
 
 function acreditacionPct(persona) {
@@ -389,7 +390,7 @@ export default function TrabajadoresPage() {
 
         <select className={`nk-select nk-people-filter ${specialty ? 'is-active' : ''}`} value={specialty} onChange={event => setSpecialty(event.target.value)} aria-label="Filtrar por especialidad">
           <option value="">Especialidad</option>
-          {specialties.map(item => <option key={item} value={item}>{item}</option>)}
+          {specialties.map(item => <option key={item} value={item}>{workerSpecialtyLabel(item)}</option>)}
         </select>
 
         <select className={`nk-select nk-people-filter ${availability ? 'is-active' : ''}`} value={availability} onChange={event => setAvailability(event.target.value)} aria-label="Filtrar por disponibilidad">
@@ -518,7 +519,7 @@ export default function TrabajadoresPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="nk-people-cell-muted">{persona.especialidad || '—'}</td>
+                    <td className="nk-people-cell-muted">{workerSpecialtyLabel(persona.especialidad) || '—'}</td>
                     <td><LinkTypeBadge segment={segment} /></td>
                     <td>
                       <div className="nk-people-context-primary">{primaryClient || '—'}</div>

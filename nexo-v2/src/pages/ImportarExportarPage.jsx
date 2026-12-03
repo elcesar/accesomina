@@ -42,7 +42,7 @@ function WorkerImportGuide() {
           </section>
           <section>
             <h4>Especialidad</h4>
-            <ul>{WORKER_IMPORT_GUIDE.specialties.map(item => <li key={item.value}>{item.value}</li>)}</ul>
+            <ul>{WORKER_IMPORT_GUIDE.specialties.map(item => <li key={item.value}>{item.label} <span>· valor compatible en CSV: <code>{item.value}</code></span></li>)}</ul>
           </section>
           <section>
             <h4>AFP</h4>
@@ -70,6 +70,8 @@ function download(path) {
   link.click()
   link.remove()
 }
+
+const csvVersionSuffix = type => ['vehiculos', 'hoteles'].includes(type) ? '?version=2' : ''
 
 function csvCell(value) {
   const raw = String(value ?? '')
@@ -109,6 +111,7 @@ export default function ImportarExportarPage() {
   const [file, setFile] = useState(null)
   const [mode, setMode] = useState('append')
   const [sending, setSending] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [message, setMessage] = useState('')
   const [messageKind, setMessageKind] = useState('')
   const [issues, setIssues] = useState([])
@@ -140,9 +143,36 @@ export default function ImportarExportarPage() {
     return () => window.cancelAnimationFrame(frame)
   }, [issues.length, reportRevision])
 
-  const exportData = () => {
+  const exportData = async () => {
     clearImportFeedback()
-    download(exportType === 'backup' ? '/export' : `/export/${exportType}`)
+    if (!['vehiculos', 'hoteles'].includes(exportType)) {
+      download(exportType === 'backup' ? '/export' : `/export/${exportType}`)
+      return
+    }
+    setExporting(true)
+    try {
+      const response = await fetch(`/api/data-transfer/export/${exportType}?version=2`, { credentials: 'same-origin' })
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        if (['CSV_MISSING_CLIENT_REFERENCE', 'CSV_UNSAFE_CLIENT_REFERENCE'].includes(result.error)) {
+          throw new Error('No se puede descargar este archivo porque hay relaciones de clientes que necesitan revisión. Revisa los clientes asociados en este módulo o contacta a soporte.')
+        }
+        throw new Error('No fue posible descargar el archivo. Inténtalo nuevamente.')
+      }
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${exportType}_${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+    } catch (error) {
+      setMessage(error.message || 'No fue posible descargar el archivo. Inténtalo nuevamente.')
+      setMessageKind('error')
+    } finally {
+      setExporting(false)
+    }
   }
 
   const importData = async () => {
@@ -252,11 +282,11 @@ export default function ImportarExportarPage() {
                 <option value="backup">Respaldo completo</option>
                 {TYPES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
-              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}</small>
+              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}{['vehiculos', 'hoteles'].includes(exportType) && ' El archivo utiliza las columnas actuales de clientes; los archivos anteriores siguen siendo válidos.'}</small>
             </label>
 
             <div className="nk-transfer-panel-actions">
-              <button className="nk-button nk-button-primary" onClick={exportData}>
+              <button className="nk-button nk-button-primary" onClick={exportData} disabled={exporting}>
                 <IconDownload size={16}/> Descargar archivo
               </button>
             </div>
@@ -306,7 +336,7 @@ export default function ImportarExportarPage() {
 
             <div className="nk-transfer-panel-actions split">
               {!backupImport && (
-                <button className="nk-button nk-button-secondary" onClick={() => download(`/template/${importType}`)}>
+                <button className="nk-button nk-button-secondary" onClick={() => download(`/template/${importType}${csvVersionSuffix(importType)}`)}>
                   <IconDownload size={16}/> Descargar plantilla
                 </button>
               )}

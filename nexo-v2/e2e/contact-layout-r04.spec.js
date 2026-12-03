@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-for (const width of [375, 1440, 1920]) {
+for (const width of [375, 390, 768, 1440, 1920]) {
   test(`contacto presenta sus acciones y temas sin desborde a ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1031 })
     await page.route('**/api/**', route => route.fulfill({ status: 401, json: { error: 'AUTH_REQUIRED' } }))
@@ -13,8 +13,8 @@ for (const width of [375, 1440, 1920]) {
     await expect(page.getByText('Solicitar demostración', { exact: true })).toHaveCount(0)
     const intro = await page.locator('.nk-contact-intro').boundingBox()
     const topics = await page.locator('.nk-contact-topics').boundingBox()
-    if (width >= 1440) expect(topics.x).toBeGreaterThan(intro.x + intro.width - 1)
-    else expect(topics.y).toBeGreaterThan(intro.y)
+    if (width >= 1440) expect(topics.x).toBeGreaterThanOrEqual(intro.x + intro.width - 1)
+    if (width <= 700) expect(topics.y).toBeGreaterThanOrEqual(intro.y + intro.height - 1)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     const writes = []
     page.on('request', request => {

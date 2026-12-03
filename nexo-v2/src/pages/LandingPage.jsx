@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PUBLIC_PAGES, PUBLIC_PLANS_APPROVED, publicPageKey } from '../config/public-pages.js'
 import '../styles/landing.css'
@@ -34,7 +35,7 @@ function ProductPreview({ onClose }) {
     <div className="nk-lightbox" role="dialog" aria-modal="true" aria-label="Ilustración ampliada de Nexo Klar" onClick={onClose}>
       <button type="button" aria-label="Cerrar vista ampliada" onClick={onClose}>×</button>
       <img
-        src="/product-overview.svg"
+        src={publicAsset('/product-overview.svg')}
         alt="Ilustración demostrativa ampliada del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas."
         onClick={event => event.stopPropagation()}
       />
