@@ -5,6 +5,7 @@ import { localDate, addCalendarDays } from '../services/calendar-date.js'
 import { useEffect, useMemo, useState } from 'react'
 import { IconPlus, IconRefresh, IconSearch, IconTool } from '@tabler/icons-react'
 import { api } from '../services/api.js'
+import { useInventoryWrite, INVENTORY_WRITE_REASON } from '../services/inventory-write.jsx'
 import '../styles/mantenimiento.css'
 
 const rows = value => Array.isArray(value) ? value : []
@@ -32,6 +33,7 @@ const emptyPlan = () => ({ assetId: '', type: 'Preventivo', frequencyDays: 30, n
 const emptyRecord = () => ({ assetId: '', type: 'Preventivo', date: today(), meter: '', downtime: '', cost: '', projectId: '', note: '' })
 
 export default function MantenimientoPage() {
+  const mayWrite=useInventoryWrite(), canPlan=mayWrite('inventoryItems','assetMaintenancePlans'), canRecord=mayWrite('inventoryItems','assetMaintenanceRecords')
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -89,10 +91,11 @@ export default function MantenimientoPage() {
     downtime: records.reduce((sum, row) => sum + Number(row.downtime || 0), 0),
   }), [plans, records])
 
-  function openPlan() { setPlanForm(emptyPlan()); setEditor('plan') }
-  function openRecord() { setRecordForm(emptyRecord()); setEditor('record') }
+  function openPlan() { if (!canPlan) return; setPlanForm(emptyPlan()); setEditor('plan') }
+  function openRecord() { if (!canRecord) return; setRecordForm(emptyRecord()); setEditor('record') }
 
   async function savePlan() {
+    if (!canPlan) { setError(INVENTORY_WRITE_REASON); return }
     if (!planForm.assetId) { setError('Selecciona un activo.'); return }
     if (!planForm.nextDue) { setError('Ingresa la próxima fecha de ejecución.'); return }
     if (Number(planForm.frequencyDays || 0) < 1) { setError('La frecuencia debe ser de al menos 1 día.'); return }
@@ -117,6 +120,7 @@ export default function MantenimientoPage() {
   }
 
   async function saveRecord() {
+    if (!canRecord) { setError(INVENTORY_WRITE_REASON); return }
     if (!recordForm.assetId) { setError('Selecciona un activo.'); return }
     if (!recordForm.date) { setError('Ingresa la fecha del mantenimiento.'); return }
 
@@ -137,6 +141,7 @@ export default function MantenimientoPage() {
       let nextDue = plan?.nextDue || ''
       let nextPlans = plans
       if (plan?.frequencyDays) {
+        if (!mayWrite('assetMaintenancePlans')) { setError(INVENTORY_WRITE_REASON); return }
         const due = new Date(`${recordForm.date}T12:00:00`)
         due.setDate(due.getDate() + Number(plan.frequencyDays))
         nextDue = localDate(due)
@@ -183,8 +188,8 @@ export default function MantenimientoPage() {
         </div>
         <div className="nk-maint-actions nk-page-header-actions">
           <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={15}/> Actualizar</ActionButton>
-          <button className="nk-button nk-button-secondary" onClick={openPlan}><IconPlus size={15}/> Programar preventivo</button>
-          <button className="nk-button nk-button-primary" onClick={openRecord}><IconTool size={15}/> Registrar mantenimiento</button>
+          <ActionButton className="nk-button nk-button-secondary" onClick={openPlan} disabled={!canPlan} disabledReason={INVENTORY_WRITE_REASON}><IconPlus size={15}/> Programar preventivo</ActionButton>
+          <ActionButton className="nk-button nk-button-primary" onClick={openRecord} disabled={!canRecord} disabledReason={INVENTORY_WRITE_REASON}><IconTool size={15}/> Registrar mantenimiento</ActionButton>
         </div>
       </header>
 
@@ -205,14 +210,14 @@ export default function MantenimientoPage() {
       </section>
 
       <section className="nk-card nk-maint-section">
-        <div className="nk-maint-section-head"><div><h2>Planificación preventiva</h2><p>Un plan activo por recurso, con próxima ejecución y responsable.</p></div><button className="nk-button nk-button-secondary nk-button-sm" onClick={openPlan}>Programar preventivo</button></div>
+        <div className="nk-maint-section-head"><div><h2>Planificación preventiva</h2><p>Un plan activo por recurso, con próxima ejecución y responsable.</p></div><ActionButton className="nk-button nk-button-secondary nk-button-sm" onClick={openPlan} disabled={!canPlan} disabledReason={INVENTORY_WRITE_REASON}>Programar preventivo</ActionButton></div>
         <div className="nk-table-wrapper"><table className="nk-table nk-maint-table nk-maint-plans"><caption className="nk-visually-hidden">Mantenimiento</caption><thead><tr><th scope="col">Activo</th><th scope="col">Tipo</th><th scope="col">Próxima ejecución</th><th scope="col">Responsable</th><th scope="col">Frecuencia</th><th scope="col">Estado</th></tr></thead><tbody>
           {loading ? <tr><td colSpan="6">Cargando…</td></tr> : filteredPlans.length ? filteredPlans.map(plan => { const current = planState(plan); return <tr key={plan.id}><td><strong>{itemName(plan.assetId)}</strong><small>{itemCode(plan.assetId) || 'Sin código'}</small></td><td>{plan.type || 'Preventivo'}</td><td>{plan.nextDue || '—'}</td><td>{plan.owner || 'Sin responsable'}</td><td>{plan.frequencyDays ? `${plan.frequencyDays} días` : '—'}</td><td><span className={`nk-badge ${current.cls}`}>{current.label}</span></td></tr> }) : <tr><td colSpan="6" className="nk-maint-empty"><EmptyState title="Todavía no hay mantenimientos preventivos programados." /></td></tr>}
         </tbody></table></div>
       </section>
 
       <section className="nk-card nk-maint-section">
-        <div className="nk-maint-section-head"><div><h2>Historial de mantenimiento</h2><p>Mantenciones ejecutadas, costos, uso y tiempo fuera de servicio.</p></div><button className="nk-button nk-button-primary nk-button-sm" onClick={openRecord}>Registrar mantenimiento</button></div>
+        <div className="nk-maint-section-head"><div><h2>Historial de mantenimiento</h2><p>Mantenciones ejecutadas, costos, uso y tiempo fuera de servicio.</p></div><ActionButton className="nk-button nk-button-primary nk-button-sm" onClick={openRecord} disabled={!canRecord} disabledReason={INVENTORY_WRITE_REASON}>Registrar mantenimiento</ActionButton></div>
         <div className="nk-table-wrapper"><table className="nk-table nk-maint-table nk-maint-records"><caption className="nk-visually-hidden">Mantenimiento — tabla 2</caption><thead><tr><th scope="col">Activo</th><th scope="col">Fecha / tipo</th><th scope="col">Medidor</th><th scope="col">Fuera servicio</th><th scope="col">Costo</th><th scope="col">OS / observación</th></tr></thead><tbody>
           {loading ? <tr><td colSpan="6">Cargando…</td></tr> : filteredRecords.length ? filteredRecords.map(record => <tr key={record.id}><td><strong>{itemName(record.assetId)}</strong><small>{itemCode(record.assetId) || 'Sin código'}</small></td><td><strong>{record.date || '—'}</strong><small>{record.type || 'Mantenimiento'}</small></td><td>{record.meter ? record.meter.toLocaleString('es-CL') : '—'}</td><td>{Number(record.downtime || 0)} h</td><td>{money(record.cost)}</td><td><strong>{record.projectId ? orderName(record.projectId) : 'Sin OS'}</strong><small>{record.note || 'Sin observación'}</small></td></tr>) : <tr><td colSpan="6" className="nk-maint-empty"><EmptyState title="Todavía no hay mantenimientos ejecutados." /></td></tr>}
         </tbody></table></div>
