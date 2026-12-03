@@ -49,7 +49,8 @@ async function documents(){
 async function approve(row){for(const action of ['review','approve'])assert.equal((await transition(row.id,action)).status,200);}
 async function execute(row){
  await approve(row);
- const scheduled=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:await documents()});
+ const docs=await documents();docs.quote.netAmount=row.proposal.monthlyNetPrice;
+ const scheduled=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:docs});
  assert.equal(scheduled.status,200,JSON.stringify(scheduled.body));
  const result=await transition(row.id,'execute');assert.equal(result.status,200,JSON.stringify(result.body));return result.body;
 }
@@ -67,7 +68,7 @@ test('HTTP catalogue versions every commercial parameter, keeps entitlements and
  const changed=await publish('plan','PURRANQUE',input),current=await adminCatalog(),shown=current.plans.find(p=>p.code==='PURRANQUE');
  for(const field of Object.keys(input).filter(k=>k!=='versionId'))assert.deepEqual(shown[field],input[field]);
  assert.equal(current.plans[0].code,'PURRANQUE');assert.notEqual(changed.versionId,old.versionId);assert.deepEqual(shown.features,old.features);
- const privatePlan=(await catalog()).plans.find(p=>p.code==='PURRANQUE');assert.equal(privatePlan.monthlyPrice,2500);assert.equal(privatePlan.priceVisibility,'PUBLISHED');
+ const privatePlan=(await catalog()).plans.find(p=>p.code==='PURRANQUE');assert.equal(privatePlan.monthlyPrice,null);assert.equal(privatePlan.priceVisibility,'QUOTE');
  const audit=(await fixture.db.query('SELECT old_value,new_value FROM audit_log WHERE entity_id=$1',[changed.versionId])).rows[0];
  assert.deepEqual(audit.old_value,old);assert.deepEqual(audit.new_value,changed);
  const withdrawn=await publish('plan','PURRANQUE',{versionId:changed.versionId,active:false,monthlyPrice:2800,workerLimit:200,description:'Descripción revisada'});
@@ -151,14 +152,58 @@ test('new commercial documents require complete metadata and accepted current ev
  const valid=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:docs});assert.equal(valid.status,200,JSON.stringify(valid.body));assert.equal(valid.body.documents.invoice.netAmount,1000);assert.equal((await transition(row.id,'execute')).status,200);
 });
 
-test('stored legacy documents remain executable and paid grace days have exact calendar boundaries',async()=>{
+test('legacy quotes without an explicit monthly amount require completion; grace periods remain unchanged',async()=>{
  const row=await request(),docs=await documents(),legacy=Object.fromEntries(Object.entries(docs).map(([name,d])=>[name,{number:d.number,fileId:d.fileId,...(name==='quote'?{acceptedAt:d.acceptedAt}:{})}]));
  await fixture.db.query('UPDATE subscription_requests SET documents=$2::jsonb WHERE id=$1',[row.id,JSON.stringify(legacy)]);
  await approve(row);assert.equal((await transition(row.id,'documents',{documents:legacy})).status,200);
+ const incomplete=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString()});assert.equal(incomplete.status,409);assert.equal(incomplete.body.error,'SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED');
+ assert.equal((await transition(row.id,'documents',{documents:docs})).status,200);
  assert.equal((await transition(row.id,'schedule',{effectiveAt:new Date().toISOString()})).status,200);assert.equal((await transition(row.id,'execute')).status,200);
  const active=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body,end=new Date(active.contract.endsAt);
  const grace=await withTenant(QA_IDS.legacy,c=>getSubscriptionSummary(c,QA_IDS.legacy,{now:end}));assert.equal(grace.contract.status,'GRACE_PERIOD');assert.equal(grace.daysInGraceRemaining,30);assert.equal(grace.graceDaysUsed,0);
  const suspended=await withTenant(QA_IDS.legacy,c=>getSubscriptionSummary(c,QA_IDS.legacy,{now:new Date(active.contract.graceEndsAt)}));assert.equal(suspended.daysInGraceRemaining,0);assert.equal(suspended.graceDaysUsed,30);
+});
+
+test('quoted monthly total must match the approved proposal at scheduling and execution',async()=>{
+ const row=await request(),docs=await documents();await approve(row);
+ const before=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body;
+ docs.quote.netAmount=row.proposal.monthlyNetPrice+1;
+ const bad=await transition(row.id,'schedule',{documents:docs,effectiveAt:new Date().toISOString()});
+ assert.equal(bad.status,409);assert.equal(bad.body.error,'SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH');
+ assert.deepEqual((await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body.contract,before.contract);
+ docs.quote.netAmount=row.proposal.monthlyNetPrice;
+ assert.equal((await transition(row.id,'schedule',{documents:docs,effectiveAt:new Date().toISOString()})).status,200);
+ // Simulate inconsistent imported data after scheduling. Execution must check
+ // again, including background jobs that bypass the HTTP endpoint.
+ await fixture.db.query("UPDATE subscription_requests SET documents=jsonb_set(documents,'{quote,netAmount}',to_jsonb($2::int)) WHERE id=$1",[row.id,row.proposal.monthlyNetPrice+1]);
+ const blocked=await transition(row.id,'execute');assert.equal(blocked.status,409);assert.equal(blocked.body.error,'SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH');
+ assert.deepEqual((await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body.contract,before.contract);
+ await fixture.db.query("UPDATE subscription_requests SET documents=jsonb_set(documents,'{quote,netAmount}',to_jsonb($2::int)) WHERE id=$1",[row.id,row.proposal.monthlyNetPrice]);
+ assert.equal((await transition(row.id,'execute')).status,200);
+ const after=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body;
+ assert.equal(after.contract.monthlyNetPrice,row.proposal.monthlyNetPrice);
+});
+
+test('customer offers hide provisional prices and company users cannot approve or execute',async()=>{
+ const offered=await publish('plan','LA_UNION',{monthlyPrice:1777,priceVisibility:'PUBLISHED'});
+ const privateCatalog=await catalog(),plan=privateCatalog.plans.find(p=>p.code==='LA_UNION');
+ assert.equal(plan.monthlyPrice,null);assert.equal(plan.netPrice,null);assert.equal(plan.priceVisibility,'QUOTE');
+ assert.equal((await adminCatalog()).plans.find(p=>p.versionId===offered.versionId).monthlyPrice,1777);
+ const rec=await api('/subscription/recommend',{account:'legacy',method:'POST',body:{workers:20}});
+ assert.equal(rec.status,200);assert.equal(rec.body.monthlyNetPrice,null);assert.equal(rec.body.plan.monthlyPrice,null);
+ const result=await api('/subscription/requests',{account:'legacy',method:'POST',body:{type:'UPGRADE',planCode:'LA_UNION',versionId:plan.versionId,reason:'Solicitud QA',idempotencyKey:randomUUID()}});
+ assert.equal(result.status,201);assert.equal(result.body.proposal.monthlyNetPrice,null);assert.equal(result.body.proposal.plan.monthlyPrice,null);
+ const ownSummary=(await api('/subscription',{account:'legacy'})).body;
+ const ownPage=(await api('/subscription/audit',{account:'legacy'})).body;
+ for(const events of [ownSummary.audit,ownPage.events]){
+  const catalogEvent=events.find(event=>event.entityType==='subscription_catalog');assert.ok(catalogEvent);
+  assert.equal(catalogEvent.oldValue?.monthlyPrice,undefined);assert.equal(catalogEvent.newValue?.monthlyPrice,undefined);
+ }
+ const adminPage=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}/audit`)).body;
+ assert.ok(adminPage.events.some(event=>event.entityType==='subscription_catalog'&&event.newValue?.monthlyPrice===1777));
+ const denied=await api(requestPath(result.body.id),{account:'legacy',method:'PATCH',body:{action:'execute',reason:'Intento no autorizado'}});assert.equal(denied.status,403);
+ const stored=(await fixture.db.query('SELECT proposal FROM subscription_requests WHERE id=$1',[result.body.id])).rows[0];
+ assert.equal(stored.proposal.monthlyNetPrice,1777);
 });
 
 test('global administrators cannot approve their own commercial requests',async()=>{

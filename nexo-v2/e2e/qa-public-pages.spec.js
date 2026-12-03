@@ -75,9 +75,12 @@ test('Inicio y Producto muestran la ilustración demostrativa con la identidad o
     await page.setViewportSize({ width: 1440, height: 975 })
     await page.goto(route)
 
-    const illustration = page.locator('img[src="/product-overview.svg"]')
+    const illustration = page.getByRole('img', { name: 'Ilustración demostrativa del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas.' })
     await expect(illustration).toBeVisible()
     await expect(illustration).toHaveAttribute('alt', 'Ilustración demostrativa del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas.')
+    const illustrationUrl = new URL(await illustration.getAttribute('src'), 'https://nexoklar.com')
+    expect(illustrationUrl.pathname).toBe('/product-overview.svg')
+    expect(illustrationUrl.searchParams.get('v')).toBeTruthy()
     const intrinsicSize = await illustration.evaluate(image => ({ width: image.naturalWidth, height: image.naturalHeight }))
     expect(intrinsicSize.width).toBeGreaterThan(0)
     expect(intrinsicSize.height).toBeGreaterThan(0)

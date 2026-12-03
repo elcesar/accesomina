@@ -3,13 +3,14 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { query, withTenant } from '../db.js';
 import { appendAudit } from '../audit.js';
+import { createUserInvitation, sendAndRecordUserInvitation } from '../user-invitations.js';
 import { isValidRut, isValidChilePhone, normalizeEmail, normalizeRut, sha256 } from '../security.js';
 import { filesRouter, subscriptionDocumentsContext } from './files.js';
 import { listSubscriptionNotifications } from '../subscription-notifications.js';
 import { requireSubscriptionAdmin,requireSubscriptionCapability } from '../subscription-permissions.js';
 import { createSubscriptionRequest,getSubscriptionAuditPage,getSubscriptionCatalog,getPublicSubscriptionCatalog,getSubscriptionSummary,lockSubscriptionTenant,
- publicSubscriptionRecommendation,recommendSubscription,requestView,resolvePackageComposition,saveSubscriptionCatalogVersion,subscriptionError,
- transitionSubscriptionRequest,withSubscriptionAdmin } from '../subscriptions.js';
+ publicSubscriptionRecommendation,reactivateSubscriptionAfterPayment,recommendSubscription,requestView,resolvePackageComposition,saveSubscriptionCatalogVersion,subscriptionError,
+ suspendSubscriptionForNonpayment,transitionSubscriptionRequest,withSubscriptionAdmin } from '../subscriptions.js';
 
 export const publicPlansRouter=Router();
 export const subscriptionRouter=Router();
@@ -17,11 +18,28 @@ const id=z.string().uuid();
 const packages=z.array(z.object({code:z.enum(['EXTRA_100','EXTRA_200','EXTRA_500']),quantity:z.number().int().min(1).max(1000),versionId:id.optional()}).strict()).max(3);
 const requestSchema=z.object({type:z.enum(['INITIAL','UPGRADE','DOWNGRADE','RENEWAL','PACKAGES']),planCode:z.enum(['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY']).optional(),
  packages:packages.optional(),versionId:id.optional(),reason:z.string().trim().min(3).max(2000),idempotencyKey:z.string().min(8).max(160)}).strict();
+const nonpaymentSuspendSchema=z.object({reason:z.string().trim().min(3).max(2000),billingReference:z.string().trim().min(3).max(500),effectiveAt:z.string().datetime().optional(),confirmation:z.literal('SUSPENDER'),idempotencyKey:z.string().min(8).max(160)}).strict();
+const nonpaymentReactivateSchema=z.object({reason:z.string().trim().min(3).max(2000),regularizationReference:z.string().trim().min(3).max(500),confirmation:z.literal('REACTIVAR'),idempotencyKey:z.string().min(8).max(160)}).strict();
 const fail=(code,message,status=400,details)=>{throw subscriptionError(code,message,status,details);};
 const wrap=fn=>(req,res,next)=>Promise.resolve(fn(req,res)).catch(next);
 const ownAdmin=(req,res,next)=>['client_admin','domian_admin'].includes(req.auth?.role)?next():res.status(403).json({error:'SUBSCRIPTION_PERMISSION_DENIED',message:'Sólo el administrador puede gestionar solicitudes comerciales.'});
 const publicLimiter=rateLimit({windowMs:15*60000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'SUBSCRIPTION_RATE_LIMITED',message:'Espera unos minutos antes de volver a enviar una solicitud.'}});
 const recommendLimiter=rateLimit({windowMs:60000,limit:60,standardHeaders:true,legacyHeaders:false});
+
+// Until the commercial offer is approved, customer-facing new offers and
+// pending requests must not reveal tentative catalogue prices. Accepted
+// contracts and completed request history keep their actual agreed values.
+const customerOffer=offer=>!offer||offer.code==='FREE'?offer:{...offer,monthlyPrice:null,netPrice:null,priceVisibility:'QUOTE'};
+function customerRequest(request){
+ if(!request||request.status==='EXECUTED'||!request.proposal)return request;
+ const proposal=request.proposal;
+ const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>[key,value&&typeof value==='object'&&'netAmount' in value?{...value,netAmount:null}:value])):request.documents;
+ return {...request,documents,proposal:{...proposal,plan:customerOffer(proposal.plan),packages:(proposal.packages||[]).map(customerOffer),monthlyNetPrice:null}};
+}
+function customerAudit(page){
+ const clean=value=>value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([key])=>key!=='monthlyPrice')):value;
+ return {...page,events:(page.events||[]).map(event=>event.entityType==='subscription_catalog'?{...event,oldValue:clean(event.oldValue),newValue:clean(event.newValue)}:event)};
+}
 
 // The public commercial model is not approved (#341).
 // Keep the unapproved catalogue inaccessible without an authenticated session.
@@ -71,28 +89,33 @@ publicPlansRouter.post('/commercial-requests',publicLimiter,wrap(async(req,res)=
 // Private catalogue remains available to authenticated companies, with quote prices masked.
 subscriptionRouter.get('/subscription/catalog',wrap(async(req,res)=>{
  res.set('Cache-Control','private, no-store');
- res.json(await getPublicSubscriptionCatalog());
+ const catalog=await getPublicSubscriptionCatalog();
+ res.json({...catalog,plans:catalog.plans.map(customerOffer),packages:catalog.packages.map(customerOffer)});
 }));
 
 subscriptionRouter.get('/subscription',wrap(async(req,res)=>{
  const canManage=['client_admin','domian_admin'].includes(req.auth.role);
  const summary=await withTenant(req.auth.tenantId,client=>getSubscriptionSummary(client,req.auth.tenantId,{includeAudit:canManage}));
  if(!canManage)summary.requests=[];
+ else if(summary.requests)summary.requests=summary.requests.map(customerRequest);
+ if(summary.audit)summary.audit=customerAudit({events:summary.audit}).events;
  res.set('Cache-Control','private, no-store');res.json({...summary,permissions:{canManage}});
 }));
 const auditPageQuery=z.object({cursor:z.string().max(512).optional(),limit:z.coerce.number().int().min(1).max(200).default(200)}).strict();
 subscriptionRouter.get('/subscription/audit',ownAdmin,wrap(async(req,res)=>{
- const input=auditPageQuery.parse(req.query);res.set('Cache-Control','private, no-store');res.json(await withTenant(req.auth.tenantId,client=>getSubscriptionAuditPage(client,req.auth.tenantId,input)));
+ const input=auditPageQuery.parse(req.query);res.set('Cache-Control','private, no-store');res.json(customerAudit(await withTenant(req.auth.tenantId,client=>getSubscriptionAuditPage(client,req.auth.tenantId,input))));
 }));
 subscriptionRouter.post('/subscription/requests',ownAdmin,wrap(async(req,res)=>{
  const input=requestSchema.parse(req.body);if(input.type==='INITIAL')fail('SUBSCRIPTION_PERMISSION_DENIED','Solicita un plan mediante la opción de mejora.',403);
  const request=await withTenant(req.auth.tenantId,client=>createSubscriptionRequest(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,input}));
- res.status(201).json(request);
+ res.status(201).json(customerRequest(request));
 }));
 subscriptionRouter.post('/subscription/recommend',ownAdmin,wrap(async(req,res)=>{
  const input=z.object({workers:z.number().int().min(1).max(1000000)}).strict().parse(req.body);
  const result=await withTenant(req.auth.tenantId,async client=>{const summary=await getSubscriptionSummary(client,req.auth.tenantId),catalog=await getSubscriptionCatalog(client);
-  return recommendSubscription(catalog,{...input,freeEligible:summary.freeEligible,existingPackages:summary.contract?.planCode==='PUERTO_OCTAY'&&summary.canOperate?summary.packages:[]});});res.json(result);
+  return recommendSubscription(catalog,{...input,freeEligible:summary.freeEligible,existingPackages:summary.contract?.planCode==='PUERTO_OCTAY'&&summary.canOperate?summary.packages:[]});});
+ if(result.planCode&&result.planCode!=='FREE')return res.json({...result,plan:customerOffer(result.plan),packages:(result.packages||[]).map(customerOffer),additionalPackages:(result.additionalPackages||[]).map(customerOffer),monthlyNetPrice:null,priceVisibility:'QUOTE'});
+ res.json(result);
 }));
 subscriptionRouter.get('/subscription/notifications',ownAdmin,wrap(async(req,res)=>{
  const notifications=await withTenant(req.auth.tenantId,client=>listSubscriptionNotifications(client,{tenantId:req.auth.tenantId,userId:req.auth.userId}));res.json({notifications});
@@ -114,10 +137,31 @@ subscriptionRouter.get('/subscriptions/admin/companies',wrap(async(req,res)=>{
  res.json({companies:rows.map(row=>({id:row.id,name:row.company_name,companyName:row.company_name,rut:row.rut,status:row.status,managed:row.subscription_managed,separateServices:row.subscription_services}))});
 }));
 subscriptionRouter.get('/subscriptions/admin/companies/:id',wrap(async(req,res)=>{
- const tenantId=id.parse(req.params.id);res.json(await withSubscriptionAdmin(client=>getSubscriptionSummary(client,tenantId,{includeAudit:true}),tenantId));
+ const tenantId=id.parse(req.params.id);
+ const includeEnforcementDetails=['suspensions.suspend','suspensions.reactivate'].some(capability=>req.subscriptionAccess.capabilities.includes(capability));
+ res.json(await withSubscriptionAdmin(client=>getSubscriptionSummary(client,tenantId,{includeAudit:true,includeEnforcementDetails}),tenantId));
 }));
 subscriptionRouter.get('/subscriptions/admin/companies/:id/audit',wrap(async(req,res)=>{
  const tenantId=id.parse(req.params.id),input=auditPageQuery.parse(req.query);res.set('Cache-Control','private, no-store');res.json(await withSubscriptionAdmin(client=>getSubscriptionAuditPage(client,tenantId,input),tenantId));
+}));
+subscriptionRouter.get('/subscriptions/admin/companies/:id/requests/:requestId',wrap(async(req,res)=>{
+ const tenantId=id.parse(req.params.id),requestId=id.parse(req.params.requestId);
+ const request=await withSubscriptionAdmin(async client=>{
+  const row=(await client.query('SELECT * FROM subscription_requests WHERE tenant_id=$1 AND id=$2',[tenantId,requestId])).rows[0];
+  if(!row)fail('SUBSCRIPTION_REQUEST_NOT_FOUND','No encontramos la solicitud.',404);
+  return requestView(row);
+ },tenantId);
+ res.set('Cache-Control','private, no-store');res.json({request});
+}));
+subscriptionRouter.post('/subscriptions/admin/companies/:id/nonpayment-suspensions',requireSubscriptionCapability('suspensions.suspend'),wrap(async(req,res)=>{
+ const tenantId=id.parse(req.params.id),input=nonpaymentSuspendSchema.parse(req.body);
+ const hold=await withSubscriptionAdmin(client=>suspendSubscriptionForNonpayment(client,{tenantId,userId:req.auth.userId,input}),tenantId);
+ res.status(201).json({hold});
+}));
+subscriptionRouter.post('/subscriptions/admin/companies/:id/nonpayment-suspensions/:holdId/reactivate',requireSubscriptionCapability('suspensions.reactivate'),wrap(async(req,res)=>{
+ const tenantId=id.parse(req.params.id),holdId=id.parse(req.params.holdId),input=nonpaymentReactivateSchema.parse(req.body);
+ const hold=await withSubscriptionAdmin(client=>reactivateSubscriptionAfterPayment(client,{tenantId,holdId,userId:req.auth.userId,input}),tenantId);
+ res.json({hold});
 }));
 subscriptionRouter.post('/subscriptions/admin/companies/:id/requests',requireSubscriptionCapability('requests.create'),wrap(async(req,res)=>{
  const tenantId=id.parse(req.params.id),input=requestSchema.parse(req.body);
@@ -128,7 +172,20 @@ subscriptionRouter.patch('/subscriptions/admin/companies/:id/requests/:requestId
  const document=z.object({number:z.string().trim().max(100),fileId:id.optional(),url:z.string().max(200).optional(),acceptedAt:z.string().max(80).optional(),validUntil:z.string().max(80).optional(),netAmount:z.number().int().min(0).max(1000000000000).optional(),issuedAt:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),status:z.enum(['DRAFT','ISSUED','ACCEPTED','PAID','CANCELLED']).optional(),responsible:z.string().trim().min(2).max(160).optional(),observations:z.string().trim().max(2000).optional()}).strict();
  const input=z.object({action:z.enum(['review','approve','reject','schedule','execute','cancel','documents']),reason:z.string().trim().min(3).max(2000),effectiveAt:z.string().max(80).optional(),
   documents:z.object({quote:document.optional(),purchaseOrder:document.optional(),invoice:document.optional()}).strict().optional(),immediateChangeTerms:z.string().max(2000).optional(),idempotencyKey:z.string().max(160).optional()}).strict().parse(req.body);
- res.json(await withSubscriptionAdmin(client=>transitionSubscriptionRequest(client,{tenantId,requestId,userId:req.auth.userId,input}),tenantId));
+ const {result,pendingInvitation}=await withSubscriptionAdmin(async client=>{
+  const result=await transitionSubscriptionRequest(client,{tenantId,requestId,userId:req.auth.userId,input});
+  if(!result.tenantActivated)return {result,pendingInvitation:null};
+  const admin=(await client.query("SELECT t.company_name,t.rut,u.id,u.email,u.full_name FROM tenants t JOIN app_users u ON u.tenant_id=t.id WHERE t.id=$1 AND u.role='client_admin' AND u.active ORDER BY u.created_at LIMIT 1 FOR UPDATE",[tenantId])).rows[0];
+  if(!admin)return {result,pendingInvitation:null};
+  const invitation=await createUserInvitation(client,{tenantId,userId:admin.id,requestedBy:req.auth.userId});
+  return {result,pendingInvitation:{admin,invitation}};
+ },tenantId);
+ let invitation=null;
+ if(pendingInvitation){
+  const deliver=req.app?.locals?.deliverUserInvitation;
+  invitation=await sendAndRecordUserInvitation({tenantId,user:pendingInvitation.admin,invitation:pendingInvitation.invitation,companyName:pendingInvitation.admin.company_name,companyRut:pendingInvitation.admin.rut,requestedBy:req.auth.userId,requestId,...(deliver?{deliver}: {})});
+ }
+ res.json({...result,...(invitation?{invitation}: {})});
 }));
 subscriptionRouter.patch('/subscriptions/admin/companies/:id/services',requireSubscriptionCapability('services.manage'),wrap(async(req,res)=>{
  const tenantId=id.parse(req.params.id),service=z.object({enabled:z.boolean(),endsAt:z.string().datetime().nullable().optional(),reference:z.string().trim().max(500).default('')}).strict().refine(value=>!value.enabled||value.reference.length>=3,{message:'Una licencia habilitada necesita la referencia de contratación.'});
@@ -143,6 +200,34 @@ subscriptionRouter.patch('/subscriptions/admin/companies/:id/services',requireSu
 subscriptionRouter.get('/subscriptions/admin/requests',wrap(async(req,res)=>{
  const result=await withSubscriptionAdmin(async client=>{const [requests,commercial]=(await Promise.all([client.query('SELECT r.*,t.company_name,t.rut FROM subscription_requests r JOIN tenants t ON t.id=r.tenant_id ORDER BY r.created_at DESC LIMIT 500'),client.query('SELECT * FROM subscription_commercial_requests ORDER BY created_at DESC LIMIT 500')]));
   return {requests:requests.rows.map(row=>({...requestView(row),companyName:row.company_name,rut:row.rut})),commercialRequests:commercial.rows.map(commercialView)};});res.json(result);
+}));
+// Paginate pending items before the historical 500-row limit. A compound
+// keyset prevents equal timestamps or IDs across the two tables skipping rows.
+subscriptionRouter.get('/subscriptions/admin/requests-pending',wrap(async(req,res)=>{
+ const input=z.object({cursor:z.string().max(512).optional(),limit:z.coerce.number().int().min(1).max(100).default(30)}).strict().parse(req.query);
+ let after=null;
+ if(input.cursor){
+  try{
+   if(!/^[A-Za-z0-9_-]+$/.test(input.cursor))throw new Error('cursor');
+   after=JSON.parse(Buffer.from(input.cursor,'base64url').toString('utf8'));
+   if(!after||typeof after.at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(after.at)||Number.isNaN(Date.parse(after.at))||new Date(after.at).toISOString()!==after.at.slice(0,23)+'Z'||!id.safeParse(after.id).success||!['change','commercial'].includes(after.kind))throw new Error('cursor');
+  }catch{fail('SUBSCRIPTION_REQUEST_CURSOR_INVALID','La página de solicitudes no es válida. Actualiza la bandeja.',400);}
+ }
+ const page=await withSubscriptionAdmin(async client=>{
+  const rows=(await client.query(`WITH pending AS (
+   SELECT 'change'::text AS kind,r.id,r.created_at,to_jsonb(r) AS record,t.company_name,t.rut
+   FROM subscription_requests r JOIN tenants t ON t.id=r.tenant_id
+   WHERE r.status NOT IN ('EXECUTED','REJECTED','CANCELLED','EXPIRED')
+   UNION ALL
+   SELECT 'commercial'::text AS kind,c.id,c.created_at,to_jsonb(c) AS record,c.company_name,c.rut
+   FROM subscription_commercial_requests c WHERE c.status IN ('NEW','UNDER_REVIEW')
+  ) SELECT *,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at
+  FROM pending WHERE ($1::timestamptz IS NULL OR (created_at,id,kind)<($1::timestamptz,$2::uuid,$3::text))
+  ORDER BY created_at DESC,id DESC,kind DESC LIMIT $4`,[after?.at||null,after?.id||null,after?.kind||null,input.limit+1])).rows;
+  const selected=rows.slice(0,input.limit),last=selected.at(-1);
+  return {items:selected.map(row=>({kind:row.kind,request:row.kind==='change'?{...requestView(row.record),companyName:row.company_name,rut:row.rut}:commercialView(row.record)})),nextCursor:rows.length>input.limit?Buffer.from(JSON.stringify({at:last.cursor_created_at,id:last.id,kind:last.kind})).toString('base64url'):null};
+ });
+ res.set('Cache-Control','private, no-store');res.json(page);
 }));
 subscriptionRouter.patch('/subscriptions/admin/commercial-requests/:requestId',(req,res,next)=>requireSubscriptionCapability(...(req.body?.status==='REJECTED'?['requests.reject']:req.body?.status==='LINKED'?['requests.create','requests.review']:['requests.review']))(req,res,next),wrap(async(req,res)=>{
  const requestId=id.parse(req.params.requestId),input=z.object({tenantId:id.optional(),status:z.enum(['UNDER_REVIEW','LINKED','REJECTED']),reason:z.string().trim().min(3).max(2000)}).strict().parse(req.body);

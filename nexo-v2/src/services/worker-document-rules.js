@@ -72,6 +72,19 @@ export function documentRule(typeOrCode, name, documentType) {
   return { key: code.toLowerCase().replaceAll('_', '-'), code, ...RULES[code] }
 }
 
+// Presentation only: the original name and category remain unchanged in storage.
+export function documentTypeLabel(item = {}) {
+  const code = resolveDocumentType(item.documentType, item.type, item.name || item.nombre)
+  return DOCUMENT_TYPE_OPTIONS.find(option => option.value === code)?.label || 'Otro documento'
+}
+
+export function documentDisplayName(item = {}) {
+  const name = item.name || item.nombre || ''
+  const code = resolveDocumentType(item.documentType, item.type, name)
+  const historicalCvNames = new Set(['cv', 'cv actualizado', 'curriculum vitae', 'curriculum / antecedentes'])
+  return code === 'CV' && historicalCvNames.has(normalized(name)) ? 'Currículum vitae' : name
+}
+
 export function workerItemType(documentType, name = '') {
   return ITEM_TYPE_BY_DOCUMENT_TYPE[resolveDocumentType(documentType, '', name)] || 'documento'
 }

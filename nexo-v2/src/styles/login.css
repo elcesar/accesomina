@@ -234,7 +234,7 @@
   justify-content: center;
   gap: var(--space-1);
   margin-top: var(--space-8);
-  color: var(--sub);
+  color: var(--nk-ink-2);
   font-size: var(--text-xs);
 }
 

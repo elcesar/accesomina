@@ -138,3 +138,18 @@ test('las grillas de soluciones e industrias cierran filas equilibradas en escri
     expect(columns).toBe(3)
   }
 })
+
+test('las secciones públicas mantienen el contenido dentro de la ventana', async ({ page }) => {
+  await page.route('**/api/**', route => route.fulfill({ json: {} }))
+  for (const width of [320, 375, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 812 })
+    for (const section of publicPages) {
+      await test.step(`${section.path} a ${width}px`, async () => {
+        await page.goto(section.path)
+        await expect(page.locator('main h1')).toBeVisible()
+        const metrics = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, content: document.documentElement.scrollWidth }))
+        expect(metrics.content, `${section.path} a ${width}px`).toBeLessThanOrEqual(metrics.viewport + 1)
+      })
+    }
+  }
+})

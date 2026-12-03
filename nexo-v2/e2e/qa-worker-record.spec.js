@@ -102,7 +102,7 @@ test('worker documents keep distinct evidence in-session, confirm removal, re-up
   const documentsCard = page.locator('section.nk-person-card').filter({ hasText: 'Documentos cargados (2)' })
   const contractRow = documentsCard.locator('tbody tr').filter({ hasText: 'Contrato de trabajo' })
   await expect(contractRow).toHaveCount(1)
-  await expect(documentsCard.getByText('Currículum vitae', { exact: true })).toBeVisible()
+  await expect(documentsCard.locator('tbody tr').filter({ has: page.locator('a[href="/api/files/' + cvFileId + '"]') }).locator('td').nth(1)).toHaveText('Currículum vitae')
 
   await contractRow.getByRole('button', { name: 'Eliminar', exact: true }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Eliminar documento', exact: true })
@@ -114,7 +114,7 @@ test('worker documents keep distinct evidence in-session, confirm removal, re-up
   await dialog.getByRole('button', { name: 'Eliminar documento', exact: true }).click()
   await expect.poll(() => deletes).toBe(1)
   await expect(page.getByRole('heading', { name: 'Documentos cargados (1)', exact: true })).toBeVisible()
-  await expect(page.getByRole('cell', { name: 'Currículum vitae', exact: true })).toBeVisible()
+  await expect(page.locator('section.nk-person-card').filter({ hasText: 'Documentos cargados (1)' }).locator('tbody tr').locator('td').nth(1)).toHaveText('Currículum vitae')
 
   await saveDocument('EMPLOYMENT_CONTRACT', contractEvidence)
   await expect(page.getByRole('heading', { name: 'Documentos cargados (2)', exact: true })).toBeVisible()
