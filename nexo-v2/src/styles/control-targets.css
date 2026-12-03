@@ -92,3 +92,17 @@
   min-width: var(--nk-touch-min);
   min-height: var(--nk-touch-min);
 }
+
+/* Links styled as buttons and the global header live outside the selector
+   used for native controls, but need the same mobile target size. */
+@media (max-width: 700px) {
+  .nk-app-main a.nk-button,
+  .nk-global-header :is(.nk-global-alerts, .nk-global-logout) {
+    height: auto;
+    min-height: var(--nk-touch-min);
+  }
+
+  .nk-global-header .nk-global-alerts {
+    min-width: var(--nk-touch-min);
+  }
+}
