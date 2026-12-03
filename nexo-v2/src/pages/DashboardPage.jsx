@@ -9,6 +9,7 @@ import { api } from '../services/api.js'
 import { useAuth } from '../services/auth.jsx'
 import { alertKind, daysUntil, isRestricted, operationalAlerts, rows } from '../services/operational-alerts.js'
 import { mergeCollections } from '../services/report-collections.js'
+import { projectIsClosed } from '../services/worker-segments.js'
 import '../styles/control-center.css'
 
 const ACTIVE_ASSIGNMENT_STAGES = new Set(['asignado', 'habilitado', 'contrato_firmado', 'acreditacion_enviada'])
@@ -97,7 +98,7 @@ export default function DashboardPage() {
     const deliveries = mergeCollections(state, 'eppDeliveries', 'eppEntregas')
     const assignments = rows(state.asignaciones)
     const shifts = rows(state.turnos)
-    const orders = rows(state.mantenciones).filter(item => !['cerrada', 'cancelada'].includes(String(item.estado || '').toLowerCase()))
+    const orders = rows(state.mantenciones).filter(item => !projectIsClosed(item))
     const today = localDate()
 
     const restrictedIds = new Set(restrictions.map(item => item.workerId || item.trabId || item.personaId).filter(Boolean).map(String))
