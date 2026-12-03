@@ -7,7 +7,7 @@ async function mockPortal(page) {
     if (path === '/api/auth/me') return json({ user: { id: 'qa-admin', role: 'client_admin' }, tenant: { id: 'qa', name: 'Empresa QA' }, csrfToken: 'qa-csrf' })
     if (path === '/api/settings') return json({ settings: {} })
     if (path === '/api/subscription') return json({ legacy: true, canOperate: true })
-    if (path === '/api/state') return json({ state: { prospectos: [{ id: 'qa-oportunidad', company: 'Empresa ficticia de prueba', service: 'Servicio de prueba', stage: 'prospecto' }], minas: [], contratos: [], trabajadores: [], mantenciones: [] }, moduleVersions: { prospectos: 1 } })
+    if (path === '/api/state') return json({ state: { prospectos: [{ id: 'qa-oportunidad', company: 'EmpresaFicticiaOperacionalDePruebaSinEspacios', service: 'Servicio de prueba', stage: 'prospecto' }], minas: [], contratos: [], trabajadores: [], mantenciones: [] }, moduleVersions: { prospectos: 1 } })
     return json({})
   })
 }
@@ -21,11 +21,11 @@ for (const width of [375, 768, 1024, 1440]) {
     const board = page.locator('.nk-kanban')
     const columns = board.locator('.nk-kanban-column')
     await expect(columns).toHaveCount(8)
-    await expect(columns.first()).toContainText('Empresa ficticia de prueba')
+    await expect(columns.first()).toContainText('EmpresaFicticiaOperacionalDePruebaSinEspacios')
     await expect(board.locator('.nk-empty-state')).toHaveCount(7)
     const problems = await columns.evaluateAll(nodes => nodes.flatMap(column => {
       const bounds = column.getBoundingClientRect()
-      return [...column.querySelectorAll('header strong, header span, .nk-empty-state h3, .nk-empty-state p, article button')].flatMap(el => {
+      return [...column.querySelectorAll('header strong, header span, .nk-empty-state h3, .nk-empty-state p, article > strong, article button')].flatMap(el => {
         const rect = el.getBoundingClientRect()
         const clipped = rect.left < bounds.left - 1 || rect.right > bounds.right + 1 || el.scrollWidth > el.clientWidth + 1
         const tooSmall = el.matches('button') && rect.height < 44

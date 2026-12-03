@@ -23,7 +23,7 @@
 .nk-kanban-column>small{display:block;margin:var(--nk-space-1) var(--nk-space-0) var(--nk-space-2);color:var(--nk-ink-2);font:var(--nk-font-caption)}
 .nk-kanban-empty .nk-empty-state{padding:var(--nk-space-3) var(--nk-space-1);gap:var(--nk-space-2)}
 .nk-kanban-empty .nk-empty-state h3,.nk-kanban-empty .nk-empty-state p{overflow-wrap:anywhere}
-.nk-kanban-column article{background:var(--nk-surface);border:var(--nk-stroke-thin) solid var(--nk-line);border-radius:var(--nk-radius-md);padding:var(--nk-space-2);margin-bottom:var(--nk-space-2)}
+.nk-kanban-column article{background:var(--nk-surface);border:var(--nk-stroke-thin) solid var(--nk-line);border-radius:var(--nk-radius-md);padding:var(--nk-space-2);margin-bottom:var(--nk-space-2);overflow-wrap:anywhere}
 .nk-kanban-column article p{margin:var(--nk-space-1) var(--nk-space-0) var(--nk-space-2);font:var(--nk-font-overline);color:var(--nk-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nk-kanban-column article>div{display:flex;gap:var(--nk-space-1);align-items:center;font:var(--nk-font-overline)}
 .nk-kanban-column article>small{display:block;margin-top:var(--nk-space-1);font:var(--nk-font-caption)}
