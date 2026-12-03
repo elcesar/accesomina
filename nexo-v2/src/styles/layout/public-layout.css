@@ -121,7 +121,7 @@
   background: var(--nk-primary);
 }
 
-.nk-public-menu-toggle,
+.nk-public-nav-cta > .nk-public-menu-toggle,
 .nk-public-mobile-menu {
   display: none;
 }
