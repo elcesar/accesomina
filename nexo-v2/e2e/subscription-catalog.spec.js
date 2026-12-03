@@ -257,6 +257,41 @@ for (const status of ['SUSPENDED', 'EXPIRED']) test(`plan pagado ${status} ofrec
   await expect(page.locator('.nk-subscription-expiry')).not.toContainText('próximo a vencer'); await expect(page.getByRole('link', { name: 'Gestionar renovación', exact: true })).toHaveAttribute('href', '/app/mi-plan?tipo=RENEWAL')
 })
 
+for (const width of [375, 1440]) {
+  test(`la bandeja carga solicitudes antiguas y permite revisarlas a ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const calls = []
+    const older = { id: 'older', tenantId: 'company-qa', companyName: 'Empresa QA anterior', type: 'UPGRADE', status: 'REQUESTED', reason: 'Solicitud anterior QA', proposal: { plan: { code: 'LA_UNION', name: 'La Unión' } }, documents: {}, createdAt: '2026-01-01T12:00:00Z' }
+    const newer = { ...older, id: 'newer', companyName: 'Empresa QA nueva', reason: 'Solicitud nueva QA' }
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url()), path = url.pathname
+      calls.push(url.pathname + url.search)
+      const json = body => route.fulfill({ json: body })
+      if (path === '/api/auth/me') return json({ user: { id: 'global', role: 'domian_admin', permissions: { modules: {} } }, tenant: { id: 'global-qa', name: 'Nexo QA' }, csrfToken: 'qa' })
+      if (path === '/api/settings') return json({ settings: { modules: {}, branding: { theme: 'light' } } })
+      if (path === '/api/state') return json({ state: { trabajadores: [], mantenciones: [], restricted: [], asignaciones: [], prospectos: [] } })
+      if (path === '/api/subscription') return json({ legacy: true, managed: false, canOperate: true, requests: [], packages: [], separateServices: {} })
+      if (path === '/api/subscriptions/admin/access') return json({ profile: 'SUPER_ADMIN', capabilities: ['read', 'requests.review'] })
+      if (path === '/api/subscriptions/admin/companies') return json({ companies: [{ id: 'company-qa', name: 'Empresa QA anterior', rut: 'QA', managed: true }] })
+      if (path === '/api/subscriptions/admin/catalog') return json({ plans: [], packages: [] })
+      if (path === '/api/subscriptions/admin/requests') return json({ requests: [], commercialRequests: [] })
+      if (path === '/api/subscriptions/admin/requests-pending') return json(url.searchParams.has('cursor') ? { items: [{ kind: 'change', request: older }], nextCursor: null } : { items: [{ kind: 'change', request: newer }], nextCursor: 'next' })
+      if (path === '/api/subscriptions/admin/companies/company-qa') return json({ legacy: false, managed: true, contract: null, capacity: { total: 0, used: 0 }, requests: [], packages: [], separateServices: {} })
+      if (path === '/api/subscriptions/admin/companies/company-qa/requests/older') return json({ request: older })
+      return json({})
+    })
+    await page.goto('/app/administracion-planes?vista=solicitudes')
+    await expect(page.getByText('Empresa QA nueva')).toBeVisible()
+    await page.getByRole('button', { name: 'Cargar más solicitudes' }).click()
+    const oldCard = page.locator('article').filter({ hasText: 'Empresa QA anterior' })
+    await expect(oldCard).toBeVisible()
+    await oldCard.getByRole('button', { name: 'Revisar solicitud' }).click()
+    await expect(page.getByText('Motivo original: Solicitud anterior QA')).toBeVisible()
+    expect(calls).toContain('/api/subscriptions/admin/companies/company-qa/requests/older')
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+}
+
 test('popup Free espera MFA, no se repite al recargar y reaparece en un nuevo ingreso', async ({ page }) => {
   await fixture(page, { role: 'client_admin', profile: null, summary: summaryFixture('FREE'), initiallyLoggedIn: false })
   const login = async () => { await page.locator('#login-rut').fill('11.111.111-1'); await page.locator('#login-email').fill('qa@ejemplo.test'); await page.locator('#login-password').fill('Ficticia-QA-2026!'); await page.getByRole('button', { name: 'Ingresar', exact: true }).click(); await expect(page.locator('#login-mfa')).toBeVisible(); await expect(page.getByRole('dialog', { name: 'Estás utilizando el Plan Free de Nexo Klar' })).toHaveCount(0); await page.locator('#login-mfa').fill('123456'); await page.getByRole('button', { name: 'Verificar código', exact: true }).click() }

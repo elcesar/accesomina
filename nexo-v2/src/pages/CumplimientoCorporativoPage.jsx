@@ -40,6 +40,15 @@ const REQUIREMENTS = [
 
 const asRows = value => Array.isArray(value) ? value : []
 
+// Keep the stored requirement and historical records unchanged; this is a
+// presentation alias for the original default label only.
+function visibleDocumentName(doc) {
+  const isPortal = doc.reqId === 'credenciales_portal' || doc.id === 'ed_credenciales_portal'
+  return isPortal && doc.name === 'Usuarios y vigencia en portal de acreditación minera'
+    ? 'Usuarios y vigencia en portal de acreditación del cliente'
+    : doc.name
+}
+
 function daysUntil(date) { return calendarDaysUntil(date) }
 
 function statusFor(doc) {
@@ -115,7 +124,7 @@ export default function CumplimientoCorporativoPage() {
     const term = query.trim().toLowerCase()
     return docs.filter(doc => {
       const status = statusFor(doc)
-      const matchesText = !term || [doc.name, doc.src, doc.notes].some(value => includesSearch(String(value || ''), term))
+      const matchesText = !term || [visibleDocumentName(doc), doc.name, doc.src, doc.notes].some(value => includesSearch(String(value || ''), term))
       const matchesArea = !areaFilter || doc.area === areaFilter
       const matchesStatus = !statusFilter || (statusFilter === 'ok' ? status.key === 'ok' : statusFilter === 'faltante' ? status.key === 'faltante' : ['vencido', 'critico', 'proximo'].includes(status.key))
       return matchesText && matchesArea && matchesStatus
@@ -244,10 +253,10 @@ export default function CumplimientoCorporativoPage() {
                 const requirement = REQUIREMENTS.find(item => item.id === doc.reqId)
                 return (
                   <tr key={doc.id}>
-                    <td><div className="nk-compliance-doc"><strong title={doc.name}>{doc.name}</strong><span title={doc.src || requirement?.src || ''}>{doc.src || requirement?.src || ''}</span></div></td>
+                    <td><div className="nk-compliance-doc"><strong title={visibleDocumentName(doc)}>{visibleDocumentName(doc)}</strong><span title={doc.src || requirement?.src || ''}>{doc.src || requirement?.src || ''}</span></div></td>
                     <td><span className="nk-compliance-area">{AREA_LABELS[doc.area] || doc.area}</span></td>
                     <td><span className={`nk-badge ${status.cls}`}>{status.label}</span></td>
-                    <td>{requirement?.expires === false ? <span className="nk-compliance-na">No aplica</span> : <input className="nk-input nk-compliance-date" type="date" value={doc.vence || ''} onChange={event => patchDraft(doc.id, 'vence', event.target.value)} onBlur={() => persistDoc(doc.id)} aria-label={`Fecha de vencimiento de ${doc.name}`} />}</td>
+                    <td>{requirement?.expires === false ? <span className="nk-compliance-na">No aplica</span> : <input className="nk-input nk-compliance-date" type="date" value={doc.vence || ''} onChange={event => patchDraft(doc.id, 'vence', event.target.value)} onBlur={() => persistDoc(doc.id)} aria-label={`Fecha de vencimiento de ${visibleDocumentName(doc)}`} />}</td>
                     <td>
                       <div className="nk-compliance-evidence-cell">
                         {doc.cloudUrl ? <a className="nk-context-link nk-compliance-evidence" href={doc.cloudUrl} target="_blank" rel="noreferrer" title={doc.cloudUrl}><IconExternalLink size={13} /> Ver</a> : doc.fileId ? <a className="nk-context-link nk-compliance-evidence" href={`/api/files/${encodeURIComponent(doc.fileId)}`} download title={doc.fileName || 'Descargar respaldo'}><IconFile size={13} /> {doc.fileName || 'Archivo'}</a> : <span className="nk-compliance-na">Sin respaldo</span>}
@@ -257,7 +266,7 @@ export default function CumplimientoCorporativoPage() {
                         </div>
                       </div>
                     </td>
-                    <td><input className="nk-input nk-compliance-note" title={doc.notes || ''} value={doc.notes || ''} onChange={event => patchDraft(doc.id, 'notes', event.target.value)} onBlur={() => persistDoc(doc.id)} placeholder="Observación" aria-label={`Observación de ${doc.name}`} /></td>
+                    <td><input className="nk-input nk-compliance-note" title={doc.notes || ''} value={doc.notes || ''} onChange={event => patchDraft(doc.id, 'notes', event.target.value)} onBlur={() => persistDoc(doc.id)} placeholder="Observación" aria-label={`Observación de ${visibleDocumentName(doc)}`} /></td>
                   </tr>
                 )
               })}</tbody>
