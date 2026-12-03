@@ -445,6 +445,18 @@ async function validateDocuments(client,tenantId,documents,now=new Date()) {
  }
 }
 
+// A request snapshots the catalogue price when it is created. The accepted
+// quote must explicitly confirm that same monthly net total before the
+// snapshot can become a contract. Historical contracts are not changed.
+function validateQuotedMonthlyPrice(request,documents) {
+ const quoted=documents?.quote?.netAmount;
+ const proposed=request?.proposal?.monthlyNetPrice;
+ if(!Number.isSafeInteger(quoted)||quoted<0||!Number.isSafeInteger(proposed)||proposed<0)
+  fail('SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED','Registra en la cotización aceptada el monto mensual neto del plan y sus bolsas.',409);
+ if(quoted!==proposed)
+  fail('SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH','El monto mensual neto de la cotización no coincide con la propuesta. Revisa la oferta y crea una nueva solicitud con el precio aprobado.',409);
+}
+
 export async function executeSubscriptionRequest(client,{tenantId,requestId,userId,reason='Ejecución programada de una solicitud previamente aprobada.',now=new Date()}) {
  await lockSubscriptionTenant(client,tenantId);
  const request=(await client.query('SELECT * FROM subscription_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[tenantId,requestId])).rows[0];
@@ -458,6 +470,7 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  const current=await currentContract(client,tenantId);
  if((current?.id||null)!==request.source_contract_id)fail('SUBSCRIPTION_SOURCE_CHANGED','La suscripción cambió después de revisar la solicitud. Requiere nueva revisión.');
  await validateDocuments(client,tenantId,request.documents,now);
+ validateQuotedMonthlyPrice(request,request.documents);
  const used=countSubscriptionWorkers(await readWorkers(client,tenantId));
  if(used>request.proposal.totalCapacity)fail('SUBSCRIPTION_DOWNGRADE_CAPACITY',`La dotación actual (${used}) supera la capacidad acordada (${request.proposal.totalCapacity}).`,409,{used,limit:request.proposal.totalCapacity});
  const start=new Date(request.effective_at);
@@ -498,6 +511,7 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  let documents=input.documents?{...request.documents,...normalizedDocuments(input.documents,request.documents)}:request.documents,effective=request.effective_at;
  if(action==='schedule'){
   await validateDocuments(client,tenantId,documents,now);
+  validateQuotedMonthlyPrice(request,documents);
   if(!validDate(input.effectiveAt))fail('SUBSCRIPTION_EFFECTIVE_DATE','Indica la fecha efectiva acordada.',400);
   effective=new Date(input.effectiveAt);
   const current=await currentContract(client,tenantId);
