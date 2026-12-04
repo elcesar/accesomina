@@ -38,5 +38,5 @@ export default function ReadOnlySurface({ children }) {
     observer.observe(root, { childList: true, subtree: true })
     return () => observer.disconnect()
   }, [])
-  return <div ref={ref} className="nk-read-only-surface" aria-describedby="nk-read-only-notice" onSubmitCapture={event => event.preventDefault()}>{children}</div>
+  return <div ref={ref} className="nk-read-only-surface" aria-describedby="nk-read-only-notice" onSubmitCapture={event => { event.preventDefault(); event.stopPropagation() }}>{children}</div>
 }
