@@ -29,6 +29,7 @@ for (const width of [390, 1440]) {
     const search = page.getByRole('textbox', { name: 'Buscar persona por nombre o RUT' })
     await expect(search).toBeEnabled()
     await search.fill('Persona QA')
+    await page.getByRole('tab', { name: /Trabajador disponible/ }).click()
     await expect(page.getByRole('button', { name: 'Ficha', exact: true })).toBeEnabled()
     await expect(page.getByRole('combobox', { name: 'Filtrar por especialidad' })).toBeEnabled()
     await expect(page.getByRole('combobox', { name: 'Filtrar por disponibilidad' })).toBeEnabled()
