@@ -30,6 +30,7 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
   const location = useLocation()
   const { session, logout } = useAuth()
   const { canWrite } = useModuleAccess()
+  const hasCreateActions = ['trabajadores', 'minas', 'contratos', 'mantenciones'].some(module => canWrite(module))
   const role = session?.user?.role
   const legalTenantName = session?.tenant?.name || 'Nexo Klar'
   const tenantName = String(branding?.displayName || '').trim() || legalTenantName
@@ -66,7 +67,7 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
         </span>
       </div>
 
-      <button className="nk-mobile-actions-toggle" type="button" aria-label="Mostrar acciones de creación" aria-expanded={mobileActionsOpen} aria-controls="nk-mobile-create-actions" onClick={() => setMobileActionsOpen(value => !value)}><IconPlus size={22} /></button>
+      {hasCreateActions && <button className="nk-mobile-actions-toggle" type="button" aria-label="Mostrar acciones de creación" aria-expanded={mobileActionsOpen} aria-controls="nk-mobile-create-actions" onClick={() => setMobileActionsOpen(value => !value)}><IconPlus size={22} /></button>}
       <div id="nk-mobile-create-actions" className={`nk-global-actions ${mobileActionsOpen ? 'nk-global-actions-open' : ''}`} aria-label="Acciones globales">
         {canWrite('trabajadores') && (
           <button
