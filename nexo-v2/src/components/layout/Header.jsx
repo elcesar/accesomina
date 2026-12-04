@@ -67,7 +67,7 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
         </span>
       </div>
 
-      {hasCreateActions && <button className="nk-mobile-actions-toggle" type="button" aria-label="Mostrar acciones de creación" aria-expanded={mobileActionsOpen} aria-controls="nk-mobile-create-actions" onClick={() => setMobileActionsOpen(value => !value)}><IconPlus size={22} /></button>}
+      <button className="nk-mobile-actions-toggle" type="button" aria-label={hasCreateActions ? "Mostrar acciones de creación" : "Mostrar opciones de sesión"} aria-expanded={mobileActionsOpen} aria-controls="nk-mobile-create-actions" onClick={() => setMobileActionsOpen(value => !value)}>{hasCreateActions ? <IconPlus size={22} /> : <IconDotsVertical size={22} />}</button>
       <div id="nk-mobile-create-actions" className={`nk-global-actions ${mobileActionsOpen ? 'nk-global-actions-open' : ''}`} aria-label="Acciones globales">
         {canWrite('trabajadores') && (
           <button
