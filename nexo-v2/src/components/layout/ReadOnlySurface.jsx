@@ -6,7 +6,7 @@ import { useEffect, useRef } from 'react'
  * leaving ordinary consultation interactive. Server authorization remains the
  * source of truth for every write.
  */
-const MUTATION_ACTION = /(?:^|\\b)(?:guardar|guardando|crear|creando|nuevo|nueva|agregar|añadir|eliminar|borrar|quitar|editar|modificar|registrar|importar|exportar|subir|cargar archivo|adjuntar|asignar|desasignar|aprobar|rechazar|activar|desactivar|restablecer|enviar|programar|confirmar cambios)(?:\\b|$)/i
+const MUTATION_ACTION = /(?:^|\b)(?:guardar|guardando|crear|creando|nuevo|nueva|agregar|añadir|eliminar|borrar|quitar|editar|modificar|registrar|importar|exportar|subir|cargar archivo|adjuntar|asignar|desasignar|aprobar|rechazar|activar|desactivar|restablecer|enviar|programar|confirmar cambios)(?:\b|$)/i
 
 function isConsultationField(element) {
   if (element.matches('input[type="search"]')) return true
@@ -23,7 +23,7 @@ function restrictWritingControls(root) {
   }
   for (const button of root.querySelectorAll('button')) {
     const name = [button.textContent, button.getAttribute('aria-label'), button.getAttribute('title')].filter(Boolean).join(' ').trim()
-    if (button.type === 'submit' || MUTATION_ACTION.test(name)) button.disabled = true
+    if ((button.type === 'submit' && button.closest('form')) || MUTATION_ACTION.test(name)) button.disabled = true
   }
 }
 
