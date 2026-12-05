@@ -2,9 +2,11 @@ import { pool, query, withTenant } from './db.js';
 import { appendAudit } from './audit.js';
 import { isValidRut, normalizeRut, sha256 } from './security.js';
 import { scheduleSubscriptionNotifications } from './subscription-notifications.js';
+import { isUfPrice, sumUfPrices, isTrialOffer, isTrialContract, assertManualClpQuote } from './subscription-money.js';
+import { publicCatalogReady } from './subscription-readiness.js';
 
 export const SUBSCRIPTION_PLAN_CODES = ['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY'];
-export const SUBSCRIPTION_PACKAGE_CODES = ['EXTRA_100','EXTRA_200','EXTRA_500'];
+export const SUBSCRIPTION_PACKAGE_CODES = ['EXTRA_100','EXTRA_200','EXTRA_400','EXTRA_500','EXTRA_800','EXTRA_1600'];
 export const SUBSCRIPTION_TIMEZONE = 'America/Santiago';
 const MAX_WORKERS = 1000000;
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])) : value;
@@ -45,7 +47,7 @@ export function subscriptionStatus(contract,now=new Date(),nonpaymentHold=null) 
  const effectiveAt=nonpaymentHold?.effective_at??nonpaymentHold?.effectiveAt;
  if(nonpaymentHold&&!nonpaymentHold.released_at&&!nonpaymentHold.releasedAt&&effectiveAt&&at>=new Date(effectiveAt).getTime())return 'SUSPENDED_NONPAYMENT';
  if(at<new Date(contract.ends_at??contract.endsAt).getTime())return 'ACTIVE';
- if((contract.plan_code??contract.planCode)!=='FREE'&&at<new Date(contract.grace_ends_at??contract.graceEndsAt).getTime())return 'GRACE_PERIOD';
+ if(!isTrialContract(contract)&&at<new Date(contract.grace_ends_at??contract.graceEndsAt).getTime())return 'GRACE_PERIOD';
  return 'SUSPENDED';
 }
 
@@ -63,31 +65,43 @@ async function graceEnd(client,end,days=30,timezone=SUBSCRIPTION_TIMEZONE) {
 }
 
 function planView(row) {
- return {code:row.code,name:row.name,versionId:row.id,version:row.version,monthlyPrice:money(row.monthly_price),netPrice:money(row.monthly_price),
-  currency:row.currency,taxRate:money(row.tax_rate),workerLimit:row.worker_limit,isFree:row.code==='FREE',trialMonths:row.trial_months,
+ return {code:row.code,name:row.name,versionId:row.id,version:row.version,monthlyPrice:row.pricing_basis==='UF'?null:money(row.monthly_price),netPrice:row.pricing_basis==='UF'?null:money(row.monthly_price),
+  pricingBasis:row.pricing_basis||'CLP',monthlyPriceUfCents:row.monthly_price_uf_cents==null?null:Number(row.monthly_price_uf_cents),postTrialPriceUfCents:row.post_trial_price_uf_cents==null?null:Number(row.post_trial_price_uf_cents),postTrialAvailable:row.code==='FREE'&&row.post_trial_price_uf_cents!=null,
+  currency:row.pricing_basis==='UF'?'UF':row.currency,taxRate:money(row.tax_rate),workerLimit:row.worker_limit,isFree:row.code==='FREE',trialMonths:row.trial_months,
   period:row.code==='FREE'?'trial':'monthly',publicVisible:row.public_visible,recommended:row.recommended,displayOrder:row.display_order,
   description:row.description,publicFeatures:row.public_features||[],ctaText:row.cta_text,active:row.active,features:row.features,state:row.state,priceVisibility:row.price_visibility||'PUBLISHED',graceDays:row.grace_days,warningPercent:row.warning_percent,criticalPercent:row.critical_percent,allowedUpgradeTargets:row.allowed_upgrade_targets||[]};
 }
 function packageView(row) {
- return {code:row.code,name:row.name,versionId:row.id,version:row.version,workersQuantity:row.workers_quantity,monthlyPrice:money(row.monthly_price),
-  currency:row.currency,taxRate:money(row.tax_rate),stackable:row.stackable,repeatable:row.repeatable,maxQuantity:row.max_quantity,active:row.active,displayOrder:row.display_order,state:row.state,priceVisibility:row.price_visibility||'PUBLISHED'};
+ return {code:row.code,name:row.name,versionId:row.id,version:row.version,workersQuantity:row.workers_quantity,monthlyPrice:row.pricing_basis==='UF'?null:money(row.monthly_price),
+  pricingBasis:row.pricing_basis||'CLP',monthlyPriceUfCents:row.monthly_price_uf_cents==null?null:Number(row.monthly_price_uf_cents),
+  currency:row.pricing_basis==='UF'?'UF':row.currency,taxRate:money(row.tax_rate),stackable:row.stackable,repeatable:row.repeatable,maxQuantity:row.max_quantity,active:row.active,displayOrder:row.display_order,state:row.state,priceVisibility:row.price_visibility||'PUBLISHED'};
 }
 export async function getSubscriptionCatalog(client={query}, {admin=false}={}) {
- const plans=(await client.query(`SELECT * FROM subscription_plan_versions ${admin?'':"WHERE state='PUBLISHED' AND active AND public_visible"} ORDER BY display_order,version DESC`)).rows.map(planView);
- const packages=(await client.query(`SELECT * FROM subscription_package_versions ${admin?'':"WHERE state='PUBLISHED' AND active"} ORDER BY display_order,version DESC`)).rows.map(packageView);
+ // One database statement uses one MVCC snapshot: a concurrent atomic catalogue
+ // publication cannot mix plan versions from before commit with packages after it.
+ const row=(await client.query(`SELECT
+  COALESCE((SELECT jsonb_agg(to_jsonb(p) ORDER BY p.display_order,p.version DESC)
+   FROM subscription_plan_versions p ${admin?'':"WHERE p.state='PUBLISHED' AND p.active AND p.public_visible"}),'[]'::jsonb) AS plans,
+  COALESCE((SELECT jsonb_agg(to_jsonb(k) ORDER BY k.display_order,k.version DESC)
+   FROM subscription_package_versions k ${admin?'':"WHERE k.state='PUBLISHED' AND k.active"}),'[]'::jsonb) AS packages`)).rows[0];
+ const plans=row.plans.map(planView),packages=row.packages.map(packageView);
  const free=plans.find(p=>p.code==='FREE'&&p.state==='PUBLISHED'&&p.active);
- return {plans,packages,meta:{currency:'CLP',taxPolicy:'NET_PLUS_TAX',period:'monthly',renewal:'manual',trialMonths:free?.trialMonths??null,graceDays:30,termsVersion:'2026-11-05',separateServices:['libroObra','oportunidades']}};
+ // currency is retained as a legacy settlement-currency field. Commercial
+ // offer prices must use each offer's pricingBasis, never meta.currency.
+ return {plans,packages,meta:{currency:'CLP',settlementCurrency:'CLP',supportedPricingBases:['CLP','UF'],taxPolicy:'NET_PLUS_TAX',period:'monthly',renewal:'manual',trialMonths:free?.trialMonths??null,graceDays:30,termsVersion:'2026-11-05',separateServices:['libroObra','oportunidades']}};
 }
 const hidesPrice=offer=>offer?.code!=='FREE'&&offer?.priceVisibility==='QUOTE';
-const publicOffer=offer=>hidesPrice(offer)?{...offer,monthlyPrice:null,netPrice:null}:offer;
+const publicOffer=offer=>hidesPrice(offer)?{...offer,monthlyPrice:null,netPrice:null,monthlyPriceUfCents:null,postTrialPriceUfCents:null}:offer?.code==='FREE'&&offer?.priceVisibility==='QUOTE'?{...offer,monthlyPriceUfCents:null,postTrialPriceUfCents:null}:offer;
+export const sanitizePublicSubscriptionCatalog=catalog=>({...catalog,plans:catalog.plans.map(publicOffer),packages:catalog.packages.map(publicOffer)});
 export async function getPublicSubscriptionCatalog(client={query}) {
  const catalog=await getSubscriptionCatalog(client);
- return {...catalog,plans:catalog.plans.map(publicOffer),packages:catalog.packages.map(publicOffer)};
+ return sanitizePublicSubscriptionCatalog(catalog);
 }
 export function publicSubscriptionRecommendation(catalog,input) {
  const recommendation=recommendSubscription(catalog,input);
  const quote=hidesPrice(recommendation.plan)||recommendation.packages?.some(hidesPrice);
- return quote?{...recommendation,plan:publicOffer(recommendation.plan),packages:(recommendation.packages||[]).map(publicOffer),additionalPackages:(recommendation.additionalPackages||[]).map(publicOffer),monthlyNetPrice:null,priceVisibility:'QUOTE'}:recommendation;
+ const safe={...recommendation,plan:publicOffer(recommendation.plan),packages:(recommendation.packages||[]).map(publicOffer),additionalPackages:(recommendation.additionalPackages||[]).map(publicOffer)};
+ return quote?{...safe,monthlyNetPrice:null,monthlyNetPriceUfCents:null,priceVisibility:'QUOTE'}:safe;
 }
 
 async function publishedPlan(client,code,versionId) {
@@ -97,7 +111,7 @@ async function publishedPlan(client,code,versionId) {
  return planView(row);
 }
 export function resolvePackageComposition(plan,items=[],catalog=[]) {
- if(!Array.isArray(items)||items.length>3)fail('SUBSCRIPTION_PACKAGES_INVALID','Revisa la composición de paquetes.',400);
+ if(!Array.isArray(items)||items.length>6)fail('SUBSCRIPTION_PACKAGES_INVALID','Revisa la composición de paquetes.',400);
  if(items.length&&plan.code!=='PUERTO_OCTAY')fail('SUBSCRIPTION_PACKAGES_PLAN','Sólo Puerto Octay permite paquetes de trabajadores.',400);
  const used=new Set();
  const packages=items.map(item=>{
@@ -109,13 +123,22 @@ export function resolvePackageComposition(plan,items=[],catalog=[]) {
  if(packages.length>1&&packages.some(p=>!p.stackable))fail('SUBSCRIPTION_PACKAGES_NOT_STACKABLE','Esta combinación de paquetes no está permitida.',400);
  return packages;
 }
-function proposal(plan,packages) {
+export function subscriptionProposal(plan,packages) {
  const totalCapacity=plan.workerLimit+packages.reduce((sum,p)=>sum+p.workersQuantity*p.quantity,0);
+ const basis=plan.pricingBasis||'CLP';
+ if(packages.some(p=>(p.pricingBasis||'CLP')!==basis||p.taxRate!==plan.taxRate))fail('SUBSCRIPTION_PACKAGE_CURRENCY','Los paquetes deben compartir moneda e impuestos del plan.',400);
+ if(basis==='UF'){
+  let monthlyNetPriceUfCents;
+  try{monthlyNetPriceUfCents=sumUfPrices(plan.monthlyPriceUfCents,packages)}catch{fail('SUBSCRIPTION_PRICE_INVALID','Revisa los importes en UF.',400)}
+  if(!integer(totalCapacity,1,MAX_WORKERS))fail('SUBSCRIPTION_CAPACITY_INVALID','La capacidad excede el máximo permitido.',400);
+  return {plan,packages,totalCapacity,monthlyNetPrice:null,monthlyNetPriceUfCents,pricingBasis:'UF',currency:'UF',taxRate:plan.taxRate,taxPolicy:'NET_PLUS_TAX',timezone:SUBSCRIPTION_TIMEZONE,graceDays:plan.graceDays??30,warningPercent:plan.warningPercent,criticalPercent:plan.criticalPercent};
+ }
  const monthlyNetPrice=plan.monthlyPrice+packages.reduce((sum,p)=>sum+p.monthlyPrice*p.quantity,0);
  if(!integer(totalCapacity,1,MAX_WORKERS)||!Number.isSafeInteger(monthlyNetPrice))fail('SUBSCRIPTION_CAPACITY_INVALID','La capacidad o importe excede el máximo permitido.',400);
  if(packages.some(p=>p.currency!==plan.currency||p.taxRate!==plan.taxRate))fail('SUBSCRIPTION_PACKAGE_CURRENCY','Los paquetes deben compartir moneda e impuestos del plan.',400);
  return {plan,packages,totalCapacity,monthlyNetPrice,currency:plan.currency,taxRate:plan.taxRate,taxPolicy:'NET_PLUS_TAX',timezone:SUBSCRIPTION_TIMEZONE,graceDays:plan.code==='FREE'?0:plan.graceDays,warningPercent:plan.warningPercent,criticalPercent:plan.criticalPercent};
 }
+const proposal=subscriptionProposal;
 
 export function recommendSubscription(catalog,{workers,freeEligible=true,existingPackages=[]}={}) {
  if(!integer(workers,1,MAX_WORKERS)||!Array.isArray(existingPackages)||existingPackages.some(p=>!integer(p.quantity,1,1000)||!SUBSCRIPTION_PACKAGE_CODES.includes(p.code)))fail('SUBSCRIPTION_WORKERS_INVALID','Indica una cantidad entera de trabajadores entre 1 y 1.000.000.',400);
@@ -240,10 +263,10 @@ export async function getSubscriptionSummary(client,tenantId,{now=new Date(),inc
  return {legacy:false,managed:true,canOperate:tenant.status==='active'&&['ACTIVE','GRACE_PERIOD'].includes(status),freeEligible:false,
   contract:{id:contract.id,periodId:contract.current_period_id,planCode:contract.plan_code,planName:contract.snapshot.plan.name,status,temporalStatus,
    startsAt:iso(contract.starts_at),endsAt:iso(contract.ends_at),graceEndsAt:iso(contract.grace_ends_at),timezone:contract.timezone,
-   monthlyNetPrice:contract.snapshot.monthlyNetPrice,workerLimit:base,currency:contract.snapshot.currency,taxRate:contract.snapshot.taxRate,snapshot:contract.snapshot},
+   monthlyNetPrice:contract.snapshot.monthlyNetPrice,monthlyNetPriceUfCents:contract.snapshot.monthlyNetPriceUfCents??null,pricingBasis:contract.snapshot.pricingBasis||'CLP',commercialPhase:contract.snapshot.commercialPhase||(contract.plan_code==='FREE'?'TRIAL':'PAID'),workerLimit:base,currency:contract.snapshot.currency,taxRate:contract.snapshot.taxRate,snapshot:contract.snapshot},
   capacity:{base,additional,total,used,available:Math.max(0,total-used),overCapacity:Math.max(0,used-total),warningPercent:contract.snapshot.warningPercent??80,criticalPercent:contract.snapshot.criticalPercent??90},packages,
   daysRemaining:dayStats.remaining,daysUsed:Math.min(dayStats.used,dayStats.total),totalTrialDays:dayStats.total,
-  daysInGraceRemaining:temporalStatus==='GRACE_PERIOD'?dayStats.grace_remaining:0,graceDaysUsed:contract.plan_code==='FREE'?0:dayStats.grace_used,
+  daysInGraceRemaining:temporalStatus==='GRACE_PERIOD'?dayStats.grace_remaining:0,graceDaysUsed:isTrialContract(contract)?0:dayStats.grace_used,
   requests:requestResult.rows.map(requestView),nonpaymentHold,nonpaymentHolds:includeEnforcementDetails?holdHistory.map(row=>nonpaymentHoldView(row,{includeDetails:true,now})):[],...auditFields,separateServices:tenant.subscription_services||{}};
 }
 
@@ -260,7 +283,7 @@ export async function suspendSubscriptionForNonpayment(client,{tenantId,userId,i
  if(previous){if(previous.suspension_payload_hash!==hash)fail('SUBSCRIPTION_IDEMPOTENCY_CONFLICT','La clave ya corresponde a otra suspensión.');return nonpaymentHoldView(previous,{includeDetails:true,now});}
  const contract=await currentContract(client,tenantId);
  if(!contract)fail('SUBSCRIPTION_NO_CONTRACT','La empresa no tiene un contrato que suspender.',409);
- if(contract.plan_code==='FREE')fail('SUBSCRIPTION_NONPAYMENT_PAID_ONLY','La suspensión por no pago corresponde a contratos pagados.',409);
+ if(isTrialContract(contract))fail('SUBSCRIPTION_NONPAYMENT_PAID_ONLY','La suspensión por no pago corresponde a contratos pagados.',409);
  const temporalStatus=subscriptionStatus(contract,now);
  if(temporalStatus==='SUSPENDED')fail('SUBSCRIPTION_REACTIVATION_RENEWAL_REQUIRED','El período ya terminó. Gestiona una renovación en lugar de suspenderlo.',409);
  if(effectiveAt.getTime()>=new Date(contract.grace_ends_at).getTime())fail('SUBSCRIPTION_NONPAYMENT_EFFECTIVE_INVALID','La fecha efectiva debe estar dentro del período vigente o su gracia.',400);
@@ -316,15 +339,16 @@ async function audit(client,tenantId,userId,action,entityId,oldValue,newValue) {
 async function createContract(client,{tenantId,userId,offer,start,now=new Date(),anchorDay}) {
  const timezone=offer.timezone||SUBSCRIPTION_TIMEZONE;
  const anchor=anchorDay||(await client.query('SELECT extract(day FROM $1::timestamptz AT TIME ZONE $2)::integer AS day',[iso(start),timezone])).rows[0].day;
- const end=await calendarMonthsAfter(client,start,offer.plan.code==='FREE'?offer.plan.trialMonths:1,timezone,anchor);
- const grace=offer.plan.code==='FREE'?end:await graceEnd(client,end,offer.graceDays??30,timezone);
+ const trial=isTrialOffer(offer);
+ const end=await calendarMonthsAfter(client,start,trial?offer.plan.trialMonths:1,timezone,anchor);
+ const grace=trial?end:await graceEnd(client,end,offer.graceDays??30,timezone);
  await client.query('UPDATE subscription_contracts SET is_current=false WHERE tenant_id=$1 AND is_current',[tenantId]);
  const contract=(await client.query(`INSERT INTO subscription_contracts(tenant_id,plan_version_id,plan_code,snapshot,starts_at,ends_at,grace_ends_at,timezone,anchor_day,created_by)
   VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10) RETURNING *`,[tenantId,offer.plan.versionId,offer.plan.code,JSON.stringify(offer),iso(start),iso(end),iso(grace),timezone,anchor,userId||null])).rows[0];
  const period=(await client.query('INSERT INTO subscription_periods(tenant_id,subscription_id,snapshot,starts_at,ends_at,grace_ends_at) VALUES($1,$2,$3::jsonb,$4,$5,$6) RETURNING id',[tenantId,contract.id,JSON.stringify(offer),iso(start),iso(end),iso(grace)])).rows[0];
  await client.query('UPDATE subscription_contracts SET current_period_id=$2 WHERE id=$1',[contract.id,period.id]);
- for(const p of offer.packages)await client.query(`INSERT INTO subscription_contract_packages(tenant_id,subscription_id,package_version_id,code,quantity,workers_quantity,monthly_price,snapshot,starts_at,ends_at)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10)`,[tenantId,contract.id,p.versionId,p.code,p.quantity,p.workersQuantity,p.monthlyPrice,JSON.stringify(p),iso(start),iso(end)]);
+ for(const p of offer.packages)await client.query(`INSERT INTO subscription_contract_packages(tenant_id,subscription_id,package_version_id,code,quantity,workers_quantity,monthly_price,snapshot,starts_at,ends_at,monthly_price_uf_cents)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11)`,[tenantId,contract.id,p.versionId,p.code,p.quantity,p.workersQuantity,p.pricingBasis==='UF'?null:p.monthlyPrice,JSON.stringify(p),iso(start),iso(end),p.pricingBasis==='UF'?p.monthlyPriceUfCents:null]);
  await client.query('UPDATE tenants SET subscription_managed=true WHERE id=$1',[tenantId]);
  await client.query("UPDATE subscription_notifications SET status='cancelled',updated_at=now(),claim_token=NULL WHERE tenant_id=$1 AND period_id<>$2 AND status IN('pending','processing','failed')",[tenantId,period.id]);
  await scheduleSubscriptionNotifications(client,{tenantId,subscriptionId:contract.id,periodId:period.id,now});
@@ -335,7 +359,7 @@ export async function activateFreeSubscription(client,{tenantId,userId,now=new D
  const tenant=await lockSubscriptionTenant(client,tenantId);
  if(tenant.is_domian_admin)fail('SUBSCRIPTION_PLATFORM_PROTECTED','La administración global no consume un plan empresarial.',409);
  const current=await currentContract(client,tenantId);
- if(current){if(current.plan_code==='FREE')return getSubscriptionSummary(client,tenantId,{now});fail('SUBSCRIPTION_ALREADY_ASSIGNED','La empresa ya tiene una suscripción.',409);}
+ if(current){if(isTrialContract(current))return getSubscriptionSummary(client,tenantId,{now});fail('SUBSCRIPTION_ALREADY_ASSIGNED','La empresa ya tiene una suscripción.',409);}
  const used=countSubscriptionWorkers(await readWorkers(client,tenantId));
  const plan=await publishedPlan(client,'FREE');if(used>plan.workerLimit)fail('SUBSCRIPTION_WORKER_LIMIT','La dotación supera el cupo Free.',409,{used,limit:plan.workerLimit});
  const fingerprint=sha256(normalizeRut(tenant.rut));
@@ -383,14 +407,24 @@ export async function createSubscriptionRequest(client,{tenantId,userId,input,as
  if(!current){if(type==='UPGRADE')type='INITIAL';if(type!=='INITIAL')fail('SUBSCRIPTION_NO_CONTRACT','Primero solicita la activación de un plan.',409);}
  if(current&&type==='INITIAL')fail('SUBSCRIPTION_ALREADY_ASSIGNED','La empresa ya tiene una suscripción.');
  const planCode=input.planCode||current?.plan_code;
- if(planCode==='FREE')fail('SUBSCRIPTION_FREE_INITIAL_ONLY','Free se activa sólo una vez en el alta válida de la empresa.',400);
- const plan=await publishedPlan(client,planCode,input.versionId);
+ const paidSemilla=planCode==='FREE'&&type==='RENEWAL'&&current?.plan_code==='FREE';
+ if(planCode==='FREE'&&!paidSemilla)fail('SUBSCRIPTION_FREE_INITIAL_ONLY','El período gratuito se activa una sola vez.',400);
+ let plan=await publishedPlan(client,planCode,input.versionId);
+ if(paidSemilla){
+  if(!isUfPrice(plan.postTrialPriceUfCents)||plan.postTrialPriceUfCents<1)fail('SUBSCRIPTION_PAID_TRIAL_OFFER_UNAVAILABLE','La continuidad pagada aún no está configurada.',409);
+  plan={...plan,isFree:false,period:'monthly',pricingBasis:'UF',currency:'UF',monthlyPrice:null,netPrice:null,monthlyPriceUfCents:plan.postTrialPriceUfCents,trialMonths:0,graceDays:30};
+ }
  const packagesInput=input.packages??(current?.plan_code===planCode?current.snapshot.packages.map(p=>({code:p.code,quantity:p.quantity})):[]);
  const catalogue=await getSubscriptionCatalog(client);
- const offer={...proposal(plan,resolvePackageComposition(plan,packagesInput,catalogue.packages)),company:{id:tenant.id,name:tenant.company_name,rut:tenant.rut}};
+ const offer={...proposal(plan,resolvePackageComposition(plan,packagesInput,catalogue.packages)),...(paidSemilla?{commercialPhase:'PAID'}:{}),company:{id:tenant.id,name:tenant.company_name,rut:tenant.rut}};
  const workersAtRequest=countSubscriptionWorkers(await readWorkers(client,tenantId));
  if(current){
   const before=current.snapshot.totalCapacity;
+  if(type==='RENEWAL'){
+   const composition=items=>(items||[]).map(p=>({code:p.code,quantity:Number(p.quantity),workersQuantity:Number(p.workersQuantity)})).sort((a,b)=>a.code.localeCompare(b.code));
+   if(JSON.stringify(composition(current.snapshot.packages))!==JSON.stringify(composition(offer.packages)))
+    fail('SUBSCRIPTION_RENEWAL_PACKAGE_CHANGE','La renovación debe conservar los paquetes contratados. Solicita una modificación explícita para revisarla.',409);
+  }
   if(type==='UPGRADE'&&SUBSCRIPTION_PLAN_CODES.indexOf(plan.code)<=SUBSCRIPTION_PLAN_CODES.indexOf(current.plan_code))fail('SUBSCRIPTION_CHANGE_DIRECTION','Selecciona un plan superior.',400);
   if(type==='UPGRADE'){
    const currentPolicy=catalogue.plans.find(p=>p.code===current.plan_code)||current.snapshot.plan;
@@ -451,6 +485,15 @@ async function validateDocuments(client,tenantId,documents,now=new Date()) {
 function validateQuotedMonthlyPrice(request,documents) {
  const quoted=documents?.quote?.netAmount;
  const proposed=request?.proposal?.monthlyNetPrice;
+ if(request?.proposal?.pricingBasis==='UF'){
+  try{
+   const value=assertManualClpQuote(request.proposal,documents?.quote);
+   if(['SCHEDULED','EXECUTION_FAILED'].includes(request.status)&&documents.quote.scheduledNetAmount!==value)
+    fail('SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH','La cotización en CLP cambió después de la programación.',409);
+   return value;
+  }
+  catch(error){if(error.code)throw error;fail('SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED','Registra el monto mensual neto en CLP de la cotización manual para revisión.',409)}
+ }
  if(!Number.isSafeInteger(quoted)||quoted<0||!Number.isSafeInteger(proposed)||proposed<0)
   fail('SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED','Registra en la cotización aceptada el monto mensual neto del plan y sus bolsas.',409);
  if(quoted!==proposed)
@@ -474,7 +517,8 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  const used=countSubscriptionWorkers(await readWorkers(client,tenantId));
  if(used>request.proposal.totalCapacity)fail('SUBSCRIPTION_DOWNGRADE_CAPACITY',`La dotación actual (${used}) supera la capacidad acordada (${request.proposal.totalCapacity}).`,409,{used,limit:request.proposal.totalCapacity});
  const start=new Date(request.effective_at);
- const contract=await createContract(client,{tenantId,userId:userId||request.approved_by,offer:request.proposal,start,now,
+ const offer=request.proposal.pricingBasis==='UF'?{...request.proposal,monthlyNetPrice:request.documents.quote.netAmount,currency:'CLP',commercialCurrency:'UF',conversionMethod:'MANUAL_QUOTE_UNVERIFIED'}:request.proposal;
+ const contract=await createContract(client,{tenantId,userId:userId||request.approved_by,offer,start,now,
   anchorDay:request.type==='RENEWAL'?current?.anchor_day:undefined});
  if(activatesPendingInitial){
   const activated=(await client.query("UPDATE tenants SET status='active',updated_at=now() WHERE id=$1 AND status='pending' RETURNING id,status",[tenantId])).rows[0];
@@ -512,6 +556,7 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  if(action==='schedule'){
   await validateDocuments(client,tenantId,documents,now);
   validateQuotedMonthlyPrice(request,documents);
+  if(request.proposal?.pricingBasis==='UF')documents={...documents,quote:{...documents.quote,scheduledNetAmount:documents.quote.netAmount}};
   if(!validDate(input.effectiveAt))fail('SUBSCRIPTION_EFFECTIVE_DATE','Indica la fecha efectiva acordada.',400);
   effective=new Date(input.effectiveAt);
   const current=await currentContract(client,tenantId);
@@ -556,16 +601,33 @@ export async function withSubscriptionAdmin(fn,tenantId=null) {
  catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
 
-export async function saveSubscriptionCatalogVersion(client,{input,userId,auditTenantId}) {
+export async function saveSubscriptionCatalogVersion(client,{input,userId,auditTenantId,allowAtomic=false}) {
  const isPlan=input.kind==='plan',table=isPlan?'subscription_plan_versions':input.kind==='package'?'subscription_package_versions':null;
  if(!table)fail('SUBSCRIPTION_CATALOG_KIND','Indica plan o paquete.',400);
  const codes=isPlan?SUBSCRIPTION_PLAN_CODES:SUBSCRIPTION_PACKAGE_CODES;if(!codes.includes(input.code))fail('SUBSCRIPTION_CATALOG_CODE','El código de catálogo no es válido.',400);
+ // Serialize batch publication and individual edits under the same lock.
+ await client.query("SELECT pg_advisory_xact_lock(hashtextextended('subscription:catalog:global',0))");
  // Serialize publication per catalog code. Published commercial values are never edited.
  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${table}:${input.code}`]);
  const previous=(await client.query(`SELECT * FROM ${table} WHERE code=$1 ORDER BY version DESC LIMIT 1`,[input.code])).rows[0];
- const price=input.monthlyPrice??previous?.monthly_price,tax=input.taxRate??previous?.tax_rate??.19;
- if(!integer(price,isPlan&&input.code==='FREE'?0:1,1000000000)||!Number.isFinite(Number(tax))||Number(tax)<0||Number(tax)>1)fail('SUBSCRIPTION_PRICE_INVALID','El precio o impuesto no es válido.',400);
+ const basis=input.pricingBasis??previous?.pricing_basis??'CLP';
+ const ufCents=input.monthlyPriceUfCents??previous?.monthly_price_uf_cents??null;
+ const postTrialCents=input.postTrialPriceUfCents??previous?.post_trial_price_uf_cents??null;
+ const price=basis==='UF'?null:input.monthlyPrice??previous?.monthly_price,tax=input.taxRate??previous?.tax_rate??.19;
+ if(!['CLP','UF'].includes(basis)||(basis==='UF'&&(!isUfPrice(Number(ufCents))||Number(ufCents)<1||input.code==='FREE'))||(basis==='CLP'&&!integer(price,isPlan&&input.code==='FREE'?0:1,1000000000))||!Number.isFinite(Number(tax))||Number(tax)<0||Number(tax)>1)fail('SUBSCRIPTION_PRICE_INVALID','El precio o impuesto no es válido.',400);
+ if(postTrialCents!==null&&(!isPlan||input.code!=='FREE'||!isUfPrice(Number(postTrialCents))||Number(postTrialCents)<1))fail('SUBSCRIPTION_PRICE_INVALID','El precio posterior a la prueba no es válido.',400);
  const state=input.action==='publish'?'PUBLISHED':input.action==='draft'?'DRAFT':null;if(!state)fail('SUBSCRIPTION_CATALOG_ACTION','Indica guardar borrador o publicar.',400);
+ if(state==='PUBLISHED'&&!allowAtomic){
+  const modern=(await client.query(`SELECT EXISTS(
+   SELECT 1 FROM subscription_plan_versions WHERE state='PUBLISHED' AND active AND (pricing_basis='UF' OR post_trial_price_uf_cents IS NOT NULL)
+   UNION ALL SELECT 1 FROM subscription_package_versions WHERE state='PUBLISHED' AND active AND pricing_basis='UF'
+  ) AS present`)).rows[0].present;
+  const current=(await client.query(`SELECT pricing_basis,${isPlan?'post_trial_price_uf_cents':'NULL AS post_trial_price_uf_cents'} FROM ${table} WHERE code=$1 AND state='PUBLISHED' AND active`,[input.code])).rows[0];
+  const staysModern=modern&&current&&(input.code==='FREE'
+   ? basis==='CLP'&&current.post_trial_price_uf_cents!=null&&postTrialCents!==null
+   : basis==='UF'&&current.pricing_basis==='UF');
+  if((basis==='UF'||postTrialCents!==null||modern)&&!staysModern)fail('SUBSCRIPTION_CATALOG_BATCH_REQUIRED','La transición a ofertas en UF debe publicarse como catálogo completo.',409);
+ }
  if(input.versionId&&input.versionId!==previous?.id)fail('SUBSCRIPTION_CATALOG_STALE','El catálogo cambió. Recarga antes de publicar.');
  const name=text(input.name??previous?.name);if(!name||name.length>100)fail('SUBSCRIPTION_CATALOG_NAME','Indica un nombre válido.',400);
  const active=input.active??previous?.active??true,displayOrder=Number(input.displayOrder??previous?.display_order??(isPlan?SUBSCRIPTION_PLAN_CODES.indexOf(input.code)+1:SUBSCRIPTION_PACKAGE_CODES.indexOf(input.code)+1));
@@ -583,8 +645,8 @@ export async function saveSubscriptionCatalogVersion(client,{input,userId,auditT
   if(!integer(graceDays,0,365)||!integer(warning,0,99)||!integer(critical,1,99)||warning>=critical)fail('SUBSCRIPTION_POLICY_INVALID','Revisa los días de gracia y umbrales de capacidad.',400);
   if(input.code==='FREE'&&Number(price)!==0)fail('SUBSCRIPTION_FREE_PRICE','Free debe conservar el precio cero.',400);
   if(state==='PUBLISHED')await client.query(`UPDATE ${table} SET state='RETIRED' WHERE code=$1 AND state='PUBLISHED'`,[input.code]);
-  const result=planView((await client.query(`INSERT INTO subscription_plan_versions(code,version,name,monthly_price,tax_rate,worker_limit,trial_months,state,public_visible,recommended,display_order,description,created_by,published_at,grace_days,warning_percent,critical_percent,allowed_upgrade_targets,active,public_features,cta_text,features,price_visibility)
-   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $8='PUBLISHED' THEN now() END,$14,$15,$16,$17,$18,$19::jsonb,$20,$21::jsonb,$22) RETURNING *`,[input.code,(previous?.version||0)+1,name,price,tax,limit,trialMonths,state,input.publicVisible??previous?.public_visible??true,input.recommended??previous?.recommended??false,displayOrder,description,userId,graceDays,warning,critical,allowed,active,JSON.stringify(publicFeatures.map(text)),ctaText,JSON.stringify(previous?.features??{allCore:true,separateServices:['libroObra','oportunidades']}),priceVisibility])).rows[0]);
+  const result=planView((await client.query(`INSERT INTO subscription_plan_versions(code,version,name,monthly_price,tax_rate,worker_limit,trial_months,state,public_visible,recommended,display_order,description,created_by,published_at,grace_days,warning_percent,critical_percent,allowed_upgrade_targets,active,public_features,cta_text,features,price_visibility,pricing_basis,monthly_price_uf_cents,post_trial_price_uf_cents)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $8='PUBLISHED' THEN now() END,$14,$15,$16,$17,$18,$19::jsonb,$20,$21::jsonb,$22,$23,$24,$25) RETURNING *`,[input.code,(previous?.version||0)+1,name,price,tax,limit,trialMonths,state,input.publicVisible??previous?.public_visible??true,input.recommended??previous?.recommended??false,displayOrder,description,userId,graceDays,warning,critical,allowed,active,JSON.stringify(publicFeatures.map(text)),ctaText,JSON.stringify(previous?.features??{allCore:true,separateServices:['libroObra','oportunidades']}),priceVisibility,basis,basis==='UF'?Number(ufCents):null,postTrialCents===null?null:Number(postTrialCents)])).rows[0]);
   if(auditTenantId)await appendAudit(client,{tenantId:auditTenantId,userId,entityType:'subscription_catalog',entityId:result.versionId,action:`subscription.catalog.${input.action}`,oldValue:previous?planView(previous):null,newValue:result});
   return result;
  }
@@ -593,8 +655,48 @@ export async function saveSubscriptionCatalogVersion(client,{input,userId,auditT
  const repeatable=input.repeatable??previous?.repeatable??false,stackable=input.stackable??previous?.stackable??true,max=Number(input.maxQuantity??(repeatable?(previous?.max_quantity||1):1));
  if(typeof repeatable!=='boolean'||typeof stackable!=='boolean'||!integer(max,1,1000)||!repeatable&&max!==1)fail('SUBSCRIPTION_PACKAGE_QUANTITY','Revisa repetición y cantidad máxima.',400);
  if(state==='PUBLISHED')await client.query(`UPDATE ${table} SET state='RETIRED' WHERE code=$1 AND state='PUBLISHED'`,[input.code]);
- const result=packageView((await client.query(`INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price,tax_rate,stackable,repeatable,max_quantity,state,display_order,created_by,published_at,active,price_visibility)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $10='PUBLISHED' THEN now() END,$13,$14) RETURNING *`,[input.code,(previous?.version||0)+1,name,workers,price,tax,stackable,repeatable,max,state,displayOrder,userId,active,priceVisibility])).rows[0]);
+ const result=packageView((await client.query(`INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price,tax_rate,stackable,repeatable,max_quantity,state,display_order,created_by,published_at,active,price_visibility,pricing_basis,monthly_price_uf_cents)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $10='PUBLISHED' THEN now() END,$13,$14,$15,$16) RETURNING *`,[input.code,(previous?.version||0)+1,name,workers,price,tax,stackable,repeatable,max,state,displayOrder,userId,active,priceVisibility,basis,basis==='UF'?Number(ufCents):null])).rows[0]);
  if(auditTenantId)await appendAudit(client,{tenantId:auditTenantId,userId,entityType:'subscription_catalog',entityId:result.versionId,action:`subscription.catalog.${input.action}`,oldValue:previous?packageView(previous):null,newValue:result});
  return result;
+}
+
+// Publish one internally consistent, fully reviewed catalogue as one database
+// transaction. Call only from withSubscriptionAdmin and require catalog.manage.
+export async function publishSubscriptionCatalogBatch(client,{entries,retireLegacyPackageVersionId,userId,auditTenantId}) {
+ const plans=['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY'];
+ const packages=['EXTRA_100','EXTRA_200','EXTRA_400','EXTRA_800','EXTRA_1600'];
+ if(!Array.isArray(entries)||entries.length!==10||!retireLegacyPackageVersionId)fail('SUBSCRIPTION_CATALOG_BATCH_INVALID','Prepara los cinco planes y las cinco bolsas para publicar.',400);
+ const ids=new Set(),keys=new Set(),required=new Set([...plans.map(c=>'plan:'+c),...packages.map(c=>'package:'+c)]);
+ for(const item of entries){const k=item?.kind+':'+item?.code;if(!required.has(k)||keys.has(k)||!item.versionId||ids.has(item.versionId))fail('SUBSCRIPTION_CATALOG_BATCH_INVALID','Revisa los borradores seleccionados.',400);keys.add(k);ids.add(item.versionId)}
+ if(keys.size!==required.size||ids.has(retireLegacyPackageVersionId))fail('SUBSCRIPTION_CATALOG_BATCH_INVALID','Revisa los borradores seleccionados.',400);
+ await client.query("SELECT pg_advisory_xact_lock(hashtextextended('subscription:catalog:global',0))");
+ const drafts=[];
+ for(const item of entries){
+  const table=item.kind==='plan'?'subscription_plan_versions':'subscription_package_versions';
+  const row=(await client.query(`SELECT * FROM ${table} WHERE code=$1 ORDER BY version DESC LIMIT 1`,[item.code])).rows[0];
+  if(!row||row.id!==item.versionId||row.state!=='DRAFT')fail('SUBSCRIPTION_CATALOG_STALE','Uno de los borradores cambió. Actualiza el catálogo.',409);
+  const previous=(await client.query(`SELECT * FROM ${table} WHERE code=$1 AND state='PUBLISHED' AND active`,[item.code])).rows[0];
+  if(item.kind==='plan'&&!previous)fail('SUBSCRIPTION_CATALOG_BATCH_INVALID','No existe un plan vigente para conservar sus reglas.',409);
+  if(previous){
+   const common=['tax_rate','active'];
+   const fields=item.kind==='plan'
+    ? [...common,'worker_limit','grace_days','warning_percent','critical_percent','allowed_upgrade_targets','features','public_visible','recommended','display_order','description','public_features','cta_text']
+    : [...common,'workers_quantity','repeatable','stackable','max_quantity','display_order'];
+   const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+   if(fields.some(key=>!same(row[key],previous[key])))fail('SUBSCRIPTION_CATALOG_POLICY_CHANGED','El lote no puede alterar las reglas vigentes del catálogo.',409);
+  }
+  drafts.push({item,row});
+ }
+ const legacy=(await client.query("SELECT * FROM subscription_package_versions WHERE code='EXTRA_500' ORDER BY version DESC LIMIT 1")).rows[0];
+ if(!legacy||legacy.id!==retireLegacyPackageVersionId||legacy.state!=='PUBLISHED')fail('SUBSCRIPTION_CATALOG_STALE','La bolsa histórica cambió. Actualiza el catálogo.',409);
+ const candidate={plans:drafts.filter(x=>x.item.kind==='plan').map(x=>planView({...x.row,state:'PUBLISHED'})),packages:drafts.filter(x=>x.item.kind==='package').map(x=>packageView({...x.row,state:'PUBLISHED'}))};
+ if(!publicCatalogReady(candidate,{enforceTransitionPolicy:true}))fail('SUBSCRIPTION_CATALOG_BATCH_INVALID','El catálogo aún no está completo o sus ofertas no son coherentes.',409);
+ const tax=candidate.plans[0].taxRate;
+ if([...candidate.plans,...candidate.packages].some(item=>item.taxRate!==tax))fail('SUBSCRIPTION_CATALOG_POLICY_CHANGED','Las ofertas deben conservar una política tributaria común.',409);
+ for(const {item} of drafts)await saveSubscriptionCatalogVersion(client,{input:{...item,action:'publish'},userId,auditTenantId,allowAtomic:true});
+ if(legacy.active!==false)await saveSubscriptionCatalogVersion(client,{input:{kind:'package',code:'EXTRA_500',versionId:legacy.id,active:false,action:'publish'},userId,auditTenantId,allowAtomic:true});
+ const current=await getSubscriptionCatalog(client);
+ if(!publicCatalogReady(current,{enforceTransitionPolicy:true}))fail('SUBSCRIPTION_CATALOG_BATCH_INVALID','No fue posible confirmar el catálogo completo.',409);
+ return current;
 }

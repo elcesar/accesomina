@@ -127,9 +127,9 @@ export default function AdministracionClientesPage() {
       initialPlan: paid ? { planCode: selectedPlan.code, versionId: selectedPlan.versionId, packages: selectedPackages } : { planCode: 'FREE' }
     }
     confirmation.ask({
-      title: paid ? 'Crear empresa pendiente de contratación' : 'Crear empresa Free',
-      description: paid ? 'Se creará la empresa con ' + selectedPlan.name + '. Quedará pendiente: no tendrá acceso ni recibirá invitación hasta que la contratación sea revisada, documentada, programada y ejecutada.' : 'Se creará la empresa con Free durante 6 meses. Al terminar se mostrará la credencial temporal sólo para que la entregues por un canal seguro.',
-      confirmLabel: paid ? 'Crear empresa pendiente' : 'Crear empresa Free',
+      title: paid ? 'Crear empresa pendiente de contratación' : `Crear empresa ${selectedPlan.name}`,
+      description: paid ? 'Se creará la empresa con ' + selectedPlan.name + '. Quedará pendiente: no tendrá acceso ni recibirá invitación hasta que la contratación sea revisada, documentada, programada y ejecutada.' : `Se creará la empresa con ${selectedPlan.name} durante ${selectedPlan.trialMonths || 6} meses gratis. Al finalizar el alta se mostrará la credencial temporal sólo para que la entregues por un canal seguro.`,
+      confirmLabel: paid ? 'Crear empresa pendiente' : `Crear empresa ${selectedPlan.name}`,
       onConfirm: async () => {
         setCreatingCompany(true); setNewCompanyError(''); setCreatedCompany(null); setMessage('')
         const payload = { ...preparedPayload, idempotencyKey: tenantCreationRequest.current || (tenantCreationRequest.current = tenantCreationRequestKey()) }
@@ -140,7 +140,7 @@ export default function AdministracionClientesPage() {
             setMessage(result.accessRecoveryRequired
               ? 'La empresa ya se había creado en un intento anterior. Por seguridad no se vuelve a mostrar la credencial temporal: usa Restablecer acceso si debes entregarle un nuevo acceso al administrador.'
               : 'La empresa ya se había creado en un intento anterior. Recuperamos su resultado sin duplicar la contratación inicial.')
-          } else setMessage(paid ? 'Empresa creada como pendiente. La contratación inicial quedó registrada para revisión comercial, cotización, documentos, programación y ejecución.' : 'Empresa Free creada y disponible para iniciar su configuración.')
+          } else setMessage(paid ? 'Empresa creada como pendiente. La contratación inicial quedó registrada para revisión comercial, cotización, documentos, programación y ejecución.' : `Empresa ${selectedPlan.name} creada y disponible para iniciar su configuración.`)
           await load({ preserveMessage: true })
         } catch (error) { setNewCompanyError(error.message || 'No fue posible crear la empresa. Ningún acceso ni contratación fue activado.') }
         finally { setCreatingCompany(false) }
@@ -259,7 +259,7 @@ export default function AdministracionClientesPage() {
     {message && <p className="nk-form-message" role="status">{message}</p>}
     {tenantLoadError && <p className="nk-field-error" role="alert">{tenantLoadError}</p>}
     <section className="nk-module-card nk-admin-clients-card" aria-labelledby="new-company-title">
-      <header className="nk-admin-clients-card-head"><div><h2 id="new-company-title">Crear empresa y seleccionar plan inicial</h2><p>Free queda disponible para configurar. Un plan pagado crea una contratación inicial pendiente: no habilita acceso ni envía una invitación hasta que Comercial y Operaciones la revisen, documenten, programen y ejecuten.</p></div></header>
+      <header className="nk-admin-clients-card-head"><div><h2 id="new-company-title">Crear empresa y seleccionar plan inicial</h2><p>El plan gratuito queda disponible para configurar. Un plan pagado crea una contratación inicial pendiente: no habilita acceso ni envía una invitación hasta que Comercial y Operaciones la revisen, documenten, programen y ejecuten.</p></div></header>
       <form className="nk-admin-control-form" onSubmit={createCompany}>
         <div className="nk-form-grid">
           <label><span>Razón social</span><input className="nk-input" value={newCompany.companyName} onChange={event => setNewCompanyValue('companyName', event.target.value)} autoComplete="organization" disabled={creatingCompany} required /></label>
@@ -269,7 +269,7 @@ export default function AdministracionClientesPage() {
           <label><span>Teléfono</span><input className="nk-input" value={newCompany.phone} onChange={event => setNewCompanyValue('phone', event.target.value)} autoComplete="tel" disabled={creatingCompany} required /></label>
           <label><span>Plan inicial</span><select className="nk-input" value={newCompany.planCode} onChange={event => setNewCompany(current => ({ ...current, planCode: event.target.value, packageQuantities: {} }))} disabled={creatingCompany || !selectablePlans.length} required>{selectablePlans.map(plan => <option key={plan.versionId} value={plan.code}>{plan.name} · {plan.code === 'FREE' ? '6 meses sin costo' : 'contratación comercial'}</option>)}</select></label>{selectedInitialPlan?.code === 'PUERTO_OCTAY' && selectablePackages.map(item => <label key={item.versionId}><span>{item.name} (opcional, máximo {item.maxQuantity})</span><input className="nk-input" type="number" min="0" max={item.maxQuantity} step="1" placeholder="0" value={newCompany.packageQuantities?.[item.code] ?? ''} onChange={event => setNewCompany(current => ({ ...current, packageQuantities: { ...current.packageQuantities, [item.code]: event.target.value } }))} disabled={creatingCompany} /></label>)}
         </div>
-        {selectedInitialPlan && <p className="nk-form-message" role="status">{selectedInitialPlan.code === 'FREE' ? 'Se aplicará Free desde el catálogo vigente. Podrás entregar las credenciales de configuración al finalizar.' : 'Se usará la versión vigente de ' + selectedInitialPlan.name + '. El servidor fijará precio, cupos y condiciones; este formulario no los puede modificar.'}</p>}
+        {selectedInitialPlan && <p className="nk-form-message" role="status">{selectedInitialPlan.code === 'FREE' ? `Se aplicará ${selectedInitialPlan.name} desde el catálogo vigente. Podrás entregar las credenciales de configuración al finalizar.` : 'Se usará la versión vigente de ' + selectedInitialPlan.name + '. El servidor fijará precio, cupos y condiciones; este formulario no los puede modificar.'}</p>}
         {newCompanyError && <p className="nk-field-error" role="alert">{newCompanyError}</p>}
         <footer className="nk-dialog-footer"><ActionButton className="nk-button nk-button-primary" type="submit" disabled={creatingCompany || !subscriptionCatalog || !selectablePlans.length} disabledReason={!subscriptionCatalog ? 'Espera a que cargue el catálogo vigente.' : 'Espera mientras se crea la empresa.'}>{creatingCompany ? 'Creando empresa…' : 'Crear empresa'}</ActionButton></footer>
       </form>
