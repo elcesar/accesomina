@@ -1,3 +1,5 @@
+import { publicAsset } from '../../../services/public-asset.js'
+
 const points = [
   ['Una fuente común', 'Tu equipo trabaja con información ordenada, conectada y disponible.'],
   ['Órdenes de servicio preparadas', 'Detecta vencimientos, faltantes y restricciones antes de iniciar el trabajo.'],
@@ -52,7 +54,7 @@ export default function HomeSection({ openDemo, openPreview, onNavigate }) {
           onClick={openPreview}
           aria-label="Ampliar vista del panel de control de Nexo Klar"
         >
-          <img src="/product-overview.svg" alt="Ilustración demostrativa del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas." />
+          <img src={publicAsset('/product-overview.svg')} alt="Ilustración demostrativa del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas." />
         </button>
 
         <div className="nk-card-grid nk-hero-product-notes" aria-label="Información del panel">

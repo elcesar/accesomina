@@ -3,8 +3,9 @@ import { ErrorPage } from '../ui/ErrorPage.jsx'
 import { IconLock } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
-import Sidebar from './Sidebar.jsx'
+import Sidebar, { portalTitleForPath } from './Sidebar.jsx'
 import Header from './Header.jsx'
+import ReadOnlySurface from './ReadOnlySurface.jsx'
 import { api } from '../../services/api.js'
 import { applyTenantBranding } from '../../services/theme.js'
 import { pageDomain } from '../../config/page-domains.js'
@@ -59,7 +60,7 @@ function ModuleOutlet() {
   }
   if (readOnly) return <>
     <p id="nk-read-only-notice" className="nk-read-only-notice" role="status">Modo de solo lectura: puedes consultar la información disponible, pero no crear, modificar, importar ni eliminar registros.</p>
-    <fieldset className="nk-read-only-surface" disabled aria-describedby="nk-read-only-notice"><Outlet /></fieldset>
+    <ReadOnlySurface><Outlet /></ReadOnlySurface>
   </>
   return <Outlet />
 }
@@ -73,6 +74,11 @@ function AppLayoutContent() {
   const [branding, setBranding] = useState({})
   const [modules, setModules] = useState({})
   const [loadingModules, setLoadingModules] = useState(true)
+
+  useEffect(() => {
+    const title = portalTitleForPath(pathname)
+    if (title) document.title = `Nexo Klar · ${title}`
+  }, [pathname])
 
   useEffect(() => {
     let active = true

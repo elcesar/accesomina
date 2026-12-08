@@ -31,6 +31,40 @@ test('la auditoría cubre los módulos declarados por el router', () => {
   expect(unique).toContain('/app/configuracion')
 })
 
+for (const width of [390, 1440]) {
+  test(`R04: contenido con registros conserva mínimo 13px · ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/api/state', route => route.fulfill({ json: {
+      state: {
+        clientes: [{ id: 'client-qa', nombre: 'Cliente QA' }],
+        contratos: [{ id: 'contract-qa', nombre: 'Contrato QA', minaId: 'client-qa', fechaInicio: '2026-01-01', fechaTermino: '2027-09-30', estado: 'vigente' }],
+        empresa: { nombre: 'Empresa QA' },
+      },
+      moduleVersions: {},
+    } }))
+
+    const check = async locator => {
+      await expect(locator).toBeVisible()
+      const size = await locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize))
+      expect(size).toBeGreaterThanOrEqual(13)
+      expect(Number.isInteger(size)).toBe(true)
+    }
+
+    await page.goto('/app/clientes')
+    await check(page.getByText('Sin organización relacionada'))
+    await page.goto('/app/contratos')
+    await check(page.getByText('Hasta 30/09/2027'))
+    await page.goto('/app/habilitacion-cliente')
+    const row = page.locator('.nk-clientreq-table tbody tr').first()
+    await check(row.locator('.nk-clientreq-status'))
+    await check(row.locator('.nk-clientreq-stack input').first())
+    await check(row.locator('.nk-clientreq-stack input[type=date]'))
+    await check(row.locator('.nk-clientreq-note'))
+    await check(row.getByRole('button', { name: 'Cargar' }))
+    await check(row.getByRole('button', { name: 'Link' }))
+  })
+}
+
 // Evalúa tipografía COMPUTADA, incluso cuando CSS usa rem, em, calc o herencia.
 // Solo nodos visibles con texto propio y controles textuales; SVG/íconos no aplican.
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
