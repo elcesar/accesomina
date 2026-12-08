@@ -17,13 +17,16 @@ import {
 import { api } from '../services/api.js'
 import { operationalStatus, workerOperationalAssignments, workerSegment } from '../services/worker-segments.js'
 import { workerComplianceSummary } from '../services/worker-document-status.js'
+import { helmetCompliance, helmetComplianceBadgeClass, helmetComplianceContribution } from '../services/helmet-compliance.js'
 import { matchesWorkerSearch, workerClientIds, workerListCsv } from '../services/worker-list.js'
 import { StatusBadge } from '../components/ui/StatusBadge.jsx'
 import { workerSpecialtyLabel } from '../config/worker-catalogs.js'
 import '../styles/trabajadores.css'
 
-function acreditacionPct(persona) {
-  return workerComplianceSummary(persona).percentage
+function acreditacionPct(persona,state={}) {
+  const documents=workerComplianceSummary(persona)
+  const helmetPart=helmetComplianceContribution(helmetCompliance(persona,state))
+  return documents.total+helmetPart.required ? Math.round((documents.fulfilled+helmetPart.completed)/(documents.total+helmetPart.required)*100) : 0
 }
 
 function nextExpiry(persona) {
@@ -88,12 +91,12 @@ function LinkTypeBadge({ segment }) {
   return <span className={`nk-badge ${className}`}>{label}</span>
 }
 
-function ProgressBar({ pct, expiry }) {
+function ProgressBar({ pct, expiry, helmet }) {
   const stateClass = pct >= 85 ? 'is-ok' : pct >= 60 ? 'is-warn' : 'is-error'
 
   return (
     <div className="nk-people-compliance">
-      <div className="nk-people-progress" aria-label={`${pct}% de cumplimiento documental`}>
+      <div className="nk-people-progress" aria-label={`${pct}% de cumplimiento documental y de casco aplicable`}>
         <div className="nk-people-progress-track" aria-hidden="true">
           <div
             className={`nk-people-progress-bar ${stateClass}`}
@@ -102,6 +105,7 @@ function ProgressBar({ pct, expiry }) {
         </div>
         <span className={`nk-people-progress-value ${stateClass}`}>{pct}%</span>
       </div>
+      {helmet && <span className={`nk-badge ${helmetComplianceBadgeClass(helmet)}`} title={helmet.detail}>{helmet.label}</span>}
       <div className="nk-people-expiry">
         {expiry ? `Próx. vence: ${formatShortDate(expiry)}` : 'Sin vencimientos próximos'}
       </div>
@@ -251,8 +255,8 @@ export default function TrabajadoresPage() {
         valueB = operationalStatus(b, asignaciones, restrictions, proyectos)
       }
       if (sortCol === 'acreditacion') {
-        valueA = acreditacionPct(a)
-        valueB = acreditacionPct(b)
+        valueA = acreditacionPct(a, state)
+        valueB = acreditacionPct(b, state)
       }
       if (valueA < valueB) return sortAsc ? -1 : 1
       if (valueA > valueB) return sortAsc ? 1 : -1
@@ -301,7 +305,7 @@ export default function TrabajadoresPage() {
         tipo: typeLabels[workerSegment(persona, asignaciones, proyectos, restrictions)],
         clientes: context.clients.join(' / '), ordenes: context.projects.join(' / '),
         disponibilidad: availabilityLabels[operationalStatus(persona, asignaciones, restrictions, proyectos)],
-        cumplimiento: `${acreditacionPct(persona)}%`,
+        cumplimiento: `${acreditacionPct(persona, state)}%`,
       }
     })
     const url = URL.createObjectURL(new Blob([workerListCsv(records)], { type: 'text/csv;charset=utf-8' }))
@@ -496,7 +500,8 @@ export default function TrabajadoresPage() {
                 </tr>
               ) : filtered.map(persona => {
                 const segment = workerSegment(persona, asignaciones, proyectos, restrictions)
-                const pct = acreditacionPct(persona)
+                const pct = acreditacionPct(persona, state)
+                const helmet = helmetCompliance(persona,state)
                 const expiry = nextExpiry(persona)
                 const context = getContext(persona)
                 const primaryClient = context.clients[0]
@@ -526,7 +531,7 @@ export default function TrabajadoresPage() {
                       {primaryProject && <div className="nk-people-muted">{primaryProject}{extraContext > 0 ? ` · +${extraContext} más` : ''}</div>}
                     </td>
                     <td><AvailabilityBadge value={operationalStatus(persona, asignaciones, restrictions, proyectos)} blocked={segment === 'bloqueados'} /></td>
-                    <td><ProgressBar pct={pct} expiry={expiry} /></td>
+                    <td><ProgressBar pct={pct} expiry={expiry} helmet={helmet} /></td>
                     <td onClick={event => event.stopPropagation()}>
                       <button className="nk-button nk-button-quiet" type="button" onClick={() => navigate(`/app/trabajadores/${persona.id}`)}>Ficha</button>
                     </td>
