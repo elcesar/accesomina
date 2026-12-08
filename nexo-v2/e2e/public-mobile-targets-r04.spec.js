@@ -31,6 +31,8 @@ for (const width of [375, 390, 480]) {
 
     await page.goto('/contacto')
     await minimumTarget(page.locator('#contacto').getByRole('link', { name: 'Escribir a contacto@nexoklar.com' }), 'Contacto - correo')
+    await minimumTarget(page.locator('#contacto').getByRole('link', { name: '+56 9 7649 0489' }), 'Contacto - teléfono')
+    await minimumTarget(page.locator('#contacto').getByRole('link', { name: 'Contactar por WhatsApp al +56 9 7649 0489' }), 'Contacto - WhatsApp')
 
     await page.goto('/crear-empresa')
     for (const id of ['companyName', 'rut', 'phone', 'adminName', 'email', 'emailConfirmation', 'password', 'inviteCode']) {
