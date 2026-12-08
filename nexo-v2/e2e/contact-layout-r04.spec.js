@@ -9,7 +9,7 @@ for (const width of [320, 375, 390, 768, 1440, 1920]) {
     const contact = page.getByRole('link', { name: 'Escribir a contacto@nexoklar.com', exact: true })
     await expect(contact).toBeVisible()
     await expect(contact).toHaveAttribute('href', 'mailto:contacto@nexoklar.com')
-    const phone = page.getByRole('link', { name: '+56 9 7649 0489' })
+    const phone = page.getByRole('link', { name: '+56 9 7649 0489', exact: true })
     await expect(phone).toBeVisible()
     await expect(phone).toHaveAttribute('href', 'tel:+56976490489')
     const whatsapp = page.getByRole('link', { name: 'Contactar por WhatsApp al +56 9 7649 0489' })
