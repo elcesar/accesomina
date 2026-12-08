@@ -9,7 +9,7 @@ export default function ContactSection() {
             Cuéntanos cómo administras hoy personas, documentos, recursos y cumplimiento. Revisaremos contigo qué módulos necesita tu empresa para comenzar.
           </p>
           <p className="nk-lead">Correo comercial: <a href="mailto:contacto@nexoklar.com">contacto@nexoklar.com</a></p>
-          <p className="nk-lead">Teléfono comercial: <a href="tel:+56976490489">+56 9 7649 0489</a></p>
+          <p className="nk-lead">Teléfono comercial: <a className="nk-contact-phone-link" href="tel:+56976490489">+56 9 7649 0489</a></p>
           <p>Escríbenos desde tu aplicación de correo para conversar con nuestro equipo. Si no se abre, puedes copiar la dirección de contacto.</p>
           <div className="nk-actions">
             <a className="nk-button nk-button-primary" href="mailto:contacto@nexoklar.com">
