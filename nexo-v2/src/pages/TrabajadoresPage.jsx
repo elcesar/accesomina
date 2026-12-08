@@ -17,16 +17,14 @@ import {
 import { api } from '../services/api.js'
 import { operationalStatus, workerOperationalAssignments, workerSegment } from '../services/worker-segments.js'
 import { workerComplianceSummary } from '../services/worker-document-status.js'
-import { helmetCompliance, helmetComplianceBadgeClass, helmetComplianceContribution } from '../services/helmet-compliance.js'
+import { helmetCompliance, helmetComplianceBadgeClass } from '../services/helmet-compliance.js'
 import { matchesWorkerSearch, workerClientIds, workerListCsv } from '../services/worker-list.js'
 import { StatusBadge } from '../components/ui/StatusBadge.jsx'
 import { workerSpecialtyLabel } from '../config/worker-catalogs.js'
 import '../styles/trabajadores.css'
 
-function acreditacionPct(persona,state={}) {
-  const documents=workerComplianceSummary(persona)
-  const helmetPart=helmetComplianceContribution(helmetCompliance(persona,state))
-  return documents.total+helmetPart.required ? Math.round((documents.fulfilled+helmetPart.completed)/(documents.total+helmetPart.required)*100) : 0
+function acreditacionPct(persona) {
+  return workerComplianceSummary(persona).percentage
 }
 
 function nextExpiry(persona) {
@@ -96,7 +94,7 @@ function ProgressBar({ pct, expiry, helmet }) {
 
   return (
     <div className="nk-people-compliance">
-      <div className="nk-people-progress" aria-label={`${pct}% de cumplimiento documental y de casco aplicable`}>
+      <div className="nk-people-progress" aria-label={`${pct}% de cumplimiento documental`}>
         <div className="nk-people-progress-track" aria-hidden="true">
           <div
             className={`nk-people-progress-bar ${stateClass}`}
