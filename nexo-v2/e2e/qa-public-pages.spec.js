@@ -108,18 +108,34 @@ test('invalid registration reports all fields and makes invitation errors action
   await page.getByRole('button', { name: 'Mostrar código de invitación' }).click()
   await expect(page.locator('#registration-inviteCode')).toHaveAttribute('type', 'text')
 })
-for (const width of [390, 768, 1440]) {
-  test(`demo field alignment and validation at ${width}px`, async ({ page }) => {
+for (const width of [375, 390, 768, 1440]) {
+  test(`el contacto abre el correo y permanece separado del registro a ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 975 })
-    await page.goto('/')
-    await page.getByRole('button', { name: 'Solicitar demostración', exact: true }).click()
-    const email = page.locator('#demo-correo')
-    const phone = page.getByRole('textbox', { name: 'Teléfono', exact: true })
-    const boxes = await Promise.all([email.boundingBox(), phone.boundingBox()])
-    if (width >= 768) expect(Math.abs(boxes[0].y - boxes[1].y)).toBeLessThan(2)
-    await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width)
-    await page.getByRole('button', { name: 'Enviar solicitud' }).click()
-    await expect(email).toHaveAttribute('aria-invalid', 'true')
+    for (const route of ['/', '/contacto']) {
+      await page.goto(route)
+      const contact = page.getByRole('link', { name: 'Escribir a contacto@nexoklar.com', exact: true })
+      await expect(contact).toHaveAttribute('href', 'mailto:contacto@nexoklar.com')
+      await expect(page.getByText('Solicitar demostración', { exact: true })).toHaveCount(0)
+      if (route === '/contacto') {
+        await expect(page.locator('main')).toContainText('contacto@nexoklar.com')
+        await expect(page.locator('main')).not.toContainText('Crear empresa')
+        await expect(page.locator('main form')).toHaveCount(0)
+      }
+      await expect(page.locator('body')).toHaveJSProperty('scrollWidth', width)
+      const mutatingRequests = []
+      const recordRequest = request => {
+        if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/')) mutatingRequests.push(request.url())
+      }
+      page.on('request', recordRequest)
+      // Prevent launching an external application while exercising the actual link.
+      await page.evaluate(() => document.addEventListener('click', event => {
+        if (event.target.closest('a[href^="mailto:"]')) event.preventDefault()
+      }, { capture: true, once: true }))
+      await contact.click()
+      expect(mutatingRequests).toEqual([])
+      await expect(page).toHaveURL(new RegExp(`${route === '/' ? '/$' : '/contacto$'}`))
+      page.off('request', recordRequest)
+    }
   })
 }
 
