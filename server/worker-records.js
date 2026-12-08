@@ -25,9 +25,23 @@ export function patchWorkerProfile(workers,id,patch,revision,stateContext={}){
  const next={...current,...sanitizeJson({trabajadores:[patch]}).trabajadores[0]}
  // Documents and operational assignments have separate endpoints and are immutable here.
  // Preserve client and assignment scope when resolving helmet policies.
- const profile={...next,workerItems:[]},previous={...current,workerItems:[]}
+ const validMines=new Set((Array.isArray(stateContext.minas)?stateContext.minas:[]).map(row=>String(row?.id||'')))
+ const scopedMines=worker=>(Array.isArray(worker.mineras)?worker.mineras:[]).filter(mine=>validMines.has(String(mine)))
+ const profile={...next,mineras:scopedMines(next),workerItems:[]},previous={...current,mineras:scopedMines(current),workerItems:[]}
+ // Validate the edited record in its trusted helmet-policy scope without pulling
+ // unrelated workers/assignments into this profile-only transaction.
+ const scopedAssignments=(Array.isArray(stateContext.asignaciones)?stateContext.asignaciones:[])
+  .filter(row=>String(row?.trabId||row?.workerId||'')===id)
+ const scope={
+  minas:Array.isArray(stateContext.minas)?stateContext.minas:[],
+  contratos:Array.isArray(stateContext.contratos)?stateContext.contratos:[],
+  mantenciones:Array.isArray(stateContext.mantenciones)?stateContext.mantenciones:[],
+  asignaciones:scopedAssignments,
+  helmetColors:stateContext.helmetColors,
+  helmetPolicies:stateContext.helmetPolicies,
+ }
  try{
-  const clean=validateTenantState({ ...stateContext, trabajadores:[profile] },{previousState:{ ...stateContext, trabajadores:[previous] }}).trabajadores[0]
+  const clean=validateTenantState({ ...scope, trabajadores:[profile] },{previousState:{ ...scope, trabajadores:[previous] }}).trabajadores[0]
   for(const key of WORKER_PROFILE_FIELDS)if(key!=='mineras'&&Object.hasOwn(clean,key))next[key]=clean[key]
  }catch(error){error.field={INCOMPLETE_WORKER:'nombre',INVALID_WORKER_RUT:'rut',INVALID_WORKER_EMAIL:'email',INVALID_WORKER_PHONE:'tel',INVALID_WORKER_BIRTH_DATE:'nacimiento',WORKER_UNDERAGE:'nacimiento'}[error.code];throw error}
  if(workers.some((worker,i)=>i!==index&&normalizeRut(worker.rut)===normalizeRut(next.rut)))conflict('Ya existe una persona registrada con ese RUT.','DUPLICATE_WORKER_RUT',409,'rut')

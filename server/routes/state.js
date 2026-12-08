@@ -126,7 +126,9 @@ stateRouter.get('/', async (req, res) => {
     rows=rows.filter(row=>['minas','contratos','mantenciones'].includes(row.module_key)||(req.subscriptionServicesOnly.includes('oportunidades')&&opportunityKeys.includes(row.module_key)));
     rows=rows.map(row=>['minas','contratos','mantenciones'].includes(row.module_key)?{...row,data:(Array.isArray(row.data)?row.data:[]).map(({id,nombre,numero,minaId,contratoId})=>({id,nombre,numero,minaId,contratoId}))}:row);
   }
-  const state=normalizeTenantState(rowsToState(rows));
+  const normalizedState=normalizeTenantState(rowsToState(rows));
+  const allowedKeys=new Set(rows.map(row=>row.module_key));
+  const state=requested||req.subscriptionServicesOnly ? Object.fromEntries(Object.entries(normalizedState).filter(([key])=>allowedKeys.has(key))) : normalizedState;
   res.json({state,moduleVersions:rowsToVersions(rows),updated_at:rows.reduce((v,r)=>!v||r.updated_at>v?r.updated_at:v,null)});
 });
 
