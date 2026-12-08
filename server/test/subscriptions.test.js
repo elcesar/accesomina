@@ -44,7 +44,8 @@ async function request(input={}){return tx(client=>createSubscriptionRequest(cli
 async function transition(requestId,input,now=NOW){return tx(client=>transitionSubscriptionRequest(client,{tenantId:TENANT,requestId,userId:SUPER,input:{reason:'Decisión QA',...input},now}));}
 async function schedule(row,{effectiveAt=NOW,docs,immediateChangeTerms}={}){
  await transition(row.id,{action:'review'});await transition(row.id,{action:'approve'});
- return transition(row.id,{action:'schedule',effectiveAt:effectiveAt.toISOString(),documents:docs||await documents(),...(immediateChangeTerms?{immediateChangeTerms}:{})});
+ const supplied=docs||await documents();if(!docs)supplied.quote.netAmount=row.proposal.monthlyNetPrice;
+ return transition(row.id,{action:'schedule',effectiveAt:effectiveAt.toISOString(),documents:supplied,...(immediateChangeTerms?{immediateChangeTerms}:{})});
 }
 async function paid(code='LA_UNION',packages=[]){const row=await request({planCode:code,packages});await schedule(row);await transition(row.id,{action:'execute'});return tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));}
 async function suspendForNonpayment(input={},now=NOW,userId=SUPER){return tx(client=>suspendSubscriptionForNonpayment(client,{tenantId:TENANT,userId,input:{reason:'Factura vencida de prueba',billingReference:'FAC-QA-001',effectiveAt:now.toISOString(),idempotencyKey:`nonpayment-qa-${++sequence}`,...input},now}));}

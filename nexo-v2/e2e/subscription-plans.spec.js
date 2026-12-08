@@ -180,7 +180,7 @@ test('usuario operativo consulta su estado sin solicitar ni administrar planes',
 
 test('administración publica versión sin reescribir contrato y valida documentación completa', async ({ page }) => {
   const summary = fixtureSummary({ code: 'PURRANQUE', used: 45 })
-  summary.requests = [{ id: 'request-qa', tenantId: 'company-qa', type: 'DOWNGRADE', planCode: 'LA_UNION', status: 'APPROVED', reason: 'Ajustar dotación QA', documents: {} }]
+  summary.requests = [{ id: 'request-qa', tenantId: 'company-qa', type: 'DOWNGRADE', planCode: 'LA_UNION', status: 'APPROVED', reason: 'Ajustar dotación QA', documents: {}, proposal: { monthlyNetPrice: 1000, currency: 'CLP' } }]
   const state = await fixture(page, { role: 'domian_admin', summary })
   await page.goto('/app/administracion-planes?vista=catalogo')
   await page.getByRole('button', { name: 'Editar Purranque', exact: true }).click()
@@ -191,6 +191,8 @@ test('administración publica versión sin reescribir contrato y valida document
   expect(state.summary.contract.monthlyNetPrice).toBe(2000)
   await page.goto('/app/administracion-planes?empresa=company-qa')
   await expect(page.getByRole('heading', { name: 'Empresa de pruebas QA', exact: true })).toBeVisible()
+  await expect(page.getByText('Monto mensual neto de referencia de esta propuesta:', { exact: false })).toContainText('$1.000')
+  await expect(page.getByLabel('Monto mensual neto CLP (plan y bolsas)')).toBeVisible()
   await page.locator('#request-request-qa-reason').fill('Programación QA aprobada.')
   await page.getByRole('button', { name: 'Programar', exact: true }).click()
   await expect(page.locator('#request-request-qa-quote-number')).toBeFocused()

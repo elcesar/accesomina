@@ -236,7 +236,7 @@ export default function TercerosSubcontratosPage() {
       </section>
 
       <section className="nk-third-summary" aria-label="Resumen de terceros">
-        <article className="nk-third-kpi"><strong>{loading ? '…' : summary.total}</strong><span>Subcontratistas</span></article>
+        <article className="nk-third-kpi"><strong>{loading ? '…' : summary.total}</strong><span>Terceros registrados</span></article>
         <article className="nk-third-kpi"><strong>{loading ? '…' : summary.ok}</strong><span>Cumplimiento vigente</span></article>
         <article className="nk-third-kpi"><strong>{loading ? '…' : summary.alerts}</strong><span>Con alertas</span></article>
         <article className="nk-third-kpi"><strong>{loading ? '…' : summary.people}</strong><span>Dotación</span></article>

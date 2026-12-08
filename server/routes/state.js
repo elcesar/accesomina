@@ -151,7 +151,12 @@ stateRouter.patch('/records/trabajadores/:workerId',editors,async(req,res)=>{
   const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth);
   await ensureModules(client,req.auth.tenantId,req.auth.userId);
   const workers=(await client.query("SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key='trabajadores' FOR UPDATE",[req.auth.tenantId])).rows[0]?.data||[];
-  const result=patchWorkerProfile(workers,String(req.params.workerId),req.body?.patch,req.body?.revision);
+  let clients;
+  if(Object.hasOwn(req.body?.patch||{},'mineras')){
+    assertModuleAccess(req.auth,'minas');
+    clients=(await client.query("SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key='minas' FOR SHARE",[req.auth.tenantId])).rows[0]?.data||[];
+  }
+  const result=patchWorkerProfile(workers,String(req.params.workerId),req.body?.patch,req.body?.revision,{clients});
   enforceStateScope(req.auth.role,{trabajadores:workers},{trabajadores:result.records});
   if(subscriptionTenant)await assertSubscriptionWorkerCapacity(client,req.auth.tenantId,workers,result.records);
   await client.query("UPDATE tenant_module_state SET data=$2::jsonb,version=version+1,updated_by=$3,updated_at=now() WHERE tenant_id=$1 AND module_key='trabajadores'",[req.auth.tenantId,JSON.stringify(result.records),req.auth.userId]);

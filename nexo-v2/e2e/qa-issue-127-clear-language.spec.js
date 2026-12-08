@@ -61,8 +61,12 @@ test('la bitácora traduce los códigos sin cambiar los eventos almacenados', as
 
 test('la configuración explica los términos técnicos', async ({ page }) => {
   await page.goto('/app/configuracion')
-  await expect(page.locator('.nk-app-main')).toBeVisible()
-  const copy = await page.locator('.nk-app-main').innerText()
+  // Esperar contenido real de Configuración, no solo la carcasa del portal.
+  await expect(page.getByRole('heading', { name: 'Configuración de la empresa' })).toBeVisible()
+  await expect(page.getByText('Identificador del número de WhatsApp')).toBeVisible()
+  const main = page.locator('.nk-app-main')
+  await expect(main).toContainText('Correo electrónico (protocolo SMTP)')
+  const copy = await main.innerText()
   expect(copy).not.toContain('Phone Number ID')
   expect(copy).toContain('Identificador del número de WhatsApp')
   expect(copy).toContain('Correo electrónico (protocolo SMTP)')
