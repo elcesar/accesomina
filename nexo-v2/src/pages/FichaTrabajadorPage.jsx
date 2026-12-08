@@ -408,7 +408,7 @@ export default function FichaTrabajadorPage() {
   }
   async function persistWorker(nextWorker, reason) {
     if (!workerRevision || !originalProfileRef.current) throw new Error('La ficha aún no está lista para guardar. Recárgala e inténtalo nuevamente.')
-    const fields = ['nombre', 'rut', 'nacimiento', 'tel', 'email', 'region', 'ciudad', 'cargo', 'rol', 'especialidad', 'afp', 'salud', 'epp']
+    const fields = ['nombre', 'rut', 'nacimiento', 'tel', 'email', 'region', 'ciudad', 'cargo', 'rol', 'especialidad', 'afp', 'salud', 'epp', 'mineras', 'calificacion', 'regimen']
     const original = originalProfileRef.current
     const patch = Object.fromEntries(fields
       .filter(key => nextWorker[key] !== undefined && JSON.stringify(nextWorker[key]) !== JSON.stringify(original[key]))
