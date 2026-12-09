@@ -716,6 +716,12 @@
 /* QA #102: public controls must have touch targets >= 44 px on mobile.
    Scoped to narrow public pages; preserve existing contact and registration flows. */
 @media (max-width: 600px) {
+  .nk-public-site .nk-contact-phone-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--nk-touch-min);
+    padding-inline: var(--nk-space-2);
+  }
   .nk-public-site .nk-button {
     height: auto;
     min-height: var(--nk-touch-min);

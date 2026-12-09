@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test'
 
-async function mockPortal(page) {
+async function mockPortal(page, role = 'client_admin') {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
     const data = path === '/api/auth/me'
-      ? { user: { id: 'qa', name: 'Administración QA', role: 'client_admin' }, tenant: { id: 'qa', name: 'Empresa QA' }, csrfToken: 'qa' }
+      ? { user: { id: 'qa', name: 'Administración QA', role }, tenant: { id: 'qa', name: 'Empresa QA' }, csrfToken: 'qa' }
       : path === '/api/settings'
         ? { settings: { branding: { theme: 'light' }, modules: {} }, integrations: [] }
         : path === '/api/state'
@@ -77,4 +77,18 @@ test('escritorio: conserva visibles los cuatro accesos', async ({ page }) => {
   for (const label of ['+ Persona', '+ Cliente', '+ Contrato', '+ Orden de servicio']) {
     await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible()
   }
+})
+
+test('móvil consulta: conserva el menú de sesión y lo cierra al navegar', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await mockPortal(page, 'consulta')
+  await page.goto('/app')
+  const toggle = page.getByRole('button', { name: 'Mostrar opciones de sesión' })
+  await expect(toggle).toBeVisible()
+  await expect(page.getByRole('button', { name: '+ Persona', exact: true })).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('button', { name: 'Ir a alertas' }).click()
+  await expect(page).toHaveURL(/\/app\/alertas$/)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
 })

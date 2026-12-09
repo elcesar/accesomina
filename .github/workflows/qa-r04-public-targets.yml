@@ -5,6 +5,7 @@ on:
       - 'nexo-v2/src/styles/landing.css'
       - 'nexo-v2/src/styles/control-targets.css'
       - 'nexo-v2/e2e/public-mobile-targets-r04.spec.js'
+      - 'nexo-v2/e2e/public-access-mobile-targets.spec.js'
       - '.github/workflows/qa-r04-public-targets.yml'
   workflow_dispatch:
 permissions:
@@ -25,4 +26,4 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run build
-      - run: pnpm exec playwright test e2e/public-mobile-targets-r04.spec.js --workers=1
+      - run: pnpm exec playwright test e2e/public-mobile-targets-r04.spec.js e2e/public-access-mobile-targets.spec.js --workers=1
