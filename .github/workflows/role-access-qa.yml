@@ -40,4 +40,4 @@ jobs:
           node-version: 22
       - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm exec node --test server/test/module-access.test.js server/test/subscription-entitlements.test.js
+      - run: pnpm exec node --test server/test/module-access.test.js server/test/subscription-entitlements.test.js server/test/audit-access-policy.test.js

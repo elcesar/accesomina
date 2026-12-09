@@ -88,9 +88,10 @@ test.describe('Distribución de candidatos y personas disponibles', () => {
   test.beforeEach(async ({ page }) => {
     const blocked = { id: 'qa-blocked', nombre: 'Persona QA con restricción', rut: '11.111.112-K', cargo: 'Supervisor de mantenimiento', especialidad: 'Mecánico Industrial', bloqueado: true, workerItems: [] }
     const longWorker = { ...worker, cargo: 'Técnico de mantenimiento industrial' }
-    await page.route('**/api/state', route => route.fulfill({ json: { state: { ...state, trabajadores: [longWorker, blocked] }, moduleVersions: {} } }))
+    const assignments = state.asignaciones.map(item => ({ ...item, recruitmentStage: 'contrato_firmado' }))
+    await page.route('**/api/state', route => route.fulfill({ json: { state: { ...state, asignaciones: assignments, trabajadores: [longWorker, blocked] }, moduleVersions: {} } }))
   })
-for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }]) {
+for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 375, height: 812 }]) {
   test(`la tabla mantiene ocho columnas y acciones accesibles a ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport)
     await page.goto('/app/reclutamiento?proyecto=qa-order')
@@ -140,6 +141,23 @@ for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 90
     expect(geometry.contents.filter(item => !item.fits)).toEqual([])
     expect(geometry.headers[7].width).toBeGreaterThan(120)
     expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewportWidth + 1)
+    const assignedRow = table.locator('tbody tr').filter({ hasText: worker.nombre })
+    await expect(assignedRow.getByRole('button', { name: 'Ficha', exact: true })).toBeVisible()
+    await expect(assignedRow.getByRole('button', { name: 'Avanzar', exact: true })).toBeVisible()
+    await expect(assignedRow.getByRole('button', { name: 'Quitar', exact: true })).toBeVisible()
+    const blockedRow = table.locator('tbody tr').filter({ hasText: 'Persona QA con restricción' })
+    await expect(blockedRow.getByRole('button', { name: 'Iniciar proceso' })).toBeDisabled()
+    await expect(blockedRow.locator('.nk-disabled-action-help')).toHaveText('La persona tiene un proceso en curso, una asignación incompatible o una restricción activa.')
+    const rowLayout = await table.evaluate(root => [...root.querySelectorAll('tbody tr')].map(row => {
+      const items = [...row.querySelectorAll('td .nk-badge, td .nk-staffing-actions button, td .nk-disabled-action-help')]
+      const overlaps = items.flatMap((first, index) => items.slice(index + 1).filter(second => {
+        const a = first.getBoundingClientRect(), b = second.getBoundingClientRect()
+        return Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1
+      }).map(second => [first.textContent.trim(), second.textContent.trim()]))
+      return { height: row.getBoundingClientRect().height, overlaps }
+    }))
+    expect(rowLayout.flatMap(item => item.overlaps)).toEqual([])
+    expect(Math.max(...rowLayout.map(item => item.height))).toBeLessThan(240)
     if (rosterScrolls) {
       await region.focus()
       await page.keyboard.press('ArrowRight')
