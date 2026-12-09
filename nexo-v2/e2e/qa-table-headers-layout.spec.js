@@ -50,6 +50,24 @@ for (const width of [375, 768, 1024, 1440]) {
       }))
       expect(issues).toEqual([])
       if (title === 'Habilitación del cliente') {
+        // The helmet column was added in #505: all eight columns need usable space.
+        await expect(table.locator('thead th')).toHaveCount(8)
+        await expect(table.locator('thead th').nth(4)).toHaveText('Casco')
+        await expect(table.locator('thead th').nth(7)).toHaveText('Evidencia')
+        const widths = await table.locator('thead th').evaluateAll(headers => headers.map(th => th.getBoundingClientRect().width))
+        expect(widths.every(columnWidth => columnWidth >= 100)).toBe(true)
+        const workerRow = table.locator('tbody tr').filter({ hasText: 'Persona ficticia QA' })
+        const helmetCell = workerRow.locator('td').nth(4)
+        await expect(helmetCell).toContainText('Casco pendiente de definir')
+        const helmetFit = await helmetCell.evaluate(td => {
+          const cell = td.getBoundingClientRect()
+          return [...td.querySelectorAll('.nk-badge,small')].every(item => {
+            const range = document.createRange()
+            range.selectNodeContents(item)
+            return [...range.getClientRects()].every(rect => rect.left >= cell.left - 1 && rect.right <= cell.right + 1)
+          })
+        })
+        expect(helmetFit).toBe(true)
         const firstRow = table.locator('tbody tr').first()
         const responsible = firstRow.getByRole('textbox', { name: 'Responsable', exact: true })
         await expect(responsible).toHaveValue('Responsable QA')
@@ -61,6 +79,12 @@ for (const width of [375, 768, 1024, 1440]) {
         const button = evidence.getByRole('button', { name: 'Cargar' })
         await button.scrollIntoViewIfNeeded()
         await expect(button).toBeVisible()
+        const wrapper = table.locator('..')
+        await wrapper.evaluate(el => { el.scrollLeft = el.scrollWidth })
+        const wrapperBounds = await wrapper.boundingBox()
+        const buttonBounds = await button.boundingBox()
+        expect(buttonBounds.x).toBeGreaterThanOrEqual(wrapperBounds.x - 1)
+        expect(buttonBounds.x + buttonBounds.width).toBeLessThanOrEqual(wrapperBounds.x + wrapperBounds.width + 1)
         const box = await evidence.evaluate(td => {
           const cell = td.getBoundingClientRect()
           return [...td.querySelectorAll('a,button')].map(control => {
