@@ -86,8 +86,8 @@ test('the same compliance policy governs Personas, ficha, auditoría, CSV, Clien
 // La tabla de gestión debe conservar ocho columnas utilizables a cada ancho.
 test.describe('Distribución de candidatos y personas disponibles', () => {
   test.beforeEach(async ({ page }) => {
-    const blocked = { id: 'qa-blocked', nombre: 'Persona QA con restricción', rut: '11.111.112-K', cargo: 'Supervisor de mantenimiento', especialidad: 'Mecánico Industrial', bloqueado: true, workerItems: [] }
-    const longWorker = { ...worker, cargo: 'Técnico de mantenimiento industrial' }
+    const blocked = { id: 'qa-blocked', nombre: 'Persona QA con restricción ExtraordinariamenteLargoApellidoSinEspacios', rut: '11.111.112-K', cargo: 'Supervisor de mantenimiento', especialidad: 'Mecánico Industrial', bloqueado: true, workerItems: [] }
+    const longWorker = { ...worker, cargo: 'TecnicoDeMantenimientoIndustrialExtraordinariamenteEspecializado' }
     const assignments = state.asignaciones.map(item => ({ ...item, recruitmentStage: 'contrato_firmado' }))
     await page.route('**/api/state', route => route.fulfill({ json: { state: { ...state, asignaciones: assignments, trabajadores: [longWorker, blocked] }, moduleVersions: {} } }))
   })
@@ -135,10 +135,15 @@ for (const viewport of [{ width: 2560, height: 1440 }, { width: 1440, height: 90
         return { text: cell.textContent.trim(), fits: within(range, cell), width: cell.getBoundingClientRect().width }
       })
       const contents = [...root.querySelectorAll('tbody td')].flatMap(cell => [...cell.querySelectorAll('.nk-badge, .nk-staffing-action-owner, .nk-staffing-actions button, .nk-disabled-action-help')].map(child => ({ text: child.textContent.trim(), fits: within(child, cell) })))
-      return { headers, contents, pageWidth: document.documentElement.scrollWidth, viewportWidth: document.documentElement.clientWidth }
+      const text = [...root.querySelectorAll('tbody td:nth-child(-n+2) .nk-control-person strong, tbody td:nth-child(-n+2) .nk-control-person span')].map(node => {
+        const range = document.createRange(); range.selectNodeContents(node)
+        return { text: node.textContent.trim(), fits: within(range, node.closest('td')) }
+      })
+      return { headers, contents, text, pageWidth: document.documentElement.scrollWidth, viewportWidth: document.documentElement.clientWidth }
     })
     expect(geometry.headers.filter(item => !item.fits)).toEqual([])
     expect(geometry.contents.filter(item => !item.fits)).toEqual([])
+    expect(geometry.text.filter(item => !item.fits)).toEqual([])
     expect(geometry.headers[7].width).toBeGreaterThan(120)
     expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewportWidth + 1)
     const assignedRow = table.locator('tbody tr').filter({ hasText: worker.nombre })

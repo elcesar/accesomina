@@ -314,6 +314,12 @@
 .nk-staffing-table th:nth-child(7) { width: 10%; }
 .nk-staffing-table th:nth-child(8) { width: 16%; }
 
+/* Nombres y cargos sin espacios también deben caber en su propia celda. */
+.nk-staffing-table .nk-control-person {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .nk-staffing-action-owner {
   margin-bottom: var(--nk-space-2);
   color: var(--nk-ink-2);
