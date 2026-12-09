@@ -20,3 +20,16 @@ for (const width of [320, 375, 768, 1024, 1025, 1440]) {
     }
   })
 }
+
+test('public mobile navigation keeps contact reachable and marks the active page', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 600 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Abrir menú de secciones' }).click()
+  const menu = page.locator('.nk-public-mobile-menu')
+  await menu.getByRole('link', { name: 'Contacto', exact: true }).click()
+  await expect(page).toHaveURL(/\/contacto$/)
+  await expect(menu).toBeHidden()
+  await page.getByRole('button', { name: 'Abrir menú de secciones' }).click()
+  await expect(menu.getByRole('link', { name: 'Contacto', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(menu.getByRole('link', { name: 'Contacto', exact: true })).toHaveClass(/is-active/)
+})
