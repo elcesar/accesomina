@@ -80,11 +80,16 @@ async function race(order){
    const [a,b]=await Promise.all([first,second]);
    connection.mock.restore();
    const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];
-   const incident=(await pool.query("SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key='incidentes'",[f.tenant])).rows[0].data;
-   const referenced=JSON.stringify(incident).includes(f.file);
+   const incident=(await pool.query("SELECT data,version FROM tenant_module_state WHERE tenant_id=$1 AND module_key='incidentes'",[f.tenant])).rows[0];
+   const referenced=JSON.stringify(incident.data).includes(f.file);
    assert.equal(a.status,200,JSON.stringify(a));
    assert.ok(b.status===200||b.status===409,JSON.stringify(b));
    assert.ok(!(referenced&&row.deleted_at),'A persisted cross-module reference must not point to a deleted file');
+   if(order==='delete-first'){
+     assert.equal(b.status,409,JSON.stringify(b));
+     assert.equal(b.body.error,'MODULE_FILE_UNAVAILABLE');
+     assert.equal(Number(incident.version),1,'failed module write must roll back its version');
+   }
  }finally{release.resolve();connection.mock.restore();await new Promise(r=>f.server.close(r));}
 }
 
