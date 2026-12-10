@@ -17,10 +17,10 @@ const {stateRouter}=await import('../routes/state.js');
 const token='synthetic-accreditation-session',csrf='synthetic-accreditation-csrf';
 after(async()=>{if(dbUrl)await pool.end()});
 let index=0;
-async function fixture({present=true}={}){
+async function fixture({present=true,role='client_admin'}={}){
  const tenant=crypto.randomUUID(),user=crypto.randomUUID(),file=crypto.randomUUID(),session=crypto.randomUUID();
  await pool.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin,subscription_managed) VALUES($1,$2,'Empresa QA',$3,'qa@example.test','active',false,false)",[tenant,'qa-'+tenant,`synthetic-rut-${index++}`]);
- await pool.query("INSERT INTO app_users(id,tenant_id,email,full_name,role,permissions,active) VALUES($1,$2,$3,'Admin QA','client_admin','{}',true)",[user,tenant,`${user}@example.test`]);
+ await pool.query("INSERT INTO app_users(id,tenant_id,email,full_name,role,permissions,active) VALUES($1,$2,$3,'Usuario QA',$4,'{}',true)",[user,tenant,`${user}@example.test`,role]);
  await pool.query("INSERT INTO user_sessions(id,tenant_id,user_id,token_hash,csrf_token,expires_at,mfa_verified) VALUES($1,$2,$3,$4,$5,now()+interval '1 hour',true)",[session,tenant,user,crypto.createHash('sha256').update(token+tenant).digest('hex'),csrf]);
  const key=`tenants/${tenant}/qa`;
  await pool.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'worker_document','worker-qa','qa.pdf','application/pdf',1,'local',$4,$5,'clean')",[file,tenant,user,key,crypto.createHash('sha256').update('qa').digest('hex')]);
@@ -34,7 +34,7 @@ async function fixture({present=true}={}){
  const headers={'cookie':`${cookieName()}=${token+tenant}`,'x-csrf-token':csrf,'content-type':'application/json'};
  const send=()=>fetch(`http://127.0.0.1:${server.address().port}/api/state/modules`,{method:'PUT',headers,body:JSON.stringify({changes:{asignaciones:{version:1,data:[{...assignment,recruitmentStage:'acreditacion_enviada'}]}}})}).then(async r=>({status:r.status,body:await r.json()}));
  const close=()=>new Promise(resolve=>server.close(resolve));
- return {tenant,server,send,close};
+ return {tenant,file,server,send,close};
 }
 test('authenticated transition accepts current physical evidence',{skip:!dbUrl,timeout:15000},async()=>{const f=await fixture();try{const r=await f.send();assert.equal(r.status,200,JSON.stringify(r));}finally{await f.close();}});
 test('authenticated direct transition refuses physically missing evidence',{skip:!dbUrl,timeout:15000},async()=>{const f=await fixture({present:false});try{const r=await f.send();assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'ACCREDITATION_EVIDENCE_REQUIRED');}finally{await f.close();}});
@@ -43,4 +43,12 @@ test('authenticated transition refuses a concurrently changed restrictions versi
  const original=fs.stat.bind(fs);let paused=false;
  const stub=mock.method(fs,'stat',async(...args)=>{if(!paused&&String(args[0]).includes(f.tenant)){paused=true;signal();await gate;}return original(...args)});
  try {const pending=f.send();await Promise.race([reached,new Promise((_,reject)=>setTimeout(()=>reject(new Error('storage gate not reached')),5000))]);await pool.query("UPDATE tenant_module_state SET version=version+1 WHERE tenant_id=$1 AND module_key='restricciones'",[f.tenant]);unblock();const r=await pending;assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'ACCREDITATION_VERSION_CONFLICT');} finally {unblock();stub.mock.restore();await f.close();}
+});
+
+test('human resources user can advance with allowed access',{skip:!dbUrl,timeout:15000},async()=>{const f=await fixture({role:'rrhh'});try{const r=await f.send();assert.equal(r.status,200,JSON.stringify(r));}finally{await f.close();}});
+test('read-only user cannot submit the transition',{skip:!dbUrl,timeout:15000},async()=>{const f=await fixture({role:'consulta'});try{const r=await f.send();assert.equal(r.status,403,JSON.stringify(r));}finally{await f.close();}});
+test('authenticated transition refuses concurrent logical deletion of evidence',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();let unblock,signal;const gate=new Promise(r=>{unblock=r}),reached=new Promise(r=>{signal=r});
+ const original=fs.stat.bind(fs);let paused=false;const stub=mock.method(fs,'stat',async(...args)=>{if(!paused&&String(args[0]).includes(f.tenant)){paused=true;signal();await gate;}return original(...args)});
+ try{const pending=f.send();await Promise.race([reached,new Promise((_,reject)=>setTimeout(()=>reject(new Error('storage gate not reached')),5000))]);await pool.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[f.file]);unblock();const r=await pending;assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'ACCREDITATION_VERSION_CONFLICT');}finally{unblock();stub.mock.restore();await f.close();}
 });
