@@ -15,6 +15,7 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { api } from '../services/api.js'
+import { formatRut } from '../services/rut.js'
 import { operationalStatus, workerOperationalAssignments, workerSegment } from '../services/worker-segments.js'
 import { workerComplianceSummary } from '../services/worker-document-status.js'
 import { helmetCompliance, helmetComplianceBadgeClass } from '../services/helmet-compliance.js'
@@ -518,7 +519,7 @@ export default function TrabajadoresPage() {
                         <div className="nk-people-avatar" aria-hidden="true">{initials(persona.nombre)}</div>
                         <div>
                           <div className="nk-people-name">{persona.nombre || 'Sin nombre'}</div>
-                          <div className="nk-people-rut">{persona.rut || 'Sin RUT'}</div>
+                          <div className="nk-people-rut">{persona.rut ? formatRut(persona.rut) : 'Sin RUT'}</div>
                         </div>
                       </div>
                     </td>
