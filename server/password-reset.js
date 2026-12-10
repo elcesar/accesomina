@@ -87,18 +87,32 @@ function transport(smtpConfig = config.smtp, createTransport = nodemailer.create
   });
 }
 
-export async function deliverPasswordReset({ email, fullName, url, smtpConfig = config.smtp, createTransport = nodemailer.createTransport }) {
+export async function deliverPasswordReset({ email, fullName, url, reason = 'self_service', smtpConfig = config.smtp, createTransport = nodemailer.createTransport }) {
   const smtp = transport(smtpConfig, createTransport);
   if (!smtp) return { delivered: false, reason: 'SMTP_NOT_CONFIGURED' };
 
   const safeName = String(fullName || '').replace(/[<>&]/g, '');
+  // Only the trusted admin endpoint can select the administrative template.
+  // Unrecognized reasons preserve the existing self-service wording.
+  const adminInitiated = reason === 'company_admin';
+  const subject = adminInitiated
+    ? 'Un administrador solicitó restablecer tu acceso a Nexo Klar'
+    : 'Restablece tu contraseña de Nexo Klar';
+  const message = adminInitiated
+    ? {
+      text: `Hola ${fullName || ''},\n\nUn administrador de tu empresa inició el restablecimiento de tu acceso a Nexo Klar. Para definir una nueva contraseña, utiliza este enlace dentro de 30 minutos:\n${url}\n\nEste enlace es de un solo uso. Si no esperabas este procedimiento, contacta al administrador de tu empresa antes de utilizarlo.`,
+      html: `<p>Hola ${safeName},</p><p>Un administrador de tu empresa inició el restablecimiento de tu acceso a Nexo Klar.</p><p>Para definir una nueva contraseña, utiliza este enlace:</p><p><a href="${url}">Restablecer mi acceso</a></p><p>El enlace vence en 30 minutos y solo puede utilizarse una vez.</p><p>Si no esperabas este procedimiento, contacta al administrador de tu empresa antes de utilizarlo.</p>`,
+    }
+    : {
+      text: `Hola ${fullName || ''},\n\nSolicitaste restablecer tu contraseña. Usa este enlace dentro de 30 minutos:\n${url}\n\nSi no realizaste esta solicitud, puedes ignorar este mensaje.`,
+      html: `<p>Hola ${safeName},</p><p>Solicitaste restablecer tu contraseña de Nexo Klar.</p><p><a href="${url}">Restablecer contraseña</a></p><p>El enlace vence en 30 minutos y solo puede utilizarse una vez. Si no realizaste esta solicitud, ignora este mensaje.</p>`,
+    };
   try {
     const result = await smtp.sendMail({
       from: smtpConfig.from,
       to: email,
-      subject: 'Restablece tu contraseña de Nexo Klar',
-      text: `Hola ${fullName || ''},\n\nSolicitaste restablecer tu contraseña. Usa este enlace dentro de 30 minutos:\n${url}\n\nSi no realizaste esta solicitud, puedes ignorar este mensaje.`,
-      html: `<p>Hola ${safeName},</p><p>Solicitaste restablecer tu contraseña de Nexo Klar.</p><p><a href="${url}">Restablecer contraseña</a></p><p>El enlace vence en 30 minutos y solo puede utilizarse una vez. Si no realizaste esta solicitud, ignora este mensaje.</p>`,
+      subject,
+      ...message,
     });
     const recipient = String(email || '').trim().toLowerCase();
     const smtpAccepted = Array.isArray(result?.accepted)

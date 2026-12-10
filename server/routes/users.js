@@ -140,7 +140,7 @@ usersRouter.post('/:id/reset-password', allowRoles('domian_admin','client_admin'
     ip: clientIp(req),
     reason: 'company_admin',
   });
-  const delivery = await deliverPasswordReset({ email: user.email, fullName: user.full_name, url: reset.url });
+  const delivery = await deliverPasswordReset({ email: user.email, fullName: user.full_name, url: reset.url, reason: 'company_admin' });
   logPasswordResetOperationalEvent({
     event: 'password_reset.smtp_delivery',
     outcome: delivery.delivered ? 'accepted_by_smtp' : 'failed',
