@@ -11,6 +11,7 @@ const {pool}=await import('../db.js');
 const {authenticate,requireCsrf,cookieName}=await import('../middleware.js');
 const {stateRouter,addedModuleFileIds,referencedFileIds}=await import('../routes/state.js');
 const {operationsRouter}=await import('../routes/operations.js');
+const {filesRouter}=await import('../routes/files.js');
 const {assertAvailableFileReferences}=await import('../worker-document-evidence.js');
 const token='synthetic-qa-session',csrf='synthetic-qa-csrf';
 const wait=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}};
@@ -59,14 +60,15 @@ async function fixture(){
  await pool.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'worker_document',$4,'qa.pdf','application/pdf',1,'local',$5,$6,'clean')",[file,tenant,user,worker,`tenants/${tenant}/qa`,crypto.createHash('sha256').update('qa').digest('hex')]);
  const workerRecord={id:worker,nombre:'QA Persona',rut:'14.567.890-0',workerItems:[{id:doc,name:'QA documento',documentType:'OTHER',fileId:file}]};
  for(const [key,data] of [['trabajadores',[workerRecord]],['incidentes',[]],['mantenciones',[{id:project,nombre:'QA Servicio'}]]]) await pool.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by) VALUES($1,$2,$3::jsonb,1,$4)',[tenant,key,JSON.stringify(data),user]);
- const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use('/api/operations',operationsRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
+ const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use('/api/operations',operationsRouter);app.use('/api/files',filesRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
  const base=`http://127.0.0.1:${server.address().port}`;
  const headers={'cookie':`${cookieName()}=${token+tenant}`,'x-csrf-token':csrf,'content-type':'application/json'};
  const remove=()=>fetch(`${base}/api/state/workers/${worker}/documents/${doc}`,{method:'DELETE',headers}).then(async r=>({status:r.status,body:await r.json()}));
  const attach=()=>fetch(`${base}/api/state/modules`,{method:'PUT',headers,body:JSON.stringify({changes:{incidentes:{version:1,data:[{id:'incident-qa',mantId:project,tipo:'QA',descripcion:'Referencia sintética',fileId:file}]}}})}).then(async r=>({status:r.status,body:await r.json()}));
  const verify=()=>fetch(`${base}/api/operations/documents`,{method:'POST',headers,body:JSON.stringify({fileId:file,entityType:'worker_document',entityId:worker,documentType:'OTHER',checks:{}})}).then(async r=>({status:r.status,body:await r.json()}));
- return {tenant,file,server,remove,attach,verify};
+ const deleteFile=(id=file)=>fetch(`${base}/api/files/${id}`,{method:'DELETE',headers}).then(async r=>{const text=await r.text();return {status:r.status,body:text?JSON.parse(text):{}}});
+ return {tenant,file,server,remove,attach,verify,deleteFile};
 }
 
 // Intercept only the test harness query boundaries, not production routes.
@@ -127,4 +129,10 @@ test('deleting historical worker document with malformed file ID does not fail t
   await pool.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant,JSON.stringify(row.data)]);
   const result=await f.remove();assert.equal(result.status,200,JSON.stringify(result));
  }finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete refuses to remove a file referenced by a worker document',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete permits removal of an unreferenced file',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);const result=await f.deleteFile();assert.equal(result.status,204,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
 });
