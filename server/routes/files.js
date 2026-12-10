@@ -3,12 +3,13 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { config } from '../config.js';
 import { withTenant } from '../db.js';
 import { appendAudit } from '../audit.js';
 import { allowRoles } from '../middleware.js';
-import { assertEntityTypeAccess } from '../module-access.js';
+import { assertEntityTypeAccess, assertModuleAccess } from '../module-access.js';
+import { createWorkerEvidenceAvailabilityHandler } from '../worker-evidence-availability-route.js';
 import { assertSubscriptionFileAccess, separateServiceForEntity } from '../subscription-entitlements.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { lockSubscriptionTenant } from '../subscriptions.js';
@@ -121,6 +122,12 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   });
   res.status(row.deduplicated?200:201).json(row);
 });
+
+// Availability is only exposed for references in workers of the authorized tenant.
+filesRouter.get('/evidence-availability',createWorkerEvidenceAvailabilityHandler({
+  isCommercial:commercialDocumentsRequest,assertModuleAccess,withTenant,assertEntityTypeAccess,assertSubscriptionFileAccess,uploadDir:config.uploadDir,statLocal:fs.stat,
+  headS3:async key=>{if(!config.aws.bucket)throw new Error('STORAGE_NOT_CONFIGURED');await s3.send(new HeadObjectCommand({Bucket:config.aws.bucket,Key:key}));}
+}));
 
 filesRouter.get('/:id', async (req,res) => {
   const result=await withTenant(req.auth.tenantId,client=>client.query('SELECT * FROM file_objects WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL',[req.params.id,req.auth.tenantId]));const file=result.rows[0];
