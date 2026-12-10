@@ -221,7 +221,7 @@ export default function UsuariosPermisosPage() {
     setBusy(user.id)
     setMessage('')
     try {
-      const result = await api.post(`/users/${user.id}/reset-password`, {})
+      const result = await api.post(`/users/${user.id}/reset-password`, {}, { feedback: false })
       setMessage(result?.message || `Se envió un enlace de restablecimiento a ${user.email}.`)
     } catch (error) { throw new Error(error.message || 'No fue posible restablecer el acceso.') }
     finally { setBusy('') }
