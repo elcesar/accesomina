@@ -407,9 +407,16 @@ export default function FichaTrabajadorPage() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const [emailError, setEmailError] = useState(null)
+  const [emailFocusRequest, setEmailFocusRequest] = useState(0)
   const [ok, setOk] = useState(null)
   const [restricting, setRestricting] = useState(false)
   const [restrictionReason, setRestrictionReason] = useState('')
+
+  useEffect(() => {
+    // React commits the Resumen tab before this effect attempts to focus its email field.
+    // Incrementing the request also handles successive identical rejections.
+    if (emailFocusRequest > 0 && tab === 'datos') document.getElementById('worker-email')?.focus()
+  }, [emailFocusRequest, tab])
 
   useEffect(() => {
     // Feedback belongs to the tab/context where the operation occurred.
@@ -445,7 +452,7 @@ export default function FichaTrabajadorPage() {
   function showEmailError(message) {
     setEmailError(message)
     setTab('datos')
-    requestAnimationFrame(() => document.getElementById('worker-email')?.focus())
+    setEmailFocusRequest(current => current + 1)
   }
   async function persistWorker(nextWorker, reason) {
     if (!workerRevision || !originalProfileRef.current) throw new Error('La ficha aún no está lista para guardar. Recárgala e inténtalo nuevamente.')
