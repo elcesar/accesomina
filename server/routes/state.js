@@ -298,7 +298,7 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   const result=await withTenant(req.auth.tenantId,async client=>{
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:requestedKeys});
     await ensureModules(client,req.auth.tenantId,req.auth.userId);
-    const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricciones'])]:keys;
+    const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricted'])]:keys;
     await client.query(`INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by)
       SELECT $1,key,'null'::jsonb,0,$3 FROM unnest($2::text[]) key
       ON CONFLICT(tenant_id,module_key) DO NOTHING`,[req.auth.tenantId,lockKeys,req.auth.userId]);
