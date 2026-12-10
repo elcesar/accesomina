@@ -203,7 +203,7 @@ test('administrator-initiated recovery has distinct actionable email, without im
   for (const format of ['text', 'html']) {
     assert.match(message[format], /Un administrador de tu empresa inició el restablecimiento/);
     assert.match(message[format], /30 minutos/);
-    assert.match(message[format], /un solo uso/);
+    assert.match(message[format], /un solo uso|solo puede utilizarse una vez/);
     assert.match(message[format], /contacta al administrador de tu empresa/);
     assert.match(message[format], /https:\/\/example\.test\/reset\?token=fake/);
     assert.doesNotMatch(message[format], /Solicitaste restablecer|Si no realizaste esta solicitud|ignora este mensaje|contraseña fue restablecida/i);
