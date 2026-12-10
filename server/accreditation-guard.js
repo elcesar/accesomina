@@ -8,7 +8,7 @@ import { workerEvidenceAvailability } from './worker-evidence-availability.js';
 const rows = value => Array.isArray(value) ? value : [];
 const identity = value => String(value ?? '');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const dependencies = ['asignaciones', 'trabajadores', 'restricciones'];
+const dependencies = ['asignaciones', 'trabajadores', 'restricted'];
 const denied = (code = 'ACCREDITATION_EVIDENCE_REQUIRED') => Object.assign(new Error('No se puede enviar a acreditación. Revisa los antecedentes, las restricciones y vuelve a intentarlo.'), { status:409, code });
 
 // Detect new entries, stage transitions, and replacement of the person behind an
@@ -35,7 +35,7 @@ export async function prepareAccreditation({ auth, changes, withTenant, assertMo
     if (!transitions.length) return null;
     assertModuleAccess(auth, 'trabajadores');
     const workers = changes.trabajadores?.data ?? state.trabajadores;
-    const restrictions = changes.restricciones?.data ?? state.restricciones;
+    const restrictions = changes.restricted?.data ?? state.restricted;
     const targets = transitions.map(a => rows(workers).find(w => identity(w?.id) === identity(a.trabId)));
     if (targets.some(w => !w)) throw denied();
     if (targets.some(w => w.bloqueado || w.restringido || /bloquead|restringid/.test(String(w.operationalStatus || w.disponibilidad || '').toLowerCase()) || hasActiveRestriction(w, rows(restrictions)))) throw denied();
@@ -61,7 +61,7 @@ export async function assertAccreditationSnapshot(client, tenantId, snapshot, cu
   }
   const transitions = value => enteringAccreditation(current.asignaciones,value).map(a => [identity(a.id),identity(a.trabId)]);
   if (!isDeepStrictEqual(transitions(snapshot.assignments), transitions(clean.asignaciones))) throw denied('ACCREDITATION_VERSION_CONFLICT');
-  if (!isDeepStrictEqual(rows(snapshot.restrictions),rows(clean.restricciones))) throw denied('ACCREDITATION_VERSION_CONFLICT');
+  if (!isDeepStrictEqual(rows(snapshot.restrictions),rows(clean.restricted))) throw denied('ACCREDITATION_VERSION_CONFLICT');
   const relevant = w => ({id:w?.id,especialidad:w?.especialidad,workerItems:w?.workerItems,bloqueado:w?.bloqueado,restringido:w?.restringido,operationalStatus:w?.operationalStatus,disponibilidad:w?.disponibilidad});
   for (const worker of snapshot.targets) {
     const saved = rows(clean.trabajadores).find(w => identity(w.id) === identity(worker.id));
