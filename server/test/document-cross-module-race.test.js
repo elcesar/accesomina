@@ -162,3 +162,9 @@ async function verificationRace(order){
 }
 test('concurrent verification first preserves file on deletion',{skip:!dbUrl,timeout:15000},()=>verificationRace('verify-first'));
 test('concurrent deletion first rejects stale verification',{skip:!dbUrl,timeout:15000},()=>verificationRace('delete-first'));
+test('direct delete refuses to remove a file referenced by a worker document',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete permits removal of an unreferenced file',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);const result=await f.deleteFile();assert.equal(result.status,204,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
