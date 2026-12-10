@@ -28,7 +28,7 @@ async function fixture({present=true,role='client_admin'}={}){
  const docs=WORKER_COMPLIANCE_REQUIREMENTS.map((r,i)=>({...r,id:`doc-${i}`,fileId:file,vence:'2099-12-31',...(r.documentType==='IDENTITY_CARD'?{files:[{side:'front',fileId:file},{side:'back',fileId:file}]}:{})}));
  const worker={id:'worker-qa',nombre:'QA Persona',rut:'14.567.890-0',workerItems:docs};
  const assignment={id:'assignment-qa',trabId:worker.id,mantId:'project-qa',recruitmentStage:'contrato_firmado',estado:'confirmado'};
- for(const [key,data] of [['trabajadores',[worker]],['asignaciones',[assignment]],['restricciones',[]],['mantenciones',[{id:'project-qa',nombre:'QA Servicio'}]]])await pool.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by) VALUES($1,$2,$3::jsonb,1,$4)',[tenant,key,JSON.stringify(data),user]);
+ for(const [key,data] of [['trabajadores',[worker]],['asignaciones',[assignment]],['restricted',[]],['mantenciones',[{id:'project-qa',nombre:'QA Servicio'}]]])await pool.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by) VALUES($1,$2,$3::jsonb,1,$4)',[tenant,key,JSON.stringify(data),user]);
  const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
  const headers={'cookie':`${cookieName()}=${token+tenant}`,'x-csrf-token':csrf,'content-type':'application/json'};
@@ -42,7 +42,7 @@ test('authenticated transition refuses a concurrently changed restrictions versi
  const f=await fixture();let unblock, signal; const gate=new Promise(r=>{unblock=r}), reached=new Promise(r=>{signal=r});
  const original=fs.stat.bind(fs);let paused=false;
  const stub=mock.method(fs,'stat',async(...args)=>{if(!paused&&String(args[0]).includes(f.tenant)){paused=true;signal();await gate;}return original(...args)});
- try {const pending=f.send();await Promise.race([reached,new Promise((_,reject)=>setTimeout(()=>reject(new Error('storage gate not reached')),5000))]);await pool.query("UPDATE tenant_module_state SET version=version+1 WHERE tenant_id=$1 AND module_key='restricciones'",[f.tenant]);unblock();const r=await pending;assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'ACCREDITATION_VERSION_CONFLICT');} finally {unblock();stub.mock.restore();await f.close();}
+ try {const pending=f.send();await Promise.race([reached,new Promise((_,reject)=>setTimeout(()=>reject(new Error('storage gate not reached')),5000))]);await pool.query("UPDATE tenant_module_state SET version=version+1 WHERE tenant_id=$1 AND module_key='restricted'",[f.tenant]);unblock();const r=await pending;assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'ACCREDITATION_VERSION_CONFLICT');} finally {unblock();stub.mock.restore();await f.close();}
 });
 
 test('human resources user can advance with allowed access',{skip:!dbUrl,timeout:15000},async()=>{const f=await fixture({role:'rrhh'});try{const r=await f.send();assert.equal(r.status,200,JSON.stringify(r));}finally{await f.close();}});
