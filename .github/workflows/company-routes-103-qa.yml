@@ -1,0 +1,33 @@
+name: Company collaborator routes QA
+on:
+  pull_request:
+    paths:
+      - 'nexo-v2/**'
+      - 'shared/role-access.js'
+      - '.github/workflows/company-routes-103-qa.yml'
+  workflow_dispatch:
+jobs:
+  company-routes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: nexo-v2/pnpm-lock.yaml
+      - name: Instalar dependencias
+        working-directory: nexo-v2
+        run: pnpm install --frozen-lockfile
+      - name: Instalar Chromium
+        working-directory: nexo-v2
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Compilar
+        working-directory: nexo-v2
+        run: pnpm run build
+      - name: Verificar rutas y permisos
+        working-directory: nexo-v2
+        run: pnpm exec playwright test company-routes-103.spec.js --workers=1

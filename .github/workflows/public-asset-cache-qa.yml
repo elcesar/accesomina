@@ -1,0 +1,29 @@
+name: Public asset cache QA
+on:
+  pull_request:
+    paths:
+      - 'nexo-v2/**'
+      - 'public/brand/**'
+      - '.github/workflows/deploy-v2.yml'
+      - '.github/workflows/public-asset-cache-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-asset-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: nexo-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node --test test/public-asset-cache.test.js
+      - run: pnpm run build
+      - name: Verify rendered HTML versions the favicon and social image
+        run: node test/public-asset-build-check.js

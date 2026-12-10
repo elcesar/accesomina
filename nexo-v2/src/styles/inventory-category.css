@@ -10,7 +10,7 @@
 .nk-invcat-filters .nk-search,.nk-invcat-filters .nk-select{width:100%;min-width:0;min-height:38px}
 .nk-invcat-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-3)}
 .nk-invcat-kpis article{display:flex;align-items:center;gap:var(--space-3);min-height:68px;padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surf)}
-.nk-invcat-kpis strong{font-family:var(--font-brand);font-size:1.4rem;line-height:1;color:var(--ink);white-space:nowrap}
+.nk-invcat-kpis strong{font-family:var(--font-brand);font-size:var(--nk-text-2xl);line-height:1;color:var(--ink);white-space:nowrap}
 .nk-invcat-kpis span{font-size:var(--text-sm);line-height:1.25;color:var(--mut)}
 .nk-invcat-table-card{overflow:hidden}.nk-invcat-table-card .nk-table-wrapper{width:100%;overflow-x:auto}.nk-invcat-table{width:100%;table-layout:fixed}
 .nk-invcat-table th:nth-child(1){width:25%}.nk-invcat-table th:nth-child(2){width:14%}.nk-invcat-table th:nth-child(3){width:9%}.nk-invcat-table th:nth-child(4){width:9%}.nk-invcat-table th:nth-child(5){width:20%}.nk-invcat-table th:nth-child(6){width:23%}

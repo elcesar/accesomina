@@ -74,6 +74,25 @@ export async function createPasswordReset({ tenantId, user, requestedBy = null, 
   return { token, expiresAt, url: resetUrl(tenantId, token) };
 }
 
+
+/**
+ * Read-only token preflight. The redeem endpoint remains authoritative and atomic.
+ * Invalid, expired, used and inactive-user tokens are deliberately indistinguishable.
+ */
+export async function verifyPasswordResetToken({ tenantId, token, withTenantFn = withTenant }) {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(tenantId || ''))
+      || !/^[A-Za-z0-9_-]{43}$/.test(String(token || ''))) return false;
+  const result = await withTenantFn(tenantId, client => client.query(
+    `SELECT 1 FROM password_reset_tokens r
+       JOIN app_users u ON u.id=r.user_id AND u.tenant_id=r.tenant_id
+       WHERE r.tenant_id=$1 AND r.token_hash=$2
+         AND r.used_at IS NULL AND r.expires_at>now() AND u.active
+       LIMIT 1`,
+    [tenantId, sha256(token)],
+  ));
+  return Boolean(result?.rows?.length);
+}
+
 function transport(smtpConfig = config.smtp, createTransport = nodemailer.createTransport) {
   if (!passwordResetSmtpReadiness(smtpConfig).configured) return null;
   return createTransport({
@@ -87,18 +106,32 @@ function transport(smtpConfig = config.smtp, createTransport = nodemailer.create
   });
 }
 
-export async function deliverPasswordReset({ email, fullName, url, smtpConfig = config.smtp, createTransport = nodemailer.createTransport }) {
+export async function deliverPasswordReset({ email, fullName, url, reason = 'self_service', smtpConfig = config.smtp, createTransport = nodemailer.createTransport }) {
   const smtp = transport(smtpConfig, createTransport);
   if (!smtp) return { delivered: false, reason: 'SMTP_NOT_CONFIGURED' };
 
   const safeName = String(fullName || '').replace(/[<>&]/g, '');
+  // Only the trusted admin endpoint can select the administrative template.
+  // Unrecognized reasons preserve the existing self-service wording.
+  const adminInitiated = reason === 'company_admin';
+  const subject = adminInitiated
+    ? 'Un administrador solicitó restablecer tu acceso a Nexo Klar'
+    : 'Restablece tu contraseña de Nexo Klar';
+  const message = adminInitiated
+    ? {
+      text: `Hola ${fullName || ''},\n\nUn administrador de tu empresa inició el restablecimiento de tu acceso a Nexo Klar. Para definir una nueva contraseña, utiliza este enlace dentro de 30 minutos:\n${url}\n\nEste enlace es de un solo uso. Si no esperabas este procedimiento, contacta al administrador de tu empresa antes de utilizarlo.`,
+      html: `<p>Hola ${safeName},</p><p>Un administrador de tu empresa inició el restablecimiento de tu acceso a Nexo Klar.</p><p>Para definir una nueva contraseña, utiliza este enlace:</p><p><a href="${url}">Restablecer mi acceso</a></p><p>El enlace vence en 30 minutos y solo puede utilizarse una vez.</p><p>Si no esperabas este procedimiento, contacta al administrador de tu empresa antes de utilizarlo.</p>`,
+    }
+    : {
+      text: `Hola ${fullName || ''},\n\nSolicitaste restablecer tu contraseña. Usa este enlace dentro de 30 minutos:\n${url}\n\nSi no realizaste esta solicitud, puedes ignorar este mensaje.`,
+      html: `<p>Hola ${safeName},</p><p>Solicitaste restablecer tu contraseña de Nexo Klar.</p><p><a href="${url}">Restablecer contraseña</a></p><p>El enlace vence en 30 minutos y solo puede utilizarse una vez. Si no realizaste esta solicitud, ignora este mensaje.</p>`,
+    };
   try {
     const result = await smtp.sendMail({
       from: smtpConfig.from,
       to: email,
-      subject: 'Restablece tu contraseña de Nexo Klar',
-      text: `Hola ${fullName || ''},\n\nSolicitaste restablecer tu contraseña. Usa este enlace dentro de 30 minutos:\n${url}\n\nSi no realizaste esta solicitud, puedes ignorar este mensaje.`,
-      html: `<p>Hola ${safeName},</p><p>Solicitaste restablecer tu contraseña de Nexo Klar.</p><p><a href="${url}">Restablecer contraseña</a></p><p>El enlace vence en 30 minutos y solo puede utilizarse una vez. Si no realizaste esta solicitud, ignora este mensaje.</p>`,
+      subject,
+      ...message,
     });
     const recipient = String(email || '').trim().toLowerCase();
     const smtpAccepted = Array.isArray(result?.accepted)

@@ -13,12 +13,12 @@ before(async()=>{
 after(async()=>{mock.restoreAll();await db.close()})
 beforeEach(async()=>{
  rejectAudit=false;await db.exec('TRUNCATE tenant_module_state,audit_log')
- for(const[tenant,module,data]of [['a','trabajadores',[worker,{id:'invalid',nombre:'Legado QA',rut:'incorrecto'}]],['a','minas',[{id:'qa-client',nombre:'Cliente QA'}]],['b','trabajadores',[{id:'foreign',nombre:'Otra empresa QA',rut:'12.345.678-5'}]]])await db.query('INSERT INTO tenant_module_state(tenant_id,module_key,data)VALUES($1,$2,$3::jsonb)',[tenant,module,JSON.stringify(data)])
+ for(const[tenant,module,data]of [['a','trabajadores',[worker,{id:'invalid',nombre:'Legado QA',rut:'incorrecto'}]],['a','minas',[{id:'qa-client',nombre:'Cliente QA'}]],['b','trabajadores',[{id:'foreign',nombre:'Otra empresa QA',rut:'12.345.678-5'}]],['b','minas',[{id:'foreign-client',nombre:'Cliente de otra empresa'}]]])await db.query('INSERT INTO tenant_module_state(tenant_id,module_key,data)VALUES($1,$2,$3::jsonb)',[tenant,module,JSON.stringify(data)])
 })
-async function invoke(path,method,{tenant='a',id='qa-a',body={},query={}}={}){
+async function invoke(path,method,{tenant='a',id='qa-a',body={},query={},role='client_admin',permissions}={}){
  const layer=stateRouter.stack.find(layer=>layer.route?.path===path&&layer.route.methods[method])
  const res={statusCode:200,status(code){this.statusCode=code;return this},json(body){this.body=body;return this}}
- await layer.route.stack.at(-1).handle({auth:{tenantId:tenant,userId:'qa-user',role:'client_admin'},params:{workerId:id},body,query},res)
+ await layer.route.stack.at(-1).handle({auth:{tenantId:tenant,userId:'qa-user',role,permissions},params:{workerId:id},body,query},res)
  return res
 }
 test('scoped and paginated reads return only authorized requested information',async()=>{
@@ -31,10 +31,26 @@ test('profile patch updates one person despite invalid legacy peers, with audit 
  assert.equal(result.statusCode,200);assert.equal(result.body.record.nombre,'Nombre QA actualizado')
  const rows=(await db.query("SELECT data FROM tenant_module_state WHERE tenant_id='a' AND module_key='trabajadores'")).rows[0].data
  assert.equal(rows[1].rut,'incorrecto')
- assert.equal((await db.query("SELECT data FROM tenant_module_state WHERE tenant_id='b'")).rows[0].data[0].nombre,'Otra empresa QA')
+ assert.equal((await db.query("SELECT data FROM tenant_module_state WHERE tenant_id='b' AND module_key='trabajadores'")).rows[0].data[0].nombre,'Otra empresa QA')
  assert.equal((await db.query('SELECT * FROM audit_log')).rows.length,1)
  const stale=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{nombre:'Edición obsoleta'},revision:recordRevision(worker)}})
  assert.equal(stale.statusCode,409);assert.equal(stale.body.error,'RECORD_VERSION_CONFLICT')
+})
+test('profile saves linked clients, rating and schedule and rejects another tenant client',async()=>{
+ const patch={mineras:['qa-client'],calificacion:'bueno',regimen:'7x7'}
+ const saved=await invoke('/records/trabajadores/:workerId','patch',{body:{patch,revision:recordRevision(worker)}})
+ assert.equal(saved.statusCode,200);assert.deepEqual(saved.body.record.mineras,['qa-client']);assert.equal(saved.body.record.calificacion,'bueno');assert.equal(saved.body.record.regimen,'7x7')
+ const reread=await invoke('/records/trabajadores/:workerId','get');assert.deepEqual(reread.body.record.mineras,['qa-client']);assert.equal(reread.body.record.regimen,'7x7')
+ const foreign=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{mineras:['foreign-client']},revision:saved.body.revision}})
+ assert.equal(foreign.statusCode,409);assert.equal(foreign.body.error,'INVALID_REFERENCE')
+ const again=await invoke('/records/trabajadores/:workerId','get');assert.deepEqual(again.body.record.mineras,['qa-client'])
+ assert.equal((await db.query('SELECT * FROM audit_log')).rows.length,1)
+})
+test('client links cannot be changed when this user is denied client-module access',async()=>{
+ const result=await invoke('/records/trabajadores/:workerId','patch',{role:'rrhh',permissions:{modules:{trabajadores:true,minas:false}},body:{patch:{mineras:['qa-client']},revision:recordRevision(worker)}})
+ assert.equal(result.statusCode,403);assert.equal(result.body.error,'MODULE_PERMISSION_DENIED')
+ const reread=await invoke('/records/trabajadores/:workerId','get');assert.equal(reread.body.record.mineras,undefined)
+ assert.equal((await db.query('SELECT * FROM audit_log')).rows.length,0)
 })
 test('audit failure rolls back the profile update',async()=>{
  rejectAudit=true
