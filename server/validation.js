@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { roleCanWriteStateKey } from '../shared/role-access.js';
+import { isPermittedWorkerRating } from '../shared/worker-performance-rating.js';
 import { OPPORTUNITY_COLLECTIONS, opportunityIdentity, opportunityIsClosed, opportunityRows, opportunityFields } from '../shared/opportunity-domain.js';
 import { isValidChilePhone, isValidRut, normalizeChilePhone, normalizeRut } from './security.js';
 import { operationalDay } from '../shared/operational-date.js';
@@ -974,6 +975,7 @@ export function validateAppendChanges(current, proposed, keys) {
     }
     validateWorkerBirthDate(worker);
     validateWorkerEmail(worker);
+    if (!isPermittedWorkerRating(worker.calificacion, undefined)) conflict('Selecciona una evaluación de desempeño válida (MESA-03).', 'INVALID_WORKER_RATING');
     validateWorkerHelmet(worker, appendState, null, { requireDecisionForNew: true });
     validateWorkerItems(worker);
     if ((worker.mineras || []).some(id => !mineIds.has(String(id)))) conflict('La persona referencia un cliente inexistente.', 'INVALID_REFERENCE');
@@ -1064,6 +1066,7 @@ export function validateTenantState(input, { previousState = null, legacyHelmetI
     validateWorkerBirthDate(worker);
     const previousWorker = previousWorkers.get(String(worker.id));
     validateWorkerEmail(worker, previousWorker);
+    if (!isPermittedWorkerRating(worker.calificacion, previousWorker?.calificacion)) conflict('Selecciona una evaluación de desempeño válida (MESA-03).', 'INVALID_WORKER_RATING');
     const allowLegacyImport = legacyHelmetImportIds instanceof Set && legacyHelmetImportIds.has(String(worker.id));
     validateWorkerHelmet(worker, state, previousWorker, {
       requireDecisionForNew: Boolean(previousState),
