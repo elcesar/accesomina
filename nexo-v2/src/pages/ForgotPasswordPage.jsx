@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { Link } from 'react-router-dom'
 import { IconSend } from '@tabler/icons-react'
 import { api } from '../services/api.js'
@@ -42,7 +43,7 @@ export default function ForgotPasswordPage() {
   return (
     <main className="nk-recovery-page">
       <section className="nk-recovery-card">
-        <img className="nk-recovery-logo" src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+        <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
         <p className="nk-recovery-kicker">Recuperar acceso</p>
         <h1>Restablece tu contraseña</h1>
         <p className="nk-recovery-copy">
@@ -59,14 +60,14 @@ export default function ForgotPasswordPage() {
             )}
           </>
         ) : (
-          <form className="nk-recovery-form" onSubmit={submit}>
+          <form noValidate className="nk-recovery-form" onSubmit={submit}>
             <label className="nk-recovery-field">
-              RUT empresa
+              RUT empresa (obligatorio)
               <RutInput
                 required
                 value={form.rut}
                 onChange={value => { setForm(current => ({ ...current, rut: value })); setFieldErrors(current => ({ ...current, rut: '' })) }}
-                placeholder="12.345.678-9"
+                placeholder="Ej.: XX.XXX.XXX-X"
                 autoComplete="organization"
                 aria-invalid={Boolean(fieldErrors.rut)}
                 aria-describedby={fieldErrors.rut ? 'recovery-rut-error' : undefined}
@@ -75,7 +76,7 @@ export default function ForgotPasswordPage() {
               {fieldErrors.rut && <span id="recovery-rut-error" className="nk-field-error">{fieldErrors.rut}</span>}
             </label>
             <label className="nk-recovery-field">
-              Correo autorizado
+              Correo autorizado (obligatorio)
               <EmailInput
                 required
                 value={form.email}

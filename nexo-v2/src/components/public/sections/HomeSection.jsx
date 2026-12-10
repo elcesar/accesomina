@@ -1,3 +1,5 @@
+import { publicAsset } from '../../../services/public-asset.js'
+
 const points = [
   ['Una fuente común', 'Tu equipo trabaja con información ordenada, conectada y disponible.'],
   ['Órdenes de servicio preparadas', 'Detecta vencimientos, faltantes y restricciones antes de iniciar el trabajo.'],
@@ -10,7 +12,7 @@ const productNotes = [
   ['Información conectada', 'Accede desde el cliente hasta cada persona, recurso y documento.'],
 ]
 
-export default function HomeSection({ openDemo, openPreview, onNavigate }) {
+export default function HomeSection({ openPreview, onNavigate }) {
   return (
     <section id="inicio" className="nk-hero nk-public-section">
       <div className="nk-hero-copy">
@@ -23,9 +25,9 @@ export default function HomeSection({ openDemo, openPreview, onNavigate }) {
         </p>
 
         <div className="nk-actions">
-          <button className="nk-button nk-button-primary" type="button" onClick={openDemo}>
-            Solicitar demostración
-          </button>
+          <a className="nk-button nk-button-primary" href="mailto:contacto@nexoklar.com">
+            Escribir a contacto@nexoklar.com
+          </a>
           <button
             className="nk-button nk-button-secondary"
             type="button"
@@ -45,14 +47,14 @@ export default function HomeSection({ openDemo, openPreview, onNavigate }) {
         </div>
       </div>
 
-      <div className="nk-hero-product" aria-label="Vista real de Nexo Klar">
+      <div className="nk-hero-product" aria-label="Ilustración de Nexo Klar">
         <button
           className="nk-image-button"
           type="button"
           onClick={openPreview}
           aria-label="Ampliar vista del panel de control de Nexo Klar"
         >
-          <img src="/dashboard-demo.png" alt="Panel de control real de Nexo Klar" />
+          <img src={publicAsset('/product-overview.svg')} alt="Ilustración demostrativa del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas." />
         </button>
 
         <div className="nk-card-grid nk-hero-product-notes" aria-label="Información del panel">

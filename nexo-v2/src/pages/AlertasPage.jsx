@@ -1,3 +1,6 @@
+import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
+import EmptyState from '../components/ui/EmptyState.jsx'
+import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { IconAlertTriangle, IconPaperclip, IconRefresh, IconUser } from '@tabler/icons-react'
@@ -78,7 +81,8 @@ export default function AlertasPage() {
 
   const state = response?.state || response || {}
   const people = rows(state.trabajadores)
-  const allAlerts = useMemo(() => operationalAlerts(state), [state])
+  const evidence = useEvidenceAvailability(people)
+  const allAlerts = useMemo(() => operationalAlerts(state,evidence.files), [state,evidence.files])
 
   const groups = useMemo(() => Object.values(allAlerts.reduce((out, item, index) => {
     const id = relatedId(item) || `unrelated-${index}`
@@ -128,7 +132,8 @@ export default function AlertasPage() {
   }
 
   return <section className="nk-alerts-page">
-<header className="nk-module-header"><div><h1>Alertas</h1><p>Prioriza vencimientos, no habilitaciones y pendientes derivados de la información operacional y abre el contexto donde deben resolverse.</p></div><button className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={16}/>Actualizar</button></header>
+    {evidence.canVerify === false && <p role="status">La disponibilidad documental no es verificable con tus permisos.</p>}
+<header className="nk-module-header"><div><h1>Alertas</h1><p>Prioriza vencimientos, no habilitaciones y pendientes derivados de la información operacional y abre el contexto donde deben resolverse.</p></div><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={() => { evidence.retry(); load() }} disabled={loading}><IconRefresh size={16}/>Actualizar</ActionButton></header>
 
     <div className="nk-alert-summary">{Object.entries(CATEGORY).map(([key, [label, copy]]) => <button key={key} type="button" aria-pressed={filter === key} className={filter === key ? 'active' : ''} onClick={() => selectFilter(key)}><b>{loading ? '…' : counts[key]}</b><span>{label}</span><small>{copy}</small></button>)}</div>
     {status && <div className="nk-control-feedback"><span>{status}</span><button className="nk-button nk-button-quiet" type="button" onClick={() => setStatus('')}>Cerrar</button></div>}
@@ -140,10 +145,10 @@ export default function AlertasPage() {
       const detailId = `alert-detail-${group.key}`
       const summary = ['critical', 'upcoming', 'operation'].map(kind => [group.items.filter(item => alertKind(item) === kind).length, kind]).filter(([count]) => count).map(([count, kind]) => `${count} ${kind === 'critical' ? 'crítica' : kind === 'upcoming' ? 'próxima' : 'operativa'}${count === 1 ? '' : 's'}`).join(' · ')
       const personMeta = group.person
-        ? [group.person.rut || 'Sin RUT', group.person.cargo || group.person.especialidad || 'Sin cargo', group.serviceContext ? `OS: ${group.serviceContext}` : 'Sin orden asignada'].join(' · ')
+        ? [group.person.rut || 'Sin RUT', group.person.cargo || group.person.especialidad || 'Sin cargo', group.serviceContext ? `Orden de servicio: ${group.serviceContext}` : 'Sin orden asignada'].join(' · ')
         : 'Cliente, contrato, recurso u orden relacionada'
 
       return <article className="nk-alert-group" key={group.key}><button className="nk-alert-group-trigger" type="button" aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded ? 'Ocultar' : 'Mostrar'} ${group.items.length} alertas de ${group.label}`} onClick={() => toggleGroup(group.key)}><span><b>{group.label}</b><small>{personMeta}</small></span><span className="nk-alert-toggle-summary">{summary}</span><span className="nk-alert-plus" aria-hidden="true">{expanded ? '−' : '+'}</span></button>{expanded && <div id={detailId} className="nk-alert-group-detail"><div className="nk-alert-actions">{group.person && <button className="nk-button nk-button-secondary" type="button" onClick={() => navigate(`/app/trabajadores/${group.person.id}`)}><IconUser size={15}/>Ver ficha</button>}<label className="nk-button nk-button-primary"><IconPaperclip size={15}/>Adjuntar evidencia<input type="file" onChange={event => upload(event, group)} accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"/></label></div><ul className="nk-alert-list">{group.items.map((item, index) => { const path = contextPath(item, group); return <li key={item.id || index}><IconAlertTriangle size={16}/><div><b>{titleFor(item)}</b><span>{messageFor(item)}</span></div><span className={`nk-badge ${alertKind(item) === 'critical' ? 'nk-badge-error' : alertKind(item) === 'upcoming' ? 'nk-badge-warn' : 'nk-badge-neutral'}`}>{item.urgencia || 'operativa'}</span>{path && <button type="button" className="nk-button nk-button-quiet nk-alert-context-link" onClick={() => navigate(path)}>Abrir contexto</button>}</li> })}</ul></div>}</article>
-    }) : <div className="nk-module-empty"><IconAlertTriangle size={28}/><b>No hay alertas en esta categoría</b><span>La vista se recalcula desde personas, contratos, órdenes de servicio y alertas registradas.</span></div>}</div>
+    }) : <div className="nk-module-empty"><EmptyState objectLabel="alertas en esta categoría" description="La vista se recalcula desde personas, contratos, órdenes de servicio y alertas registradas." /></div>}</div>
   </section>
 }

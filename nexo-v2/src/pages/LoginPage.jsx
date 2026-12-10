@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../services/auth.jsx'
 import { isValidRut } from '../services/rut.js'
@@ -26,20 +27,12 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [rutError, setRutError] = useState('')
+  const [passwordError, setPasswordError] = useState('')
   const [emailValidationRequested, setEmailValidationRequested] = useState(false)
   const [mfaRequired, setMfaRequired] = useState(false)
   const [mfaCode, setMfaCode] = useState('')
-  const [backendBuild, setBackendBuild] = useState(null)
   const passwordReset = location.state?.passwordReset === true
-
-  useEffect(() => {
-    let active = true
-    fetch('/api/health', { cache: 'no-store' })
-      .then(response => response.ok ? response.json() : null)
-      .then(build => { if (active && build) setBackendBuild(build) })
-      .catch(() => {})
-    return () => { active = false }
-  }, [])
 
   const handleChange = (e) => {
     setForm(f => ({ ...f, [e.target.name]: e.target.value }))
@@ -49,8 +42,15 @@ export default function LoginPage() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (!mfaRequired) {
+      const rutMessage = isValidRut(form.rut) ? '' : 'Ingresa un RUT de empresa válido.'
+      const passwordMessage = form.password ? '' : 'Ingresa tu contraseña.'
+      setRutError(rutMessage)
+      setPasswordError(passwordMessage)
       setEmailValidationRequested(true)
-      if (validateEmail(form.email, { required: true })) return
+      if (rutMessage || passwordMessage || validateEmail(form.email, { required: true })) {
+        document.getElementById(rutMessage ? 'login-rut' : validateEmail(form.email, { required: true }) ? 'login-email' : 'login-password')?.focus()
+        return
+      }
     }
     if (!isValidRut(form.rut)) {
       setError('El RUT de la empresa no es válido. Revisa sus números y dígito verificador.')
@@ -90,7 +90,7 @@ export default function LoginPage() {
       <div className="nk-login-brand">
         <img
           className="nk-login-brand-logo"
-          src="/brand/NK-blanco-horizontal.svg"
+          src={publicAsset('/brand/NK-blanco-horizontal.svg')}
           alt="Nexo Klar"
         />
 
@@ -122,7 +122,7 @@ export default function LoginPage() {
       <div className="nk-login-content">
         <div className="nk-login-form-wrap">
           <div className="nk-login-mobile-logo">
-            <img src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+            <img src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
           </div>
 
           {!mfaRequired ? (
@@ -148,19 +148,23 @@ export default function LoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="nk-login-form">
+          <form noValidate onSubmit={handleSubmit} className="nk-login-form">
             {!mfaRequired ? (
               <>
                 <Field label="RUT empresa" htmlFor="login-rut" required>
                   <RutInput
                     id="login-rut"
                     name="rut"
+                    aria-invalid={Boolean(rutError)}
+                    aria-describedby={rutError ? 'login-rut-error' : undefined}
+                    onBlur={() => setRutError(isValidRut(form.rut) ? '' : 'Ingresa un RUT de empresa válido.')}
                     value={form.rut}
                     onChange={value => { setForm(current => ({ ...current, rut: value })); setError(null) }}
-                    placeholder="12.345.678-9"
+                    placeholder="Ej.: XX.XXX.XXX-X"
                     required
                     autoComplete="organization"
                   />
+                  {rutError && <p id="login-rut-error" role="alert" className="nk-field-error">{rutError}</p>}
                 </Field>
 
                 <Field label="Correo" htmlFor="login-email" required>
@@ -182,6 +186,8 @@ export default function LoginPage() {
                       className="nk-input"
                       id="login-password"
                       name="password"
+                      aria-invalid={Boolean(passwordError)}
+                      aria-describedby={passwordError ? 'login-password-error' : undefined}
                       type={showPassword ? 'text' : 'password'}
                       value={form.password}
                       onChange={handleChange}
@@ -198,6 +204,7 @@ export default function LoginPage() {
                       {showPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
                     </button>
                   </div>
+                  {passwordError && <p id="login-password-error" role="alert" className="nk-field-error">{passwordError}</p>}
                 </Field>
 
                 <div className="nk-login-recovery-link">
@@ -205,8 +212,9 @@ export default function LoginPage() {
                 </div>
               </>
             ) : (
-              <Field label="Código de autenticación">
+              <Field label="Código de autenticación" htmlFor="login-mfa" required>
                 <input
+                  id="login-mfa"
                   className="nk-input nk-login-mfa-input"
                   value={mfaCode}
                   onChange={e => setMfaCode(e.target.value)}
@@ -254,10 +262,6 @@ export default function LoginPage() {
             <Link className="nk-link nk-touch-target" to="/">← Volver al inicio</Link>
           </p>
 
-          <div className="nk-login-build-version" title="Versiones desplegadas">
-            <span>Frontend v{__APP_VERSION__} · {__COMMIT_HASH__}</span>
-            <span>Backend {backendBuild ? `v${backendBuild.version} · ${backendBuild.commit}` : 'no disponible'}</span>
-          </div>
         </div>
       </div>
     </div>

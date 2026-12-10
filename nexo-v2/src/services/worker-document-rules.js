@@ -72,25 +72,40 @@ export function documentRule(typeOrCode, name, documentType) {
   return { key: code.toLowerCase().replaceAll('_', '-'), code, ...RULES[code] }
 }
 
+// Presentation only: the original name and category remain unchanged in storage.
+export function documentTypeLabel(item = {}) {
+  const code = resolveDocumentType(item.documentType, item.type, item.name || item.nombre)
+  return DOCUMENT_TYPE_OPTIONS.find(option => option.value === code)?.label || 'Otro documento'
+}
+
+export function documentDisplayName(item = {}) {
+  const name = item.name || item.nombre || ''
+  const code = resolveDocumentType(item.documentType, item.type, name)
+  const historicalCvNames = new Set(['cv', 'cv actualizado', 'curriculum vitae', 'curriculum / antecedentes'])
+  return code === 'CV' && historicalCvNames.has(normalized(name)) ? 'Currículum vitae' : name
+}
+
 export function workerItemType(documentType, name = '') {
   return ITEM_TYPE_BY_DOCUMENT_TYPE[resolveDocumentType(documentType, '', name)] || 'documento'
 }
 
 export function hasRequiredEvidence(item) {
- const rule=documentRule(item?.type,item?.name,item?.documentType)
- const files=Array.isArray(item?.files)?item.files:[]
- if(!rule.twoSided)return item?.fileAvailability==='available'||files.some(file=>file.availability==='available')
- const sides=new Set(files.filter(file=>file.fileId&&file.availability==='available').map(file=>file.side))
- return sides.has('front')&&sides.has('back')&&Boolean(item?.vence)
+  const rule = documentRule(item?.type, item?.name, item?.documentType)
+
+  const files = Array.isArray(item?.files) ? item.files : []
+  if (!rule.twoSided) return Boolean(item?.fileId || files.some(file => file?.fileId))
+  const sides = new Set(files.filter(file => file?.fileId && file?.side).map(file => file.side))
+  return sides.has('front') && sides.has('back')
 }
+
 export function documentEvidenceMessage(item) {
- if(hasRequiredEvidence(item))return ''
- const rule=documentRule(item?.type,item?.name,item?.documentType),files=Array.isArray(item?.files)?item.files:[]
- const pending=item?.fileAvailability==='pending'||files.some(file=>file.availability==='pending')
- if(!rule.twoSided)return pending?'Verificación del archivo pendiente':'Archivo no disponible'
- const sides=new Set(files.filter(file=>file.fileId&&file.availability==='available').map(file=>file.side)),missing=[]
- if(!sides.has('front'))missing.push('anverso disponible')
- if(!sides.has('back'))missing.push('reverso disponible')
- if(!item?.vence)missing.push('fecha de vencimiento')
- return `${pending?'Verificación pendiente. ':''}Falta ${missing.join(', ')}`
+  if (hasRequiredEvidence(item)) return ''
+  const rule = documentRule(item?.type, item?.name, item?.documentType)
+  const files = Array.isArray(item?.files) ? item.files : []
+  if (!rule.twoSided) return 'archivo no disponible'
+  const sides = new Set(files.filter(file => file?.fileId && file?.side).map(file => file.side))
+  const missing = []
+  if (!sides.has('front')) missing.push('anverso')
+  if (!sides.has('back')) missing.push('reverso')
+  return `Falta ${missing.join(', ')}`
 }

@@ -1,5 +1,8 @@
+import { calendarDaysUntil } from './calendar-date.js'
 import { mergeCollections } from './report-collections.js'
 import { documentEvidenceMessage, hasRequiredEvidence } from './worker-document-rules.js'
+import { verifiedDocumentStatus, isEvidenceIndeterminate } from './verified-document-status.js'
+import { helmetCompliance } from './helmet-compliance.js'
 export const rows = value => Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []
 export const normalize = value => String(value || '').trim().toLowerCase()
 export const isRestricted = person => Boolean(person?.bloqueado || person?.restringido || /bloquead|restringid/.test(normalize(person?.disponibilidad || person?.operationalStatus)))
@@ -19,12 +22,7 @@ const itemMatchesRequirement = (item, requirement) => {
   return (!requirement.type || normalize(item?.type) === requirement.type) && requirement.matches.some(match => name.includes(match))
 }
 
-export function daysUntil(value) {
-  if (!value) return null
-  const target = new Date(`${String(value).slice(0, 10)}T23:59:59`)
-  if (Number.isNaN(target.getTime())) return null
-  return Math.ceil((target - new Date()) / 86400000)
-}
+export function daysUntil(value) { return calendarDaysUntil(value) }
 
 export function alertKind(item) {
   const urgency = normalize(item.urgencia || item.estado)
@@ -36,7 +34,7 @@ export function alertKind(item) {
   return 'operation'
 }
 
-export function deriveOperationalAlerts(state) {
+export function deriveOperationalAlerts(state, evidence = null) {
   const derived = []
   const people = rows(state.trabajadores)
   const contracts = rows(state.contratos)
@@ -46,10 +44,25 @@ export function deriveOperationalAlerts(state) {
     const items = rows(person.workerItems)
     REQUIRED_WORKER_ITEMS.forEach(requirement => {
       const matches = items.filter(item => itemMatchesRequirement(item, requirement))
-      const match = matches.find(item => hasRequiredEvidence(item)) || matches[0]
-      if (!match || !hasRequiredEvidence(match)) {
-        const detail = match ? ` (${documentEvidenceMessage(match)})` : ''
-        derived.push({ id: `derived-person-required-${person.id}-${requirement.name}`, tipo: requirement.type, urgencia: 'critico', trabId: person.id, msg: `${person.nombre}: falta ${requirement.name}${detail}`, derived: true })
+      if (evidence === null) {
+        const match = matches.find(item => hasRequiredEvidence(item)) || matches[0]
+        if (!match || !hasRequiredEvidence(match)) {
+          const detail = match ? ` (${documentEvidenceMessage(match)})` : ''
+          derived.push({ id: `derived-person-required-${person.id}-${requirement.name}`, tipo: requirement.type, urgencia: 'critico', trabId: person.id, msg: `${person.nombre}: falta ${requirement.name}${detail}`, derived: true })
+        }
+        return
+      }
+      const structural=matches.filter(item=>hasRequiredEvidence(item))
+      const statuses=structural.map(item=>verifiedDocumentStatus(item,evidence))
+      // Expired/rejected evidence is handled independently below; this check
+      // concerns physical availability only, not a new operational policy.
+      if(statuses.some(status=>!isEvidenceIndeterminate(status) && status.label!=='Archivo no disponible'))return
+      const uncertain=statuses.find(status=>status.label==='No verificable con tus permisos') || statuses.find(status=>status.label==='No se pudo verificar') || statuses.find(isEvidenceIndeterminate)
+      if(uncertain) {
+        derived.push({ id: `derived-person-required-${person.id}-${requirement.name}`,tipo:requirement.type,urgencia:'revision',trabId:person.id,msg:`${person.nombre}: ${requirement.name}: ${uncertain.label}`,derived:true,advisory:true,blocksOperation:false })
+      } else {
+        const detail=structural.length?' (Archivo no disponible)':matches[0]?` (${documentEvidenceMessage(matches[0])})`:''
+        derived.push({ id:`derived-person-required-${person.id}-${requirement.name}`,tipo:requirement.type,urgencia:'critico',trabId:person.id,msg:`${person.nombre}: falta ${requirement.name}${detail}`,derived:true })
       }
     })
 
@@ -63,6 +76,20 @@ export function deriveOperationalAlerts(state) {
       else if (left !== null && left <= 7) derived.push({ id: `derived-person-critical-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'critico', trabId: person.id, msg: `${person.nombre}: ${item.name || 'antecedente'} vence en ${left}d`, derived: true })
       else if (left !== null && left <= 30) derived.push({ id: `derived-person-upcoming-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'proximo', trabId: person.id, msg: `${person.nombre}: ${item.name || 'antecedente'} vence en ${left}d`, derived: true })
     })
+
+    const helmet = helmetCompliance(person, state)
+    if (helmet.warning) {
+      derived.push({
+        id: `derived-person-helmet-${person.id}`,
+        tipo: 'epp',
+        urgencia: 'proximo',
+        trabId: person.id,
+        msg: `${person.nombre}: ${helmet.label.toLowerCase()}. ${helmet.detail}`,
+        derived: true,
+        advisory: true,
+        blocksOperation: false,
+      })
+    }
 
     if (isRestricted(person)) {
       derived.push({ id: `derived-person-blocked-${person.id}`, tipo: 'persona', urgencia: 'critico', trabId: person.id, msg: `${person.nombre}: persona no habilitada para operar`, derived: true })
@@ -84,6 +111,6 @@ export function deriveOperationalAlerts(state) {
   return derived
 }
 
-export function operationalAlerts(state) {
-  return [...rows(state.alertas), ...deriveOperationalAlerts(state)]
+export function operationalAlerts(state, evidence = null) {
+  return [...rows(state.alertas), ...deriveOperationalAlerts(state, evidence)]
 }

@@ -1,3 +1,6 @@
+import { ActionButton } from '../components/ui/ActionButton.jsx'
+import { includesSearch } from '../services/search.js'
+import { calendarDaysUntil } from '../services/calendar-date.js'
 import { localDate } from '../services/calendar-date.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconBuilding, IconExternalLink, IconFile, IconRefresh, IconSearch, IconUpload, IconX } from '@tabler/icons-react'
@@ -37,12 +40,16 @@ const REQUIREMENTS = [
 
 const asRows = value => Array.isArray(value) ? value : []
 
-function daysUntil(date) {
-  if (!date) return null
-  const target = new Date(`${date}T23:59:59`)
-  if (Number.isNaN(target.getTime())) return null
-  return Math.ceil((target - new Date()) / 86400000)
+// Keep the stored requirement and historical records unchanged; this is a
+// presentation alias for the original default label only.
+function visibleDocumentName(doc) {
+  const isPortal = doc.reqId === 'credenciales_portal' || doc.id === 'ed_credenciales_portal'
+  return isPortal && doc.name === 'Usuarios y vigencia en portal de acreditación minera'
+    ? 'Usuarios y vigencia en portal de acreditación del cliente'
+    : doc.name
 }
+
+function daysUntil(date) { return calendarDaysUntil(date) }
 
 function statusFor(doc) {
   const requirement = REQUIREMENTS.find(item => item.id === doc.reqId) || doc
@@ -117,7 +124,7 @@ export default function CumplimientoCorporativoPage() {
     const term = query.trim().toLowerCase()
     return docs.filter(doc => {
       const status = statusFor(doc)
-      const matchesText = !term || [doc.name, doc.src, doc.notes].some(value => String(value || '').toLowerCase().includes(term))
+      const matchesText = !term || [visibleDocumentName(doc), doc.name, doc.src, doc.notes].some(value => includesSearch(String(value || ''), term))
       const matchesArea = !areaFilter || doc.area === areaFilter
       const matchesStatus = !statusFilter || (statusFilter === 'ok' ? status.key === 'ok' : statusFilter === 'faltante' ? status.key === 'faltante' : ['vencido', 'critico', 'proximo'].includes(status.key))
       return matchesText && matchesArea && matchesStatus
@@ -210,15 +217,15 @@ export default function CumplimientoCorporativoPage() {
     <div className="nk-compliance-page">
       <header className="nk-compliance-header">
         <div><h1>Documentación de la empresa</h1><p>Documentación legal, laboral, previsional y preventiva de la empresa.</p></div>
-        <button className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={15} /> Actualizar</button>
+        <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={15} /> Actualizar</ActionButton>
       </header>
 
       {error && <div className="nk-compliance-feedback error"><span>{error}</span><button className="nk-icon-button" type="button" onClick={() => setError('')}><IconX size={15} /></button></div>}
 
       <section className="nk-card nk-compliance-filters" aria-label="Filtros de documentación corporativa">
-        <label className="nk-search"><IconSearch size={16} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar documento..." /></label>
-        <select className="nk-select" value={areaFilter} onChange={event => setAreaFilter(event.target.value)}><option value="">Todas las áreas</option>{Object.entries(AREA_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-        <select className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="">Todos los estados</option><option value="ok">Cargado y vigente</option><option value="faltante">Faltante</option><option value="vencido">Vencido / crítico</option></select>
+        <label className="nk-search"><IconSearch size={16} /><input aria-label="Buscar documento..." value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar documento..." /></label>
+        <select aria-label="Filtrar por áreas" className="nk-select" value={areaFilter} onChange={event => setAreaFilter(event.target.value)}><option value="">Todas las áreas</option>{Object.entries(AREA_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+        <select aria-label="Filtrar por estados" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="">Todos los estados</option><option value="ok">Cargado y vigente</option><option value="faltante">Faltante</option><option value="vencido">Vencido / crítico</option></select>
       </section>
 
       <section className="nk-compliance-summary" aria-label="Resumen de cumplimiento corporativo">
@@ -239,17 +246,17 @@ export default function CumplimientoCorporativoPage() {
       <section className="nk-card nk-compliance-table-card">
         {loading ? <div className="nk-empty nk-compliance-empty"><IconFile size={30} /><p className="nk-empty-title">Cargando documentación…</p></div> : (
           <div className="nk-table-wrapper">
-            <table className="nk-table nk-compliance-table">
-              <thead><tr><th>Documento</th><th>Área</th><th>Estado</th><th>Vence</th><th>Respaldo</th><th>Observación</th></tr></thead>
+            <table className="nk-table nk-compliance-table"><caption className="nk-visually-hidden">Cumplimiento corporativo</caption>
+              <thead><tr><th scope="col">Documento</th><th scope="col">Área</th><th scope="col">Estado</th><th scope="col">Vence</th><th scope="col">Respaldo</th><th scope="col">Observación</th></tr></thead>
               <tbody>{filtered.map(doc => {
                 const status = statusFor(doc)
                 const requirement = REQUIREMENTS.find(item => item.id === doc.reqId)
                 return (
                   <tr key={doc.id}>
-                    <td><div className="nk-compliance-doc"><strong title={doc.name}>{doc.name}</strong><span title={doc.src || requirement?.src || ''}>{doc.src || requirement?.src || ''}</span></div></td>
+                    <td><div className="nk-compliance-doc"><strong title={visibleDocumentName(doc)}>{visibleDocumentName(doc)}</strong><span title={doc.src || requirement?.src || ''}>{doc.src || requirement?.src || ''}</span></div></td>
                     <td><span className="nk-compliance-area">{AREA_LABELS[doc.area] || doc.area}</span></td>
                     <td><span className={`nk-badge ${status.cls}`}>{status.label}</span></td>
-                    <td>{requirement?.expires === false ? <span className="nk-compliance-na">No aplica</span> : <input className="nk-input nk-compliance-date" type="date" value={doc.vence || ''} onChange={event => patchDraft(doc.id, 'vence', event.target.value)} onBlur={() => persistDoc(doc.id)} aria-label={`Fecha de vencimiento de ${doc.name}`} />}</td>
+                    <td>{requirement?.expires === false ? <span className="nk-compliance-na">No aplica</span> : <input className="nk-input nk-compliance-date" type="date" value={doc.vence || ''} onChange={event => patchDraft(doc.id, 'vence', event.target.value)} onBlur={() => persistDoc(doc.id)} aria-label={`Fecha de vencimiento de ${visibleDocumentName(doc)}`} />}</td>
                     <td>
                       <div className="nk-compliance-evidence-cell">
                         {doc.cloudUrl ? <a className="nk-context-link nk-compliance-evidence" href={doc.cloudUrl} target="_blank" rel="noreferrer" title={doc.cloudUrl}><IconExternalLink size={13} /> Ver</a> : doc.fileId ? <a className="nk-context-link nk-compliance-evidence" href={`/api/files/${encodeURIComponent(doc.fileId)}`} download title={doc.fileName || 'Descargar respaldo'}><IconFile size={13} /> {doc.fileName || 'Archivo'}</a> : <span className="nk-compliance-na">Sin respaldo</span>}
@@ -259,7 +266,7 @@ export default function CumplimientoCorporativoPage() {
                         </div>
                       </div>
                     </td>
-                    <td><input className="nk-input nk-compliance-note" title={doc.notes || ''} value={doc.notes || ''} onChange={event => patchDraft(doc.id, 'notes', event.target.value)} onBlur={() => persistDoc(doc.id)} placeholder="Observación" aria-label={`Observación de ${doc.name}`} /></td>
+                    <td><input className="nk-input nk-compliance-note" title={doc.notes || ''} value={doc.notes || ''} onChange={event => patchDraft(doc.id, 'notes', event.target.value)} onBlur={() => persistDoc(doc.id)} placeholder="Observación" aria-label={`Observación de ${visibleDocumentName(doc)}`} /></td>
                   </tr>
                 )
               })}</tbody>
