@@ -74,6 +74,25 @@ export async function createPasswordReset({ tenantId, user, requestedBy = null, 
   return { token, expiresAt, url: resetUrl(tenantId, token) };
 }
 
+
+/**
+ * Read-only token preflight. The redeem endpoint remains authoritative and atomic.
+ * Invalid, expired, used and inactive-user tokens are deliberately indistinguishable.
+ */
+export async function verifyPasswordResetToken({ tenantId, token, withTenantFn = withTenant }) {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(tenantId || ''))
+      || !/^[A-Za-z0-9_-]{43}$/.test(String(token || ''))) return false;
+  const result = await withTenantFn(tenantId, client => client.query(
+    `SELECT 1 FROM password_reset_tokens r
+       JOIN app_users u ON u.id=r.user_id AND u.tenant_id=r.tenant_id
+       WHERE r.tenant_id=$1 AND r.token_hash=$2
+         AND r.used_at IS NULL AND r.expires_at>now() AND u.active
+       LIMIT 1`,
+    [tenantId, sha256(token)],
+  ));
+  return Boolean(result?.rows?.length);
+}
+
 function transport(smtpConfig = config.smtp, createTransport = nodemailer.createTransport) {
   if (!passwordResetSmtpReadiness(smtpConfig).configured) return null;
   return createTransport({
