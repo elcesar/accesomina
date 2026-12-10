@@ -11,6 +11,7 @@ const {pool}=await import('../db.js');
 const {authenticate,requireCsrf,cookieName}=await import('../middleware.js');
 const {stateRouter,addedModuleFileIds,referencedFileIds}=await import('../routes/state.js');
 const {operationsRouter}=await import('../routes/operations.js');
+const {filesRouter}=await import('../routes/files.js');
 const {assertAvailableFileReferences}=await import('../worker-document-evidence.js');
 const token='synthetic-qa-session',csrf='synthetic-qa-csrf';
 const wait=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}};
@@ -26,7 +27,10 @@ test('unchanged or removed historical references do not block unrelated changes'
  assert.deepEqual(addedModuleFileIds([...legacy,{id:'second',fileId:'old-two'}],[{id:'second',fileId:'old-two'},...legacy]),[]);
  const anonymous=[{id:'parent',children:[{name:'first',fileId:'old-three'},{name:'other',fileId:'old-four'}]}];
  assert.deepEqual(addedModuleFileIds(anonymous,[{id:'parent',children:[{name:'other',fileId:'old-four'},{name:'first',fileId:'old-three'}]}]),[]);
- assert.deepEqual(addedModuleFileIds(anonymous,[{id:'parent',children:[{name:'second',fileId:'old-three'},{name:'other',fileId:'old-four'}]}]),['old-three']);
+ // Without a stable identifier a renamed item is indistinguishable from a move;
+ // preserve historical edits while rejecting any increase in reference count.
+ assert.deepEqual(addedModuleFileIds(anonymous,[{id:'parent',children:[{name:'second',fileId:'old-three'},{name:'other',fileId:'old-four'}]}]),[]);
+ assert.deepEqual(addedModuleFileIds(anonymous,[{id:'parent',children:[{name:'first',fileId:'old-three'},{name:'second',fileId:'old-three'},{name:'other',fileId:'old-four'}]}]),['old-three']);
  const uppercase='AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
  assert.ok(referencedFileIds([{fileId:uppercase}]).has(uppercase.toLowerCase()));
  assert.ok(referencedFileIds([{fileId:'Old-ID'}]).has('Old-ID'));
@@ -59,14 +63,15 @@ async function fixture(){
  await pool.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'worker_document',$4,'qa.pdf','application/pdf',1,'local',$5,$6,'clean')",[file,tenant,user,worker,`tenants/${tenant}/qa`,crypto.createHash('sha256').update('qa').digest('hex')]);
  const workerRecord={id:worker,nombre:'QA Persona',rut:'14.567.890-0',workerItems:[{id:doc,name:'QA documento',documentType:'OTHER',fileId:file}]};
  for(const [key,data] of [['trabajadores',[workerRecord]],['incidentes',[]],['mantenciones',[{id:project,nombre:'QA Servicio'}]]]) await pool.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by) VALUES($1,$2,$3::jsonb,1,$4)',[tenant,key,JSON.stringify(data),user]);
- const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use('/api/operations',operationsRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
+ const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use('/api/operations',operationsRouter);app.use('/api/files',filesRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
  const base=`http://127.0.0.1:${server.address().port}`;
  const headers={'cookie':`${cookieName()}=${token+tenant}`,'x-csrf-token':csrf,'content-type':'application/json'};
  const remove=()=>fetch(`${base}/api/state/workers/${worker}/documents/${doc}`,{method:'DELETE',headers}).then(async r=>({status:r.status,body:await r.json()}));
  const attach=()=>fetch(`${base}/api/state/modules`,{method:'PUT',headers,body:JSON.stringify({changes:{incidentes:{version:1,data:[{id:'incident-qa',mantId:project,tipo:'QA',descripcion:'Referencia sintética',fileId:file}]}}})}).then(async r=>({status:r.status,body:await r.json()}));
  const verify=()=>fetch(`${base}/api/operations/documents`,{method:'POST',headers,body:JSON.stringify({fileId:file,entityType:'worker_document',entityId:worker,documentType:'OTHER',checks:{}})}).then(async r=>({status:r.status,body:await r.json()}));
- return {tenant,file,server,remove,attach,verify};
+ const deleteFile=(id=file)=>fetch(`${base}/api/files/${id}`,{method:'DELETE',headers}).then(async r=>{const text=await r.text();return {status:r.status,body:text?JSON.parse(text):{}}});
+ return {tenant,file,server,remove,attach,verify,deleteFile};
 }
 
 // Intercept only the test harness query boundaries, not production routes.
@@ -128,3 +133,32 @@ test('deleting historical worker document with malformed file ID does not fail t
   const result=await f.remove();assert.equal(result.status,200,JSON.stringify(result));
  }finally{await new Promise(r=>f.server.close(r))}
 });
+async function verificationRace(order){
+ const f=await fixture(),reached=wait(),release=wait(),otherAtLock=wait();let gateUsed=false,lockObserved=false;
+ const original=pool.connect.bind(pool);
+ const connection=mock.method(pool,'connect',async(callback)=>{
+  if(typeof callback==='function')return original(callback);
+  const c=await original(),query=c.query.bind(c),releaseClient=c.release.bind(c);
+  c.query=async(sql,...args)=>{
+   const text=typeof sql==='string'?sql:'';
+   if(gateUsed&&!lockObserved&&text.includes('FROM tenants WHERE id=$1 FOR UPDATE')){lockObserved=true;otherAtLock.resolve();}
+   const result=await query(sql,...args);
+   const atDelete=text.includes('SELECT file_id FROM document_verifications');
+   const atVerify=text.includes('INSERT INTO document_verifications');
+   if(!gateUsed&&((order==='delete-first'&&atDelete)||(order==='verify-first'&&atVerify))){gateUsed=true;reached.resolve();await release.promise;}
+   return result;
+  };
+  c.release=(...args)=>{c.query=query;c.release=releaseClient;return releaseClient(...args)};return c;
+ });
+ try{
+  const first=order==='delete-first'?f.remove():f.verify();await bounded(reached.promise);
+  const second=order==='delete-first'?f.verify():f.remove();await bounded(otherAtLock.promise);release.resolve();
+  const [a,b]=await Promise.all([first,second]);connection.mock.restore();
+  const file=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];
+  const n=(await pool.query('SELECT count(*)::int AS n FROM document_verifications WHERE tenant_id=$1 AND file_id=$2',[f.tenant,f.file])).rows[0].n;
+  if(order==='delete-first'){assert.equal(a.status,200,JSON.stringify(a));assert.equal(b.status,409,JSON.stringify(b));assert.equal(n,0);}
+  else{assert.equal(a.status,201,JSON.stringify(a));assert.equal(b.status,200,JSON.stringify(b));assert.equal(n,1);assert.equal(file.deleted_at,null);}
+ }finally{release.resolve();connection.mock.restore();await new Promise(r=>f.server.close(r))}
+}
+test('concurrent verification first preserves file on deletion',{skip:!dbUrl,timeout:15000},()=>verificationRace('verify-first'));
+test('concurrent deletion first rejects stale verification',{skip:!dbUrl,timeout:15000},()=>verificationRace('delete-first'));
