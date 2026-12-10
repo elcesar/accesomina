@@ -59,6 +59,7 @@ async function completeRequiredSteps(page) {
   await expect(page.getByRole('heading', { name: 'Salud', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Siguiente', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'EPP', exact: true })).toBeVisible()
+  await page.getByRole('radio', { name: 'No', exact: true }).check()
   await page.getByRole('button', { name: 'Siguiente', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Guardar persona', exact: true })).toBeVisible()
 }
