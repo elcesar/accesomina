@@ -24,6 +24,8 @@ const STATE_MODULE_ALIASES = Object.freeze({
   eppDeliveries: 'epp',
   eppMeasurements: 'epp',
   eppCatalog: 'epp',
+  helmetColors: 'epp',
+  helmetPolicies: 'epp',
   empresaDocs: 'auditoria',
   acreditacionesMandante: 'auditoria',
   permisosTrabajo: 'auditoria',
@@ -63,7 +65,7 @@ const ROLE_READ_MODULES = Object.freeze({
 // module-level checks only for global creation shortcuts.
 const ROLE_WRITE_STATE_KEYS = Object.freeze({
   rrhh: new Set(['trabajadores', 'asignaciones', 'firmas', 'callouts', 'turnos', 'credenciales', 'hotelAsig', 'waGroups', 'contractTemplates', 'eppDeliveries', 'eppMeasurements']),
-  prevencion: new Set(['trabajadores', 'incidentes', 'protocolosSalud', 'permisosTrabajo', 'vehiculos', 'turnos', 'eppCatalog', 'eppDeliveries', 'eppMeasurements']),
+  prevencion: new Set(['trabajadores', 'incidentes', 'protocolosSalud', 'permisosTrabajo', 'vehiculos', 'turnos', 'eppCatalog', 'eppDeliveries', 'eppMeasurements', 'helmetColors', 'helmetPolicies']),
   acreditacion: new Set(['trabajadores', 'empresaDocs', 'acreditacionesMandante', 'permisosTrabajo', 'credenciales', 'firmas', 'eppDeliveries', 'eppMeasurements']),
 })
 

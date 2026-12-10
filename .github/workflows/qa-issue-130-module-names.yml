@@ -28,5 +28,6 @@ jobs:
           node-version: 22
       - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run build
       - run: pnpm exec playwright test e2e/qa-issue-130-module-names.spec.js --workers=1

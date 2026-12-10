@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { Link } from 'react-router-dom'
 import { IconSend } from '@tabler/icons-react'
 import { api } from '../services/api.js'
@@ -42,7 +43,7 @@ export default function ForgotPasswordPage() {
   return (
     <main className="nk-recovery-page">
       <section className="nk-recovery-card">
-        <img className="nk-recovery-logo" src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+        <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
         <p className="nk-recovery-kicker">Recuperar acceso</p>
         <h1>Restablece tu contraseña</h1>
         <p className="nk-recovery-copy">

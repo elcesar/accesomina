@@ -28,10 +28,13 @@ import { StatusBadge } from '../components/ui/StatusBadge.jsx'
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { comunasDeRegion, regionesChile } from '../config/chile-geography.js'
 import { WORKER_ASSIGNMENT_SHIFTS, WORKER_REGIMENS, WORKER_SPECIALTIES, isCanonicalWorkerRegimen, workerRegimenLabel } from '../config/worker-catalogs.js'
-import { PPE_SIZE_FIELDS, normalizeWorkerEpp, updateWorkerEpp } from '../config/ppe-catalog.js'
+import { HELMET_APPLICABILITY, PPE_SIZE_FIELDS, helmetOptions, normalizeWorkerEpp, updateWorkerEpp, updateWorkerHelmet } from '../config/ppe-catalog.js'
+import { helmetCompliance, helmetComplianceBadgeClass } from '../services/helmet-compliance.js'
 import {
   DOCUMENT_TYPE_OPTIONS,
+  documentDisplayName,
   documentRule,
+  documentTypeLabel,
   workerItemType,
 } from '../services/worker-document-rules.js'
 import { removeUploadedFiles, uploadDocumentFiles } from '../services/worker-document-upload.js'
@@ -147,7 +150,7 @@ function DataTab({ worker, emailError, clientes, proyectos, contratos, asignacio
       <Field label="Teléfono"><PhoneInput value={worker.tel || ''} onChange={value => onChange('tel', value)} /></Field>
       <Field label="Correo electrónico" htmlFor="worker-email"><EmailInput id="worker-email" value={worker.email} error={emailError} onChange={value => onChange('email', value)} /></Field>
       <Field label="Región"><select aria-label="Seleccionar región — Ficha Trabajador" className="nk-select" value={worker.region || ''} onChange={updateRegion}><option value="">Seleccionar región</option>{regionesChile.map(region => <option key={region} value={region}>{region}</option>)}</select></Field>
-      <Field label="Ciudad / comuna"><select aria-label="Seleccionar AFP — Ficha Trabajador" className="nk-select" value={worker.ciudad || ''} disabled={!worker.region} onChange={e => onChange('ciudad', e.target.value)}><option value="">{worker.region ? 'Seleccionar comuna o ciudad' : 'Primero selecciona una región'}</option>{worker.ciudad && !comunas.includes(worker.ciudad) && <option value={worker.ciudad}>{worker.ciudad}</option>}{comunas.map(comuna => <option key={comuna} value={comuna}>{comuna}</option>)}</select></Field>
+      <Field label="Ciudad / comuna"><select className="nk-select" value={worker.ciudad || ''} disabled={!worker.region} onChange={e => onChange('ciudad', e.target.value)}><option value="">{worker.region ? 'Seleccionar comuna o ciudad' : 'Primero selecciona una región'}</option>{worker.ciudad && !comunas.includes(worker.ciudad) && <option value={worker.ciudad}>{worker.ciudad}</option>}{comunas.map(comuna => <option key={comuna} value={comuna}>{comuna}</option>)}</select></Field>
       <Field label="Fecha de nacimiento"><BirthDateInput value={worker.nacimiento || ''} onChange={value => onChange('nacimiento', value)} /></Field>
       <Field label="AFP"><select aria-label="Seleccionar AFP — Ficha Trabajador" className="nk-select" value={worker.afp || ''} onChange={e => onChange('afp', e.target.value)}><option value="">Seleccionar AFP</option>{worker.afp && !AFP_CHILE.includes(worker.afp) && <option value={worker.afp}>{worker.afp}</option>}{AFP_CHILE.map(item => <option key={item} value={item}>{item}</option>)}</select></Field>
       <Field label="Previsión de salud"><select aria-label="Seleccionar previsión de salud — Ficha Trabajador" className="nk-select" value={worker.salud || ''} onChange={e => onChange('salud', e.target.value)}><option value="">Seleccionar previsión de salud</option>{worker.salud && !PREVISION_SALUD_CHILE.includes(worker.salud) && <option value={worker.salud}>{worker.salud}</option>}{PREVISION_SALUD_CHILE.map(item => <option key={item} value={item}>{item}</option>)}</select></Field>
@@ -294,7 +297,7 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
       {evidenceMissing && <p id="worker-document-evidence-hint" className="nk-field-help">{evidenceHint}</p>}
       <div className="nk-person-grid">
         <Field label="Tipo" htmlFor="worker-document-type"><select id="worker-document-type" className="nk-select" value={form.documentType} onChange={e => setForm(f => { const documentType = e.target.value; const selected = DOCUMENT_TYPE_OPTIONS.find(option => option.value === documentType); const previous = DOCUMENT_TYPE_OPTIONS.find(option => option.value === f.documentType); const useSuggestedName = !f.name.trim() || f.name === previous?.label; const name = useSuggestedName ? (selected?.label || '') : f.name; return { ...f, documentType, name, vence: documentRule(documentType, name).expiration === 'never' ? '' : f.vence } })}>{documentTypes.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
-        <Field label="Nombre / referencia" htmlFor="worker-document-name"><input id="worker-document-name" className="nk-input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value, vence: documentRule(f.documentType, e.target.value).expiration === 'never' ? '' : f.vence }))} list={`sugg-${tabKey}`} /><datalist id={`sugg-${tabKey}`}>{reqs.map(r => <option key={r.name} value={r.name} />)}</datalist></Field>
+        <Field label="Nombre / referencia" htmlFor="worker-document-name"><input id="worker-document-name" className="nk-input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value, vence: documentRule(f.documentType, e.target.value).expiration === 'never' ? '' : f.vence }))} list={`sugg-${tabKey}`} /><datalist id={`sugg-${tabKey}`}>{reqs.map(r => <option key={r.name} value={documentDisplayName(r)} />)}</datalist></Field>
         {rule.expiration !== 'never' && <Field label={rule.expiration === 'required' ? 'Fecha de vencimiento obligatoria' : 'Fecha de vencimiento'} htmlFor="worker-document-expiry"><input id="worker-document-expiry" className="nk-input" type="date" required={rule.expiration === 'required'} value={form.vence} onChange={e => setForm(f => ({ ...f, vence: e.target.value }))} /></Field>}
         {rule.twoSided ? <><Field label="Archivo anverso" htmlFor="worker-document-front"><input id="worker-document-front" className="nk-input" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setFrontFile(e.target.files?.[0] || null)} />{frontFile && <span className="nk-person-file"><IconPaperclip size={13} />{frontFile.name}</span>}</Field><Field label="Archivo reverso" htmlFor="worker-document-back"><input id="worker-document-back" className="nk-input" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setBackFile(e.target.files?.[0] || null)} />{backFile && <span className="nk-person-file"><IconPaperclip size={13} />{backFile.name}</span>}</Field></> : <Field label="Archivo" htmlFor="worker-document-file"><input id="worker-document-file" ref={fileRef} className="nk-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xlsx" onChange={e => setSelectedFile(e.target.files?.[0] || null)} />{selectedFile && <span className="nk-person-file"><IconPaperclip size={13} />{selectedFile.name}</span>}</Field>}
         <div className="nk-person-grid-wide"><Field label="Notas"><input className="nk-input" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} /></Field></div>
@@ -304,12 +307,12 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
     <CardSection title="Requisitos de documentos y aptitudes" subtitle="Requisitos base y por especialidad. Los faltantes pueden cargarse directamente desde esta tabla.">
       <input ref={checklistFileRef} type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xlsx" onChange={uploadRequirement} />
       <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 3</caption><thead><tr><th scope="col">Requisito</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Fuente</th><th scope="col" /></tr></thead><tbody>
-        {reqsFiltrados.map((req, i) => { const st = workerRequirementStatus(worker, req); const isUploading = uploading && pendingRequirement?.type === req.type && pendingRequirement?.name === req.name; const evidenceRule = documentRule(req.type, req.name, req.documentType); return <tr key={`${req.type}-${req.name}-${i}`}><td className="nk-person-text-strong">{req.name}</td><td>{ITEM_TYPES[req.type] || req.type}</td><td><span className={`nk-badge ${st.className}`}>{st.label}</span></td><td className="nk-person-text-muted">{st.source}</td><td>{!st.ok && <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => chooseRequirementFile(req)}>{isUploading ? <IconLoader2 size={14} className="animate-spin" /> : <IconPaperclip size={14} />}{isUploading ? 'Cargando…' : evidenceRule.twoSided ? 'Completar' : 'Cargar'}</ActionButton>}</td></tr> })}
+        {reqsFiltrados.map((req, i) => { const st = workerRequirementStatus(worker, req); const isUploading = uploading && pendingRequirement?.type === req.type && pendingRequirement?.name === req.name; const evidenceRule = documentRule(req.type, req.name, req.documentType); return <tr key={`${req.type}-${req.name}-${i}`}><td className="nk-person-text-strong">{documentDisplayName(req)}</td><td>{req.documentType ? documentTypeLabel(req) : (ITEM_TYPES[req.type] || req.type)}</td><td><span className={`nk-badge ${st.className}`}>{st.label}</span></td><td className="nk-person-text-muted">{st.source}</td><td>{!st.ok && <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => chooseRequirementFile(req)}>{isUploading ? <IconLoader2 size={14} className="animate-spin" /> : <IconPaperclip size={14} />}{isUploading ? 'Cargando…' : evidenceRule.twoSided ? 'Completar' : 'Cargar'}</ActionButton>}</td></tr> })}
       </tbody></table></div>
     </CardSection>
 
     <CardSection title={tabKey === 'cursos' ? `Formación registrada (${docs.length})` : `Documentos cargados (${docs.length})`} subtitle="Los archivos nuevos pueden descargarse directamente desde la ficha.">
-      {docs.length === 0 ? <div className="nk-empty"><IconFileText size={30} strokeWidth={1.3} /><div className="nk-empty-title"><EmptyState title="Todavía no hay registros cargados." /></div></div> : <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 4</caption><thead><tr><th scope="col">Tipo</th><th scope="col">Nombre</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Archivo</th><th scope="col" /></tr></thead><tbody>{docs.map((d, i) => { const status = documentStatus(d); const files = Array.isArray(d.files) ? d.files : []; return <tr key={d.id || i}><td><span className="nk-badge nk-badge-none">{ITEM_TYPES[d.type] || d.type}</span></td><td><strong>{d.name}</strong>{d.notes && <div className="nk-person-text-sub">{d.notes}</div>}</td><td>{formatChileDate(d.vence || '—')}</td><td><span className={`nk-badge ${status.className}`}>{status.label}</span></td><td>{files.length ? <div className="nk-actions">{files.map(file => <a key={file.fileId} className="nk-button nk-button-quiet" href={`/api/files/${file.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{file.side === 'front' ? 'Anverso' : 'Reverso'}</a>)}</div> : d.fileId ? <a className="nk-button nk-button-quiet" href={`/api/files/${d.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{d.fileName || 'Descargar'}</a> : d.fileName ? <span className="nk-person-text-muted" title="Registro antiguo: el archivo físico no fue almacenado">{d.fileName} · no disponible</span> : <span className="nk-person-text-sub">Sin archivo</span>}</td><td><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => solicitarEliminacion(d)}>Eliminar</ActionButton></td></tr> })}</tbody></table></div>}
+      {docs.length === 0 ? <div className="nk-empty"><IconFileText size={30} strokeWidth={1.3} /><div className="nk-empty-title"><EmptyState title="Todavía no hay registros cargados." /></div></div> : <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 4</caption><thead><tr><th scope="col">Tipo</th><th scope="col">Nombre</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Archivo</th><th scope="col" /></tr></thead><tbody>{docs.map((d, i) => { const status = documentStatus(d); const files = Array.isArray(d.files) ? d.files : []; return <tr key={d.id || i}><td><span className="nk-badge nk-badge-none">{documentTypeLabel(d)}</span></td><td><strong>{documentDisplayName(d)}</strong>{d.notes && <div className="nk-person-text-sub">{d.notes}</div>}</td><td>{formatChileDate(d.vence || '—')}</td><td><span className={`nk-badge ${status.className}`}>{status.label}</span></td><td>{files.length ? <div className="nk-actions">{files.map(file => <a key={file.fileId} className="nk-button nk-button-quiet" href={`/api/files/${file.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{file.side === 'front' ? 'Anverso' : 'Reverso'}</a>)}</div> : d.fileId ? <a className="nk-button nk-button-quiet" href={`/api/files/${d.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{d.fileName || 'Descargar'}</a> : d.fileName ? <span className="nk-person-text-muted" title="Registro antiguo: el archivo físico no fue almacenado">{d.fileName} · no disponible</span> : <span className="nk-person-text-sub">Sin archivo</span>}</td><td><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => solicitarEliminacion(d)}>Eliminar</ActionButton></td></tr> })}</tbody></table></div>}
 
     </CardSection>
 
@@ -327,21 +330,52 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
   </>
 }
 
-function EppTab({ worker, saving, onChange, onSave, deliveries }) {
+function EppTab({ worker, saving, onChange, onSave, deliveries, state }) {
   const epp = normalizeWorkerEpp(worker.epp)
+  const helmet = epp.helmet
+  const helmetConfig = helmetOptions(state || {}, worker)
+  const helmetStatus = helmetCompliance(worker, state || {})
+  const helmetPolicy = helmetConfig.policy
+  const activeHelmetOrders = (state?.asignaciones || [])
+    .filter(assignment => String(assignment?.trabId || assignment?.workerId) === String(worker.id) && assignment?.mantId)
+    .filter(assignment => !['retirado', 'cancelado', 'finalizado', 'inactivo'].includes(String(assignment?.estado || '').trim().toLowerCase()))
+    .map(assignment => (state?.mantenciones || []).find(project => String(project?.id) === String(assignment.mantId)))
+    .filter(Boolean)
+  const helmetColors = helmetConfig.colors
+  const isLegacyHelmet = !Object.hasOwn(worker.epp || {}, 'helmet') || helmet.applicability === HELMET_APPLICABILITY.UNKNOWN
   const rows = deliveries.filter(d => d.workerId === worker.id).sort((a, b) => String(b.deliveredAt).localeCompare(String(a.deliveredAt)))
+  const helmetRequired = helmet.applicability === HELMET_APPLICABILITY.REQUIRED
   return <>
-    <CardSection title="Tallas y medidas" subtitle="Información para gestionar la entrega de protección personal."><div className="nk-person-grid">{PPE_SIZE_FIELDS.map(field => {
+    <CardSection title="Aplicabilidad de casco" subtitle={isLegacyHelmet ? "Dato histórico: confirma si el casco aplica para completar el registro." : "La política se resuelve por orden de servicio, cliente y empresa; no se infiere por cargo."}>
+      <div className="nk-person-grid"><div className="nk-person-field-full"><span className={`nk-badge ${helmetComplianceBadgeClass(helmetStatus)}`}>{helmetStatus.label}</span><p className="nk-person-text-sub">{helmetStatus.detail}</p></div>
+        {activeHelmetOrders.length > 1 && <Field label="Orden de servicio para política de casco"><select className="nk-select" value={epp.helmetContext?.mantId || ''} onChange={event => { const project = activeHelmetOrders.find(item => String(item.id) === String(event.target.value)); onChange('epp', { ...worker.epp, helmetContext: project ? { mantId: project.id, minaId: project.minaId || '' } : undefined }) }}><option value="">Seleccionar orden de servicio</option>{activeHelmetOrders.map(project => <option key={project.id} value={project.id}>{project.codigo ? `${project.codigo} · ` : ''}{project.nombre || project.name || project.id}</option>)}</select></Field>}
+        <Field label="¿Casco requerido?"><div role="radiogroup" aria-label="¿Casco requerido?">
+          <label><input type="radio" name="worker-helmet-applicability" checked={helmetRequired} onChange={() => onChange('epp', updateWorkerHelmet(worker.epp, { applicability: HELMET_APPLICABILITY.REQUIRED }))} /> Sí</label>
+          <label><input type="radio" name="worker-helmet-applicability" checked={helmet.applicability === HELMET_APPLICABILITY.NOT_REQUIRED} onChange={() => onChange('epp', updateWorkerHelmet(worker.epp, { applicability: HELMET_APPLICABILITY.NOT_REQUIRED, colorCode: '', colorLabel: '', size: '', modelClass: '' }))} /> No</label>
+        </div></Field>
+        {helmetRequired && <>
+          <Field label="Color de casco"><select className="nk-select" value={helmet.colorCode || ''} onChange={event => {
+            const color = helmetColors.find(item => item.code === event.target.value)
+            onChange('epp', updateWorkerHelmet(worker.epp, { colorCode: event.target.value, colorLabel: color?.label || '' }))
+          }}><option value="">Seleccionar color</option>{helmet.colorCode && !helmetColors.some(color => color.code === helmet.colorCode) && <option value={helmet.colorCode}>{helmet.colorLabel || helmet.colorCode} (histórico)</option>}{helmetColors.map(color => <option key={color.code} value={color.code}>{color.label}</option>)}</select></Field>
+          <Field label="Talla de casco"><select className="nk-select" value={helmet.size || ''} onChange={event => onChange('epp', updateWorkerHelmet(worker.epp, { size: event.target.value }))}><option value="">Seleccionar talla</option>{PPE_SIZE_FIELDS.find(field => field.key === 'casco').sizes.map(size => <option key={size} value={size}>{size}</option>)}</select></Field>
+          {helmetPolicy.requireModelClass && <Field label="Clase o modelo"><input className="nk-input" value={helmet.modelClass || ''} onChange={event => onChange('epp', updateWorkerHelmet(worker.epp, { modelClass: event.target.value }))} /></Field>}
+        </>}
+        {helmet.applicability === HELMET_APPLICABILITY.NOT_REQUIRED && <Field label="Motivo (opcional)"><input className="nk-input" value={helmet.reason || ''} onChange={event => onChange('epp', updateWorkerHelmet(worker.epp, { reason: event.target.value }))} placeholder="Ej.: función administrativa" /></Field>}
+      </div>
+      <div className="nk-person-save-bar"><SaveButton saving={saving} onClick={onSave} /></div>
+    </CardSection>
+    <CardSection title="Tallas y medidas" subtitle="Información para gestionar la entrega de protección personal."><div className="nk-person-grid">{PPE_SIZE_FIELDS.filter(field => !field.helmet).map(field => {
       const value = epp[field.key] ?? ''
       const isHistorical = value && !field.sizes.includes(value)
-      return <Field key={field.key} label={field.label}><select aria-label="Seleccionar talla — Ficha Trabajador" className="nk-select" value={value} disabled={field.fixed} onChange={event => onChange('epp', updateWorkerEpp(worker.epp, field.key, event.target.value))}>
-        {!field.fixed && <option value="">Seleccionar talla</option>}
+      return <Field key={field.key} label={field.label}><select className="nk-select" value={value} onChange={event => onChange('epp', updateWorkerEpp(worker.epp, field.key, event.target.value))}>
+        <option value="">Seleccionar talla</option>
         {isHistorical && <option value={value}>{value} (valor histórico)</option>}
         {field.sizes.map(size => <option key={size} value={size}>{size}</option>)}
       </select></Field>
     })}</div><div className="nk-person-save-bar"><SaveButton saving={saving} onClick={onSave} /></div></CardSection>
     <CardSection title="Fit Test" subtitle="Verificación de ajuste de protección respiratoria."><label><input type="checkbox" checked={Boolean(epp.fitTest)} onChange={event => onChange('epp', updateWorkerEpp(worker.epp, 'fitTest', event.target.checked))} /> Fit Test aprobado</label><div className="nk-person-save-bar"><SaveButton saving={saving} onClick={onSave} /></div></CardSection>
-    <CardSection title="Historial de entregas EPP" subtitle="Entregas, certificación y fecha de reposición.">{rows.length === 0 ? <div className="nk-empty"><IconShield size={30} strokeWidth={1.3} /><div className="nk-empty-title"><EmptyState title="Todavía no hay entregas registradas." /></div></div> : <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 5</caption><thead><tr><th scope="col">Fecha</th><th scope="col">EPP</th><th scope="col">Talla</th><th scope="col">Marca / certificación</th><th scope="col">Reposición</th></tr></thead><tbody>{rows.map((d, i) => <tr key={d.id || i}><td>{formatChileDate(d.deliveredAt || '—')}</td><td className="nk-person-text-strong">{d.itemName || '—'}</td><td>{d.size || '—'}</td><td>{d.brandModel || '—'}<div className="nk-person-text-sub">{d.certification || 'Sin certificado'}</div></td><td>{formatChileDate(d.replaceAt || 'Según inspección')}</td></tr>)}</tbody></table></div>}</CardSection>
+    <CardSection title="Historial de entregas EPP" subtitle="Entregas, certificación y fecha de reposición.">{rows.length === 0 ? <div className="nk-empty"><IconShield size={30} strokeWidth={1.3} /><div className="nk-empty-title"><EmptyState title="Todavía no hay entregas registradas." /></div></div> : <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Historial de entregas de EPP</caption><thead><tr><th scope="col">Fecha</th><th scope="col">EPP</th><th scope="col">Talla</th><th scope="col">Color</th><th scope="col">Marca / certificación</th><th scope="col">Trazabilidad física</th><th scope="col">Reposición</th></tr></thead><tbody>{rows.map((d, i) => <tr key={d.id || i}><td>{formatChileDate(d.deliveredAt || '—')}</td><td className="nk-person-text-strong">{d.itemName || '—'}</td><td>{d.size || '—'}</td><td>{d.helmetColorLabel || '—'}</td><td>{d.brandModel || '—'}<div className="nk-person-text-sub">{d.certification || 'Sin certificado'}</div></td><td>{[d.helmetClass && `Clase: ${d.helmetClass}`, d.lotSerial && `Serie/lote: ${d.lotSerial}`, d.helmetExpiryDate && `Vence: ${formatChileDate(d.helmetExpiryDate)}`].filter(Boolean).join(' · ') || '—'}</td><td>{formatChileDate(d.replaceAt || 'Según inspección')}</td></tr>)}</tbody></table></div>}</CardSection>
   </>
 }
 
@@ -381,7 +415,7 @@ export default function FichaTrabajadorPage() {
     originalProfileRef.current = null
     setWorker(null)
     Promise.all([
-      api.get('/state?modules=minas,contratos,mantenciones,asignaciones,hotelAsig,hoteles,restricted,eppDeliveries'),
+      api.get('/state?modules=minas,contratos,mantenciones,asignaciones,hotelAsig,hoteles,restricted,eppDeliveries,helmetColors,helmetPolicies'),
       api.get(`/state/records/trabajadores/${encodeURIComponent(id)}`),
     ]).then(([r, profile]) => {
     if (!active) return
@@ -406,7 +440,7 @@ export default function FichaTrabajadorPage() {
   }
   async function persistWorker(nextWorker, reason) {
     if (!workerRevision || !originalProfileRef.current) throw new Error('La ficha aún no está lista para guardar. Recárgala e inténtalo nuevamente.')
-    const fields = ['nombre', 'rut', 'nacimiento', 'tel', 'email', 'region', 'ciudad', 'cargo', 'rol', 'especialidad', 'afp', 'salud', 'epp']
+    const fields = ['nombre', 'rut', 'nacimiento', 'tel', 'email', 'region', 'ciudad', 'cargo', 'rol', 'especialidad', 'afp', 'salud', 'epp', 'mineras', 'calificacion', 'regimen']
     const original = originalProfileRef.current
     const patch = Object.fromEntries(fields
       .filter(key => nextWorker[key] !== undefined && JSON.stringify(nextWorker[key]) !== JSON.stringify(original[key]))
@@ -573,7 +607,7 @@ export default function FichaTrabajadorPage() {
       </>}
       {tab === 'docs' && <DocsTab worker={worker} tabKey="docs" onAppendItem={appendDocument} onRemoveItem={removeDocument} onError={setError} />}
       {tab === 'cursos' && <DocsTab worker={worker} tabKey="cursos" onAppendItem={appendDocument} onRemoveItem={removeDocument} onError={setError} />}
-      {tab === 'epp' && <EppTab worker={worker} saving={saving} onChange={onChange} onSave={handleSave} deliveries={deliveries} />}
+      {tab === 'epp' && <EppTab worker={worker} saving={saving} onChange={onChange} onSave={handleSave} deliveries={deliveries} state={stateData} />}
       {tab === 'historial' && <HistoryTab worker={worker} proyectos={proyectos} clientes={clientes} />}
     </main>
   </div>
