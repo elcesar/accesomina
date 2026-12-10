@@ -1,5 +1,5 @@
 import AppErrorBoundary from './components/ui/AppErrorBoundary.jsx'
-import { createBrowserRouter, createRoutesFromElements, RouterProvider, Outlet, Route, Navigate, useParams } from 'react-router-dom'
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Outlet, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import { AuthProvider, useAuth } from './services/auth.jsx'
 import AppLayout from './components/layout/AppLayout.jsx'
 import LandingPage from './pages/LandingPage.jsx'
@@ -100,6 +100,11 @@ function LegacyClientAccreditationRedirect() {
   return <Navigate to="/app/habilitacion-cliente" replace />
 }
 
+function LegacyCompanyRouteRedirect({ to }) {
+  const { search, hash, state } = useLocation()
+  return <Navigate to={{ pathname: to, search, hash }} state={state} replace />
+}
+
 
 function AuthShell() {
   return (
@@ -146,8 +151,10 @@ const router = createBrowserRouter(createRoutesFromElements(
             <Route path="credenciales" element={<CredencialesPage />} />
             <Route path="subcontratos" element={<TercerosSubcontratosPage />} />
             <Route path="convenios" element={<ConveniosPage />} />
-            <Route path="personal-contratista" element={<PersonalEmpresaServiciosPage />} />
-            <Route path="habilitaciones-contratistas" element={<HabilitacionesCumplimientoPage />} />
+            <Route path="personas-empresas-colaboradoras" element={<PersonalEmpresaServiciosPage />} />
+            <Route path="habilitaciones-empresas-colaboradoras" element={<HabilitacionesCumplimientoPage />} />
+            <Route path="personal-contratista" element={<LegacyCompanyRouteRedirect to="/app/personas-empresas-colaboradoras" />} />
+            <Route path="habilitaciones-contratistas" element={<LegacyCompanyRouteRedirect to="/app/habilitaciones-empresas-colaboradoras" />} />
             <Route path="evaluacion-desempeno" element={<EvaluacionDesempenoPage />} />
             <Route path="acreditacion-empresa" element={<CumplimientoCorporativoPage />} />
             <Route path="habilitacion-cliente" element={<HabilitacionClientePage />} />

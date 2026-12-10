@@ -108,3 +108,19 @@ test('checkbox de configuración usa la etiqueta como target de 44px', async ({ 
     .filter(item => item.height < 43.5))
   expect(small).toEqual([])
 })
+
+test('R04: cabecera y enlace al plan mantienen 44px en móvil', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/api/subscription', route => route.fulfill({ json: { legacy: true, canOperate: true } }))
+  await page.goto('/app')
+  for (const target of [
+    page.getByRole('button', { name: 'Ir a alertas' }),
+    page.getByRole('button', { name: 'Salir' }),
+    page.getByRole('link', { name: 'Ver mi plan', exact: true }),
+  ]) {
+    await expect(target).toBeVisible()
+    const box = await target.boundingBox()
+    expect(box.height).toBeGreaterThanOrEqual(44)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
