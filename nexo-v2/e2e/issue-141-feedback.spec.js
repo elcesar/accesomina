@@ -65,7 +65,7 @@ test('Issue #479: restablecer acceso confirma una sola vez, sin éxito genérico
 
   await page.goto('/app/usuarios')
   await page.getByRole('button', { name: 'Restablecer acceso', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Restablecer acceso', exact: true })
+  const dialog = page.getByRole('alertdialog', { name: 'Restablecer acceso', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Restablecer acceso', exact: true }).click()
 
