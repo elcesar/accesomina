@@ -1,8 +1,10 @@
 import { ActionButton } from '../components/ui/ActionButton.jsx'
+import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconDatabaseExport, IconDatabaseImport, IconDownload, IconUpload } from '@tabler/icons-react'
 import { api } from '../services/api.js'
 import { useSubscription } from '../services/subscription.jsx'
+import { useConfirmation } from '../services/useConfirmation.js'
 import { WORKER_IMPORT_GUIDE } from '../../../shared/worker-import-policy.js'
 import '../styles/data-transfer.css'
 
@@ -114,6 +116,7 @@ function downloadIssueReport(issues, totalIssues, truncated) {
 
 export default function ImportarExportarPage() {
   const { summary } = useSubscription()
+  const confirmation = useConfirmation()
   const [exportType, setExportType] = useState('backup')
   const [importType, setImportType] = useState('trabajadores')
   const [file, setFile] = useState(null)
@@ -128,6 +131,7 @@ export default function ImportarExportarPage() {
   const [outcome, setOutcome] = useState('')
   const [reportRevision, setReportRevision] = useState(0)
   const validationRef = useRef(null)
+  const sendingRef = useRef(false)
 
   const selectedImport = useMemo(() => TYPES.find(item => item.id === importType) || TYPES[0], [importType])
   const backupImport = importType === 'backup'
@@ -135,6 +139,8 @@ export default function ImportarExportarPage() {
   const separateAllowed = separateService?.enabled && (!separateService.endsAt || Date.parse(separateService.endsAt) > Date.now())
   const importBlocked = summary?.managed && summary.canOperate === false && !separateAllowed
   const blockedReason = 'Tu plan está suspendido o pendiente de activación. Puedes exportar tu información y gestionar el plan antes de importar.'
+  const currentImportRef = useRef(null)
+  currentImportRef.current = { file, importType, mode, importBlocked }
 
   const clearImportFeedback = () => {
     setMessage('')
@@ -183,8 +189,8 @@ export default function ImportarExportarPage() {
     }
   }
 
-  const importData = async () => {
-    if (sending || importBlocked) {
+  const importData = () => {
+    if (sendingRef.current || sending || importBlocked) {
       if (importBlocked) {
         clearImportFeedback()
         setMessage(blockedReason)
@@ -198,8 +204,26 @@ export default function ImportarExportarPage() {
       setMessageKind('error')
       return
     }
-    if (backupImport && !window.confirm('Restaurar un respaldo reemplazará la información actual de los módulos incluidos. ¿Continuar?')) return
+    if (backupImport) {
+      confirmation.ask({
+        title: 'Restaurar respaldo',
+        description: 'Restaurar este respaldo reemplazará la información actual de los módulos incluidos. Revisa el archivo antes de continuar.',
+        confirmLabel: 'Restaurar respaldo',
+        variant: 'danger',
+        onConfirm: executeImport,
+      })
+      return
+    }
+    executeImport()
+  }
 
+  const executeImport = async () => {
+    if (sendingRef.current) return
+    const current = currentImportRef.current
+    if (!file || current.importBlocked || current.file !== file || current.importType !== importType || current.mode !== mode) {
+      throw new Error('La selección o el estado del plan cambió. Cancela y revisa los datos antes de continuar.')
+    }
+    sendingRef.current = true
     setSending(true)
     clearImportFeedback()
     try {
@@ -253,6 +277,7 @@ export default function ImportarExportarPage() {
       else if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) setOutcome('rejected')
       else setOutcome('unknown')
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
   }
@@ -401,6 +426,7 @@ export default function ImportarExportarPage() {
           </div>
         </section>
       </div>
+      <ConfirmDialog {...confirmation.dialogProps} />
     </section>
   )
 }
