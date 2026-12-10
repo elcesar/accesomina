@@ -15,10 +15,12 @@ const wait=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {pr
 const bounded=p=>Promise.race([p,new Promise((_,reject)=>setTimeout(()=>reject(new Error('QA query gate was not reached')),5000))]);
 after(async()=>{if(dbUrl)await pool.end()});
 
+let fixtureIndex=0;
 async function fixture(){
  const tenant=crypto.randomUUID(),user=crypto.randomUUID(),file=crypto.randomUUID(),session=crypto.randomUUID();
  const worker='worker-qa',doc='doc-qa',project='project-qa';
- await pool.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin,subscription_managed) VALUES($1,$2,'Empresa QA','13.848.379-7','qa@example.test','active',false,false)",[tenant,'qa-'+tenant]);
+ const rut=['13.848.379-7','76.666.330-5'][fixtureIndex++];
+ await pool.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin,subscription_managed) VALUES($1,$2,'Empresa QA',$3,'qa@example.test','active',false,false)",[tenant,'qa-'+tenant,rut]);
  await pool.query("INSERT INTO app_users(id,tenant_id,email,full_name,role,permissions,active) VALUES($1,$2,$3,'Admin QA','client_admin','{}',true)",[user,tenant,`${user}@example.test`]);
  await pool.query("INSERT INTO user_sessions(id,tenant_id,user_id,token_hash,csrf_token,expires_at,mfa_verified) VALUES($1,$2,$3,$4,$5,now()+interval '1 hour',true)",[session,tenant,user,crypto.createHash('sha256').update(token+tenant).digest('hex'),csrf]);
  await pool.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'worker_document',$4,'qa.pdf','application/pdf',1,'local',$5,$6,'clean')",[file,tenant,user,worker,`tenants/${tenant}/qa`,crypto.createHash('sha256').update('qa').digest('hex')]);
