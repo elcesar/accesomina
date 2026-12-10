@@ -25,7 +25,7 @@ test('append fallback rejects invalid emails despite unrelated legacy references
     const proposed = { ...structuredClone(current), trabajadores: [worker(email)] };
     assert.throws(() => validateAppendChanges(current, proposed, ['trabajadores']), invalidEmail);
   }
-  const proposed = { ...structuredClone(current), trabajadores: [worker(' qa@example.com ')] };
+  const proposed = { ...structuredClone(current), trabajadores: [{ ...worker(' qa@example.com '), epp: { helmet: { applicability: 'not_required' } } }] };
   assert.equal(validateAppendChanges(current, proposed, ['trabajadores']), true);
   assert.equal(proposed.trabajadores[0].email, 'qa@example.com');
 });
