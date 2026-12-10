@@ -1,4 +1,11 @@
 import { patchWorkerProfile, recordRevision } from '../worker-records.js';
+import fs from 'node:fs/promises';
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { config } from '../config.js';
+import { assertEntityTypeAccess } from '../module-access.js';
+import { assertSubscriptionFileAccess } from '../subscription-entitlements.js';
+import { prepareAccreditation, assertAccreditationSnapshot } from '../accreditation-guard.js';
+const accreditationS3 = new S3Client({region:config.aws.region});
 import { Router } from 'express';
 import { withTenant } from '../db.js';
 import { appendAudit } from '../audit.js';
@@ -287,13 +294,15 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   if(writesOpportunities&&opportunityVersions&&(!OPPORTUNITY_COLLECTIONS.every(key=>Number.isFinite(Number(opportunityVersions[key]))))){
     return res.status(400).json({error:'OPPORTUNITY_VERSION_SET_REQUIRED'});
   }
+  const accreditation = await prepareAccreditation({auth:req.auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, uploadDir:config.uploadDir, statLocal:fs.stat, headS3:async(key,options)=>{if(!config.aws.bucket)throw new Error('STORAGE_NOT_CONFIGURED');return accreditationS3.send(new HeadObjectCommand({Bucket:config.aws.bucket,Key:key}),options);}});
   const result=await withTenant(req.auth.tenantId,async client=>{
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:requestedKeys});
     await ensureModules(client,req.auth.tenantId,req.auth.userId);
+    const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricciones'])]:keys;
     await client.query(`INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by)
       SELECT $1,key,'null'::jsonb,0,$3 FROM unnest($2::text[]) key
-      ON CONFLICT(tenant_id,module_key) DO NOTHING`,[req.auth.tenantId,keys,req.auth.userId]);
-    await client.query('SELECT module_key FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[]) FOR UPDATE',[req.auth.tenantId,keys]);
+      ON CONFLICT(tenant_id,module_key) DO NOTHING`,[req.auth.tenantId,lockKeys,req.auth.userId]);
+    await client.query('SELECT module_key FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[]) ORDER BY module_key FOR UPDATE',[req.auth.tenantId,lockKeys]);
     const all=(await client.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1',[req.auth.tenantId])).rows;
     const current=rowsToState(all),versions=rowsToVersions(all),proposed={...current};
     if(writesOpportunities&&opportunityVersions&&OPPORTUNITY_COLLECTIONS.some(key=>Number(opportunityVersions[key])!==Number(versions[key]||0)))return null;
@@ -316,6 +325,7 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
       if (!validateAppendChanges(current, normalized, requestedKeys)) throw error;
       clean = sanitizeJson(normalized);
     }
+    await assertAccreditationSnapshot(client,req.auth.tenantId,accreditation,current,clean,versions);
     if(requestedKeys.includes('trabajadores'))await assertWorkerDocumentFileReferences(client,req.auth,changedWorkerDocuments(current.trabajadores,clean.trabajadores,sanitizeJson));
     enforceStateScope(
       req.auth.role,
