@@ -20,7 +20,7 @@ async function prepareWorker(page) {
       if (request.method() === 'PATCH') {
         const body = request.postDataJSON()
         expect(body.revision).toBe('qa-revision-1')
-        expect(body.patch.email).toMatch(/^pendiente-\\d+@example.com$/)
+        expect(body.patch.email).toMatch(/^pendiente-[0-9]+@example.com$/)
         requests++
         return reply({ error: 'INVALID_WORKER_EMAIL', field: 'email' }, 409)
       }
