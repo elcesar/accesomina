@@ -225,15 +225,10 @@ export function referencedFileIds(value) {
 // Compare counts per changed module so untouched historical links remain readable,
 // while introducing a reference (including a duplicate) validates availability.
 export function addedModuleFileIds(before, after) {
-  function identity(value) {
-    if (Array.isArray(value)) return value.map(identity).sort((a,b)=>(JSON.stringify(a)||'').localeCompare(JSON.stringify(b)||''));
-    if (!value || typeof value !== 'object') return value;
-    return Object.fromEntries(Object.keys(value).filter(key=>key!=='fileId'&&key!=='file_id').sort().map(key=>[key,identity(value[key])]));
-  }
   function counts(value) {
     const result = new Map();
     function visit(current, owner=[]) {
-      if (Array.isArray(current)) { current.forEach(item=>visit(item,item&&typeof item==='object'&&!Array.isArray(item)&&item.id==null?[...owner,`anonymous:${JSON.stringify(identity(item))}`]:owner)); return; }
+      if (Array.isArray(current)) { current.forEach(item=>visit(item,owner)); return; }
       if (!current || typeof current !== 'object') return;
       const scope=current.id == null ? owner : [...owner,String(current.id)];
       for (const [key, nested] of Object.entries(current)) {
