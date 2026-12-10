@@ -37,9 +37,9 @@ test('profile patch updates one person despite invalid legacy peers, with audit 
  assert.equal(stale.statusCode,409);assert.equal(stale.body.error,'RECORD_VERSION_CONFLICT')
 })
 test('profile saves linked clients, rating and schedule and rejects another tenant client',async()=>{
- const patch={mineras:['qa-client'],calificacion:'bueno',regimen:'7x7'}
+ const patch={mineras:['qa-client'],calificacion:'cumple',regimen:'7x7'}
  const saved=await invoke('/records/trabajadores/:workerId','patch',{body:{patch,revision:recordRevision(worker)}})
- assert.equal(saved.statusCode,200);assert.deepEqual(saved.body.record.mineras,['qa-client']);assert.equal(saved.body.record.calificacion,'bueno');assert.equal(saved.body.record.regimen,'7x7')
+ assert.equal(saved.statusCode,200);assert.deepEqual(saved.body.record.mineras,['qa-client']);assert.equal(saved.body.record.calificacion,'cumple');assert.equal(saved.body.record.regimen,'7x7')
  const reread=await invoke('/records/trabajadores/:workerId','get');assert.deepEqual(reread.body.record.mineras,['qa-client']);assert.equal(reread.body.record.regimen,'7x7')
  const foreign=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{mineras:['foreign-client']},revision:saved.body.revision}})
  assert.equal(foreign.statusCode,409);assert.equal(foreign.body.error,'INVALID_REFERENCE')
