@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { lockSubscriptionForWrite, subscriptionAccess } from '../subscription-access.js';
+import express from 'express';
+import { IncomingMessage, ServerResponse } from 'node:http';
+import { PassThrough } from 'node:stream';
+import { pool } from '../db.js';
+import { workBooksRouter } from '../routes/work-books.js';
 
 function response() {
   return {statusCode:200,status(code){this.statusCode=code;return this},json(body){this.body=body;return this}};
@@ -86,3 +91,98 @@ test('a separate service license does not override an explicit user module denia
   const result=await access({path:'/work-books/entries',method:'POST',role:'rrhh',permissions:{modules:{libroObra:false}},summary:{canOperate:true,separateServices:{libroObra:{enabled:true}}}});
   assert.equal(result.error.code,'MODULE_PERMISSION_DENIED');
 });
+
+test('Libro de Obra aplica el límite de empresa, rol y persona para empresas legacy y gestionadas', async t => {
+  const queries = []
+  let connections = 0
+  t.mock.method(pool, 'connect', async () => {
+    connections += 1
+    return {
+      query: async (sql) => {
+        if (/FROM work_book_entries/.test(String(sql))) queries.push(String(sql))
+        return { rows: [] }
+      },
+      release() {},
+    }
+  })
+  let fixture
+  const summary = { canOperate: true, separateServices: { libroObra: { enabled: true } } }
+  const app = express()
+  app.use(express.json())
+  app.use((req, _res, next) => { req.auth = structuredClone(fixture.auth); next() })
+  app.use('/api', subscriptionAccess({ readSummary: async () => fixture.summary || summary }))
+  app.use('/api/work-books', workBooksRouter)
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.code || 'SERVER_ERROR' }))
+  const auth = (overrides = {}) => ({
+    tenantId: 'empresa-qa', userId: 'usuario-qa', role: 'client_admin',
+    subscriptionManaged: false, tenantModules: { libroObra: true },
+    permissions: { modules: { libroObra: true } }, ...overrides,
+  })
+  const request = async (current, path = '/entries', options = {}) => {
+    fixture = current
+    queries.length = 0
+    connections = 0
+    const socket = new PassThrough()
+    const req = new IncomingMessage(socket)
+    req.method = options.method || 'GET'
+    req.url = '/api/work-books' + path
+    req.headers = { ...options.headers }
+    if (options.body) req.headers['content-length'] = String(Buffer.byteLength(options.body))
+    const res = new ServerResponse(req)
+    return new Promise((resolve, reject) => {
+      res.end = function (chunk) {
+        try {
+          const result = { status: this.statusCode, body: chunk ? JSON.parse(chunk.toString()) : null, reads: queries.length, connections }
+          resolve(result)
+        } catch (error) { reject(error) }
+        return this
+      }
+      req.push(options.body || null)
+      if (options.body) req.push(null)
+      app.handle(req, res, reject)
+    })
+  }
+  const denied = async (current, path = '/entries', options = {}) => {
+    const result = await request(current, path, options)
+    assert.equal(result.status, 403)
+    assert.equal(result.body.error, 'MODULE_PERMISSION_DENIED')
+    assert.equal(result.reads, 0, 'la petición denegada no debe leer registros')
+    assert.equal(result.connections, 0, 'la petición denegada no debe abrir conexiones de datos')
+  }
+
+  await denied({ auth: auth({ tenantModules: { libroObra: false } }) })
+  await denied({ auth: auth({ role: 'consulta', tenantModules: { libroObra: false } }) })
+  await denied({ auth: auth({ role: 'consulta', permissions: { modules: { libroObra: false } } }) })
+  for (const role of ['rrhh', 'prevencion', 'acreditacion']) await denied({ auth: auth({ role }) })
+  await denied({ auth: auth({ tenantModules: { libroObra: false } }) }, '/entries/id-qa')
+  await denied({ auth: auth({ tenantModules: { libroObra: false } }) }, '/entries', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  await denied({ auth: auth({ tenantModules: { libroObra: false } }) }, '/entries/id-qa', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{}' })
+  await denied({ auth: auth({ tenantModules: { libroObra: false } }) }, '/entries/id-qa/signature-requests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  await denied({ auth: auth({ subscriptionManaged: true, tenantModules: { libroObra: false } }) })
+  await denied({ auth: auth({ subscriptionManaged: true, role: 'consulta', permissions: { modules: { libroObra: false } } }) })
+
+  for (const current of [
+    auth(), auth({ subscriptionManaged: undefined }), auth({ role: 'consulta' }),
+    auth({ role: 'domian_admin', tenantModules: { libroObra: false } }),
+    auth({ subscriptionManaged: true }), auth({ subscriptionManaged: true, role: 'domian_admin', tenantModules: { libroObra: false } }),
+    auth({ tenantModules: {}, permissions: { modules: {} } }),
+  ]) {
+    const result = await request({ auth: current })
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.body, [])
+    assert.equal(result.reads, 1)
+  }
+  const missingService = await request({ auth: auth({ subscriptionManaged: true }), summary: { canOperate: true, separateServices: {} } })
+  assert.equal(missingService.status, 403)
+  assert.equal(missingService.body.error, 'SUBSCRIPTION_SERVICE_REQUIRED')
+  assert.equal(missingService.reads, 0)
+  const supportWithoutLicense = await request({ auth: auth({ subscriptionManaged: true, role: 'domian_admin' }), summary: { canOperate: true, separateServices: {} } })
+  assert.equal(supportWithoutLicense.status, 403)
+  assert.equal(supportWithoutLicense.body.error, 'SUBSCRIPTION_SERVICE_REQUIRED')
+  const expiredCore = await request({ auth: auth({ subscriptionManaged: true }), summary: { canOperate: false, separateServices: { libroObra: { enabled: true } } } })
+  assert.equal(expiredCore.status, 200, 'un servicio independiente contratado sobrevive al vencimiento del plan principal')
+  const readerWrite = await request({ auth: auth({ role: 'consulta' }) }, '/entries', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  assert.equal(readerWrite.status, 403)
+  assert.equal(readerWrite.body.error, 'PERMISSION_DENIED')
+  assert.equal(readerWrite.reads, 0)
+})
