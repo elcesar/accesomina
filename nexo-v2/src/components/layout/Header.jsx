@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   IconBell,
@@ -26,8 +26,10 @@ const activeModuleForPath = pathname => {
 
 export default function Header({ branding = {}, menuOpen = false, onToggleMenu, menuButtonRef }) {
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false)
+  const mobileActionsToggleRef = useRef(null)
   const navigate = useNavigate()
   const location = useLocation()
+  useEffect(() => { setMobileActionsOpen(false) }, [location.key])
   const { session, logout } = useAuth()
   const { canWrite } = useModuleAccess()
   const hasCreateActions = ['trabajadores', 'minas', 'contratos', 'mantenciones'].some(module => canWrite(module))
@@ -40,6 +42,14 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
   const clientDetailMatch = location.pathname.match(/^\/app\/clientes\/([^/]+)$/)
   const contextualClientId = clientDetailMatch && clientDetailMatch[1] !== 'nuevo' ? decodeURIComponent(clientDetailMatch[1]) : ''
   const createClass = module => { const active = contextualClientId ? module === 'contratos' : activeModule === module; return `nk-button ${active ? 'nk-button-primary' : 'nk-button-secondary'} nk-global-create` }
+
+  const openCreate = path => {
+    if (mobileActionsOpen) {
+      setMobileActionsOpen(false)
+      mobileActionsToggleRef.current?.focus()
+    }
+    navigate(path)
+  }
 
   const handleLogout = async () => {
     await logout()
@@ -67,13 +77,13 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
         </span>
       </div>
 
-      <button className="nk-mobile-actions-toggle" type="button" aria-label={hasCreateActions ? "Mostrar acciones de creación" : "Mostrar opciones de sesión"} aria-expanded={mobileActionsOpen} aria-controls="nk-mobile-create-actions" onClick={() => setMobileActionsOpen(value => !value)}>{hasCreateActions ? <IconPlus size={22} /> : <IconDotsVertical size={22} />}</button>
+      <button ref={mobileActionsToggleRef} className="nk-mobile-actions-toggle" type="button" aria-label={hasCreateActions ? "Mostrar acciones de creación" : "Mostrar opciones de sesión"} aria-expanded={mobileActionsOpen} aria-controls="nk-mobile-create-actions" onClick={() => setMobileActionsOpen(value => !value)}>{hasCreateActions ? <IconPlus size={22} /> : <IconDotsVertical size={22} />}</button>
       <div id="nk-mobile-create-actions" className={`nk-global-actions ${mobileActionsOpen ? 'nk-global-actions-open' : ''}`} aria-label="Acciones globales">
         {canWrite('trabajadores') && (
           <button
             className={createClass('trabajadores')}
             type="button"
-            onClick={() => navigate('/app/trabajadores/nuevo')}
+            onClick={() => openCreate('/app/trabajadores/nuevo')}
           >
             <IconUserPlus size={15} strokeWidth={1.8} />
             + Persona
@@ -84,7 +94,7 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
           <button
             className={createClass('minas')}
             type="button"
-            onClick={() => navigate('/app/clientes/nuevo')}
+            onClick={() => openCreate('/app/clientes/nuevo')}
           >
             <IconBuilding size={15} strokeWidth={1.8} />
             + Cliente
@@ -95,7 +105,7 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
           <button
             className={createClass('contratos')}
             type="button"
-            onClick={() => navigate(contextualClientId ? `/app/contratos/nuevo?clienteId=${encodeURIComponent(contextualClientId)}` : '/app/contratos/nuevo')}
+            onClick={() => openCreate(contextualClientId ? `/app/contratos/nuevo?clienteId=${encodeURIComponent(contextualClientId)}` : '/app/contratos/nuevo')}
           >
             <IconFileText size={15} strokeWidth={1.8} />
             + Contrato
@@ -106,7 +116,7 @@ export default function Header({ branding = {}, menuOpen = false, onToggleMenu, 
           <button
             className={createClass('mantenciones')}
             type="button"
-            onClick={() => navigate('/app/servicios/nuevo')}
+            onClick={() => openCreate('/app/servicios/nuevo')}
           >
             <IconTool size={15} strokeWidth={1.8} />
             + Orden de servicio
