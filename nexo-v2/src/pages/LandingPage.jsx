@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PUBLIC_PAGES, PUBLIC_PLANS_APPROVED, publicPageKey } from '../config/public-pages.js'
 import '../styles/landing.css'
@@ -13,7 +14,6 @@ import ImplementationSection from '../components/public/sections/ImplementationS
 import PurposeSection from '../components/public/sections/PurposeSection.jsx'
 import CustomerAccessSection from '../components/public/sections/CustomerAccessSection.jsx'
 import ContactSection from '../components/public/sections/ContactSection.jsx'
-import { DemoRequestDialog } from '../components/public/PublicDialogs.jsx'
 import PlansSection from '../components/public/sections/PlansSection.jsx'
 
 const publicSections = {
@@ -35,7 +35,7 @@ function ProductPreview({ onClose }) {
     <div className="nk-lightbox" role="dialog" aria-modal="true" aria-label="Ilustración ampliada de Nexo Klar" onClick={onClose}>
       <button type="button" aria-label="Cerrar vista ampliada" onClick={onClose}>×</button>
       <img
-        src="/product-overview.svg"
+        src={publicAsset('/product-overview.svg')}
         alt="Ilustración demostrativa ampliada del panel de Nexo Klar: personas, órdenes de servicio, documentos y alertas."
         onClick={event => event.stopPropagation()}
       />
@@ -48,7 +48,6 @@ export default function LandingPage() {
   const navigate = useNavigate()
   const active = publicPageKey(location.pathname) || 'inicio'
   const [preview, setPreview] = useState(false)
-  const [dialog, setDialog] = useState(null)
 
   useEffect(() => {
     document.body.classList.add('nk-public-body')
@@ -67,14 +66,14 @@ export default function LandingPage() {
   }, [active])
 
   useEffect(() => {
-    if (!preview && !dialog) return undefined
+    if (!preview) return undefined
 
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
       document.body.style.overflow = previousOverflow
     }
-  }, [dialog, preview])
+  }, [preview])
 
   // Preserve shared links from the previous hash navigation.
   useEffect(() => {
@@ -95,17 +94,11 @@ export default function LandingPage() {
   const ActiveSection = publicSections[active] || HomeSection
   const sectionProps = active === 'inicio'
     ? {
-      openDemo: () => setDialog('demo'),
       openPreview: () => setPreview(true),
       onNavigate: goTo,
     }
     : active === 'producto'
       ? { openPreview: () => setPreview(true) }
-      : active === 'contacto'
-        ? {
-          openDemo: () => setDialog('demo'),
-          openCompanyRegistration,
-        }
       : {}
 
   return (
@@ -130,7 +123,6 @@ export default function LandingPage() {
       </footer>
 
       {preview && <ProductPreview onClose={() => setPreview(false)} />}
-      {dialog === 'demo' && <DemoRequestDialog onClose={() => setDialog(null)} />}
     </div>
   )
 }

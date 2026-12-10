@@ -21,7 +21,38 @@ test('legacy defects in another record do not block a valid profile update',()=>
  assert.equal(result.record.tel,'+56912345678')
 })
 test('operational fields, documents and identifiers cannot be altered through profile patches',()=>{
- for(const patch of [{id:'otro'},{bloqueado:false},{workerItems:[]},{mineras:['foreign']}])assert.throws(()=>patchWorkerProfile([first],first.id,patch,recordRevision(first)),e=>e.status===403)
+ for(const patch of [{id:'otro'},{bloqueado:false},{workerItems:[]}])assert.throws(()=>patchWorkerProfile([first],first.id,patch,recordRevision(first)),e=>e.status===403)
+})
+
+test('profile saves and clears client links, evaluation and working schedule without losing evidence',()=>{
+ const clients=[{id:'qa-client'}], patch={mineras:['qa-client'],calificacion:'bueno',regimen:'7x7'}
+ const result=patchWorkerProfile([first],first.id,patch,recordRevision(first),{clients})
+ assert.deepEqual(result.record.mineras,['qa-client']);assert.equal(result.record.calificacion,'bueno');assert.equal(result.record.regimen,'7x7')
+ assert.deepEqual(result.record.workerItems,first.workerItems)
+ const cleared=patchWorkerProfile(result.records,first.id,{mineras:[],calificacion:'',regimen:'5x2'},result.revision,{clients})
+ assert.deepEqual(cleared.record.mineras,[]);assert.equal(cleared.record.calificacion,'');assert.equal(cleared.record.regimen,'5x2')
+})
+
+test('client links require same-tenant clients and reject invalid selections',()=>{
+ for(const value of [['other-tenant'],['qa-client','qa-client'],[{}],null])assert.throws(()=>patchWorkerProfile([first],first.id,{mineras:value},recordRevision(first),{clients:[{id:'qa-client'}]}),e=>['INVALID_REFERENCE','INVALID_CLIENT_SELECTION'].includes(e.code))
+ assert.throws(()=>patchWorkerProfile([first],first.id,{mineras:['qa-client']},recordRevision(first)),e=>e.code==='INVALID_CLIENT_SELECTION')
+})
+
+test('concurrent client or schedule changes invalidate the worker revision',()=>{
+ const start={...first,mineras:['qa-client'],regimen:'5x2'}, revision=recordRevision(start)
+ for(const newer of [{...start,mineras:[]},{...start,regimen:'7x7'},{...start,calificacion:'bueno'}])assert.throws(()=>patchWorkerProfile([newer],first.id,{nombre:'Cambios obsoletos'},revision),e=>e.code==='RECORD_VERSION_CONFLICT')
+})
+
+test('legacy client references can be preserved or removed but not newly introduced',()=>{
+ const old={...first,mineras:['legacy-client']},clients=[{id:'qa-client'}]
+ const result=patchWorkerProfile([old],first.id,{mineras:['legacy-client','qa-client']},recordRevision(old),{clients})
+ assert.deepEqual(result.record.mineras,['legacy-client','qa-client'])
+ assert.throws(()=>patchWorkerProfile([old],first.id,{mineras:['other-invalid']},recordRevision(old),{clients}),e=>e.code==='INVALID_REFERENCE')
+})
+
+test('invalid new evaluation and schedule are rejected',()=>{
+ assert.throws(()=>patchWorkerProfile([first],first.id,{calificacion:'inventada'},recordRevision(first)),e=>e.code==='INVALID_WORKER_RATING')
+ assert.throws(()=>patchWorkerProfile([first],first.id,{regimen:'inventado'},recordRevision(first)),e=>e.code==='INVALID_WORKER_REGIMEN')
 })
 test('validation reports a specific field and checks duplicate RUT against the current collection',()=>{
  assert.throws(()=>patchWorkerProfile([first],first.id,{email:'incorrecto'},recordRevision(first)),e=>e.code==='INVALID_WORKER_EMAIL'&&e.field==='email')

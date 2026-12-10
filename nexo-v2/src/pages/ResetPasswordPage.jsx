@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { IconKey } from '@tabler/icons-react'
 import { api } from '../services/api.js'
@@ -14,10 +15,23 @@ export default function ResetPasswordPage() {
   const [form, setForm] = useState({ newPassword: '', confirmation: '' })
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
+  const [linkState, setLinkState] = useState('checking')
+  const [retry, setRetry] = useState(0)
+
+  useEffect(() => {
+    if (!token || !tenant) { setLinkState('invalid'); return undefined }
+    let active = true
+    setLinkState('checking')
+    api.post('/auth/reset-password/verify', { tenant, token }, { feedback: false })
+      .then(() => { if (active) setLinkState('valid') })
+      .catch(error => { if (active) setLinkState(error.status === 400 ? 'invalid' : 'unavailable') })
+    return () => { active = false }
+  }, [tenant, token, retry])
 
   const submit = async event => {
     event.preventDefault()
     setMessage('')
+    if (linkState !== 'valid') return
     if (!passwordIsValid(form.newPassword)) {
       setMessage('Usa al menos 12 caracteres, una mayúscula, una minúscula y un número.')
       return
@@ -32,7 +46,8 @@ export default function ResetPasswordPage() {
       await api.post('/auth/reset-password', { token, tenant, ...form })
       navigate('/login', { replace: true, state: { passwordReset: true } })
     } catch (error) {
-      setMessage(error.message || 'No fue posible restablecer la contraseña.')
+      if (error.status === 400 && error.code === 'RESET_TOKEN_INVALID') setLinkState('invalid')
+      else setMessage(error.message || 'No fue posible restablecer la contraseña.')
     } finally {
       setLoading(false)
     }
@@ -42,7 +57,7 @@ export default function ResetPasswordPage() {
     return (
       <main className="nk-recovery-page">
         <section className="nk-recovery-card">
-          <img className="nk-recovery-logo" src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+          <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
           <h1>Enlace no válido</h1>
           <p className="nk-recovery-copy">El enlace de recuperación está incompleto o ya no es válido.</p>
           <Link className="nk-link" to="/recuperar-contrasena">Solicitar un enlace nuevo</Link>
@@ -51,10 +66,27 @@ export default function ResetPasswordPage() {
     )
   }
 
+  if (linkState !== 'valid') {
+    return (
+      <main className="nk-recovery-page">
+        <section className="nk-recovery-card">
+          <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
+          {linkState === 'checking' ? (
+            <><h1>Verificando enlace</h1><p className="nk-recovery-copy" role="status">Comprobando que el enlace sigue vigente…</p></>
+          ) : linkState === 'invalid' ? (
+            <><h1>Este enlace ya se usó o venció</h1><p className="nk-recovery-copy">Por seguridad, solicita un nuevo enlace para restablecer tu contraseña.</p><Link className="nk-link" to="/recuperar-contrasena">Recuperar contraseña</Link></>
+          ) : (
+            <><h1>No pudimos verificar el enlace</h1><p className="nk-recovery-copy" role="alert">Revisa tu conexión e inténtalo nuevamente.</p><button className="nk-button nk-button-secondary" type="button" onClick={() => setRetry(value => value + 1)}>Reintentar verificación</button><Link className="nk-link" to="/recuperar-contrasena">Recuperar contraseña</Link></>
+          )}
+        </section>
+      </main>
+    )
+  }
+
   return (
     <main className="nk-recovery-page">
       <section className="nk-recovery-card">
-        <img className="nk-recovery-logo" src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+        <img className="nk-recovery-logo" src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
         <p className="nk-recovery-kicker"><IconKey size={15} /> Nueva contraseña</p>
         <h1>Crea una contraseña nueva</h1>
         <p className="nk-recovery-copy">Debe tener al menos 12 caracteres, una mayúscula, una minúscula y un número.</p>

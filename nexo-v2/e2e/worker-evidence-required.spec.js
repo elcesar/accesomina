@@ -16,6 +16,7 @@ async function backend(page, { reject = false, reused = false } = {}) {
     if (path === '/api/auth/me') return json({ user: { id: 'qa-admin', role: 'client_admin', nombre: 'Administrador QA' }, tenant: { id: 'qa-tenant', name: 'Empresa QA' } })
     if (path === '/api/settings') return json({ settings: {} })
     if (path === '/api/state') return json({ state, moduleVersions: { trabajadores: 1 } })
+    if (path === '/api/state/records/trabajadores/qa-person') return json({ record: worker, revision: 'qa-revision' })
     if (path === '/api/files' && req.method() === 'POST') {
       const id = uploads.length ? BACK : FILE
       uploads.push(id)
@@ -46,7 +47,7 @@ for (const width of [1440, 375]) {
       await page.getByLabel('Tipo', { exact: true }).selectOption('EMPLOYMENT_CONTRACT')
       const save = page.getByRole('button', { name: 'Guardar registro', exact: true })
       await expect(save).toBeDisabled()
-      await expect(save).toHaveAttribute('aria-describedby', 'worker-document-evidence-hint')
+      await expect(save).toHaveAttribute('aria-describedby', /(?:^|\s)worker-document-evidence-hint(?:\s|$)/)
       await expect(page.locator('#worker-document-evidence-hint')).toHaveText('Adjunta el archivo del documento antes de guardar.')
       expect(api.uploads).toHaveLength(0)
       expect(api.documents).toHaveLength(0)

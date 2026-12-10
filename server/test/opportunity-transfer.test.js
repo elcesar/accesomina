@@ -19,7 +19,7 @@ beforeEach(async()=>{await db.exec('TRUNCATE tenant_module_state,audit_log');});
 async function seed(modules){for(const[key,data]of Object.entries(modules))await db.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version) VALUES($1,$2,$3::jsonb,3)',['qa-tenant',key,JSON.stringify(data)]);}
 async function invoke(path,method,{type='oportunidades',role='client_admin',file,mode,confirmReplace}={}){
  const route=dataTransferRouter.stack.find(l=>l.route?.path===path&&l.route.methods[method]).route;
- const req={auth:{tenantId:'qa-tenant',userId:'qa-user',role},params:{type},body:{mode,confirmReplace},file:file?{buffer:Buffer.from(file),originalname:'QA.csv'}:undefined};
+ const req={auth:{tenantId:'qa-tenant',userId:'qa-user',role},params:{type},query:{},body:{mode,confirmReplace},file:file?{buffer:Buffer.from(file),originalname:'QA.csv'}:undefined};
  const res={statusCode:200,status(n){this.statusCode=n;return this},json(body){this.body=body;return this},set(headers){this.headers=headers;return this},send(body){this.body=body;return this}};
  let allowed=false;dataTransferRouter.stack[0].handle(req,res,()=>{allowed=true});if(allowed)await route.stack.at(-1).handle(req,res);
  return res;
