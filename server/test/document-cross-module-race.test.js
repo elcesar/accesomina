@@ -9,11 +9,31 @@ const dbUrl=process.env.DOCUMENT_REFERENCE_QA_DATABASE_URL;
 if(dbUrl){const url=new URL(dbUrl);if(!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||url.pathname!=='/nexo_reference_qa')throw new Error('Requires disposable local nexo_reference_qa database');process.env.DATABASE_URL=dbUrl;}
 const {pool}=await import('../db.js');
 const {authenticate,requireCsrf,cookieName}=await import('../middleware.js');
-const {stateRouter}=await import('../routes/state.js');
+const {stateRouter,addedModuleFileIds}=await import('../routes/state.js');
+const {assertAvailableFileReferences}=await import('../worker-document-evidence.js');
 const token='synthetic-qa-session',csrf='synthetic-qa-csrf';
 const wait=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}};
 const bounded=p=>Promise.race([p,new Promise((_,reject)=>setTimeout(()=>reject(new Error('QA query gate was not reached')),5000))]);
 after(async()=>{if(dbUrl)await pool.end()});
+
+test('unchanged or removed historical references do not block unrelated changes',()=>{
+ const legacy=[{id:'old',fileId:'historical-invalid'}];
+ assert.deepEqual(addedModuleFileIds(legacy,[{...legacy[0],title:'updated'}]),[]);
+ assert.deepEqual(addedModuleFileIds(legacy,[]),[]);
+ assert.deepEqual(addedModuleFileIds(legacy,[...legacy,{id:'new',file_id:'historical-invalid'}]),['historical-invalid']);
+ assert.deepEqual(addedModuleFileIds(legacy,[{id:'new',fileId:'historical-invalid'}]),['historical-invalid']);
+ assert.deepEqual(addedModuleFileIds([...legacy,{id:'second',fileId:'old-two'}],[{id:'second',fileId:'old-two'},...legacy]),[]);
+});
+test('new references must be valid, clean, in the same tenant, and accessible',async()=>{
+ const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';const auth={tenantId:'qa',role:'client_admin',tenantModules:{},permissions:{modules:{}}};
+ const row={id,tenant_id:'qa',entity_type:'worker_document',storage_key:'tenants/qa/objects/qa',malware_status:'clean',deleted_at:null};
+ const client={query:async()=>({rows:[row]})};
+ await assertAvailableFileReferences(client,auth,[id]);
+ for(const override of [{tenant_id:'other'},{storage_key:'tenants/other/objects/qa'},{malware_status:'pending'},{deleted_at:new Date()}]){
+   await assert.rejects(assertAvailableFileReferences({query:async()=>({rows:[{...row,...override}]})},auth,[id]),{code:'MODULE_FILE_UNAVAILABLE'});
+ }
+ await assert.rejects(assertAvailableFileReferences(client,auth,['invalid']),{code:'MODULE_FILE_UNAVAILABLE'});
+});
 
 let fixtureIndex=0;
 async function fixture(){
