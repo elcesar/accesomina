@@ -15,7 +15,7 @@ test('las descargas de vehículos y alojamientos usan columnas actuales y conser
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(response) })
   })
   await page.goto('/app/transferencia')
-  for (const type of ['vehiculos', 'hoteles', 'trabajadores']) {
+  for (const type of ['vehiculos', 'hoteles', 'trabajadores', 'minas', 'contratos', 'mantenciones', 'credenciales', 'oportunidades']) {
     await page.getByLabel('Contenido').selectOption(type)
     const download = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Descargar archivo' }).click()
@@ -28,7 +28,12 @@ test('las descargas de vehículos y alojamientos usan columnas actuales y conser
   expect(downloads).toEqual([
     '/api/data-transfer/export/vehiculos?version=2', '/api/data-transfer/template/vehiculos?version=2',
     '/api/data-transfer/export/hoteles?version=2', '/api/data-transfer/template/hoteles?version=2',
-    '/api/data-transfer/export/trabajadores', '/api/data-transfer/template/trabajadores',
+    '/api/data-transfer/export/trabajadores?version=2', '/api/data-transfer/template/trabajadores?version=2',
+    '/api/data-transfer/export/minas?version=2', '/api/data-transfer/template/minas?version=2',
+    '/api/data-transfer/export/contratos?version=2', '/api/data-transfer/template/contratos?version=2',
+    '/api/data-transfer/export/mantenciones?version=2', '/api/data-transfer/template/mantenciones?version=2',
+    '/api/data-transfer/export/credenciales?version=2', '/api/data-transfer/template/credenciales?version=2',
+    '/api/data-transfer/export/oportunidades?version=2', '/api/data-transfer/template/oportunidades?version=2',
   ])
 })
 

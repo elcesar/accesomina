@@ -71,7 +71,15 @@ function download(path) {
   link.remove()
 }
 
-const csvVersionSuffix = type => ['vehiculos', 'hoteles'].includes(type) ? '?version=2' : ''
+const CSV_V2_TYPES = new Set(['trabajadores', 'minas', 'contratos', 'mantenciones', 'vehiculos', 'hoteles', 'credenciales', 'turnos', 'epp', 'oportunidades'])
+const CSV_PUBLIC_NAMES = {
+  trabajadores: 'personas',
+  minas: 'clientes',
+  mantenciones: 'ordenes_de_servicio',
+  hoteles: 'alojamientos',
+  epp: 'entregas_epp',
+}
+const csvVersionSuffix = type => CSV_V2_TYPES.has(type) ? '?version=2' : ''
 
 function csvCell(value) {
   const raw = String(value ?? '')
@@ -145,13 +153,13 @@ export default function ImportarExportarPage() {
 
   const exportData = async () => {
     clearImportFeedback()
-    if (!['vehiculos', 'hoteles'].includes(exportType)) {
+    if (!CSV_V2_TYPES.has(exportType)) {
       download(exportType === 'backup' ? '/export' : `/export/${exportType}`)
       return
     }
     setExporting(true)
     try {
-      const response = await fetch(`/api/data-transfer/export/${exportType}?version=2`, { credentials: 'same-origin' })
+      const response = await fetch(`/api/data-transfer/export/${exportType}${csvVersionSuffix(exportType)}`, { credentials: 'same-origin' })
       if (!response.ok) {
         const result = await response.json().catch(() => ({}))
         if (['CSV_MISSING_CLIENT_REFERENCE', 'CSV_UNSAFE_CLIENT_REFERENCE'].includes(result.error)) {
@@ -162,7 +170,7 @@ export default function ImportarExportarPage() {
       const url = URL.createObjectURL(await response.blob())
       const link = document.createElement('a')
       link.href = url
-      link.download = `${exportType}_${new Date().toISOString().slice(0, 10)}.csv`
+      link.download = `${CSV_PUBLIC_NAMES[exportType] || exportType}_${new Date().toISOString().slice(0, 10)}.csv`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -282,7 +290,7 @@ export default function ImportarExportarPage() {
                 <option value="backup">Respaldo completo</option>
                 {TYPES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
-              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}{['vehiculos', 'hoteles'].includes(exportType) && ' El archivo utiliza las columnas actuales de clientes; los archivos anteriores siguen siendo válidos.'}</small>
+              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}{CSV_V2_TYPES.has(exportType) && ' El archivo utiliza el vocabulario actual; los archivos históricos siguen siendo válidos para importar.'}</small>
             </label>
 
             <div className="nk-transfer-panel-actions">
