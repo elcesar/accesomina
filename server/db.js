@@ -14,6 +14,7 @@ export async function query(text, params = []) { return pool.query(text, params)
 
 export async function withTenant(tenantId, fn) {
   const client = await pool.connect();
+  let releaseError;
   try {
     await client.query('BEGIN');
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
@@ -21,9 +22,13 @@ export async function withTenant(tenantId, fn) {
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    try { await client.query('ROLLBACK'); }
+    catch (rollbackError) {
+      releaseError = rollbackError;
+      console.error('DATABASE_ROLLBACK_FAILED');
+    }
     throw error;
-  } finally { client.release(); }
+  } finally { client.release(releaseError); }
 }
 
 export async function closeDatabase() { await pool.end(); }
