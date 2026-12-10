@@ -9,7 +9,8 @@ const dbUrl=process.env.DOCUMENT_REFERENCE_QA_DATABASE_URL;
 if(dbUrl){const url=new URL(dbUrl);if(!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||url.pathname!=='/nexo_reference_qa')throw new Error('Requires disposable local nexo_reference_qa database');process.env.DATABASE_URL=dbUrl;}
 const {pool}=await import('../db.js');
 const {authenticate,requireCsrf,cookieName}=await import('../middleware.js');
-const {stateRouter,addedModuleFileIds}=await import('../routes/state.js');
+const {stateRouter,addedModuleFileIds,referencedFileIds}=await import('../routes/state.js');
+const {operationsRouter}=await import('../routes/operations.js');
 const {assertAvailableFileReferences}=await import('../worker-document-evidence.js');
 const token='synthetic-qa-session',csrf='synthetic-qa-csrf';
 const wait=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}};
@@ -23,6 +24,15 @@ test('unchanged or removed historical references do not block unrelated changes'
  assert.deepEqual(addedModuleFileIds(legacy,[...legacy,{id:'new',file_id:'historical-invalid'}]),['historical-invalid']);
  assert.deepEqual(addedModuleFileIds(legacy,[{id:'new',fileId:'historical-invalid'}]),['historical-invalid']);
  assert.deepEqual(addedModuleFileIds([...legacy,{id:'second',fileId:'old-two'}],[{id:'second',fileId:'old-two'},...legacy]),[]);
+ const anonymous=[{id:'parent',children:[{name:'first',fileId:'old-three'},{name:'other',fileId:'old-four'}]}];
+ assert.deepEqual(addedModuleFileIds(anonymous,[{id:'parent',children:[{name:'other',fileId:'old-four'},{name:'first',fileId:'old-three'}]}]),[]);
+ assert.deepEqual(addedModuleFileIds(anonymous,[{id:'parent',children:[{name:'second',fileId:'old-three'},{name:'other',fileId:'old-four'}]}]),['old-three']);
+ const uppercase='AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+ assert.ok(referencedFileIds([{fileId:uppercase}]).has(uppercase.toLowerCase()));
+ assert.ok(referencedFileIds([{fileId:'Old-ID'}]).has('Old-ID'));
+ assert.deepEqual(addedModuleFileIds([{id:'x',fileId:'Old-ID'}],[{id:'x',fileId:'old-id'}]),['old-id']);
+ const ordered=[{files:[{side:'front',fileId:'old-a'},{side:'back',fileId:'old-b'}]}];
+ assert.deepEqual(addedModuleFileIds(ordered,[{files:[{side:'back',fileId:'old-b'},{side:'front',fileId:'old-a'}]}]),[]);
 });
 test('new references must be valid, clean, in the same tenant, and accessible',async()=>{
  const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';const auth={tenantId:'qa',role:'client_admin',tenantModules:{},permissions:{modules:{}}};
@@ -33,26 +43,30 @@ test('new references must be valid, clean, in the same tenant, and accessible',a
    await assert.rejects(assertAvailableFileReferences({query:async()=>({rows:[{...row,...override}]})},auth,[id]),{code:'MODULE_FILE_UNAVAILABLE'});
  }
  await assert.rejects(assertAvailableFileReferences(client,auth,['invalid']),{code:'MODULE_FILE_UNAVAILABLE'});
+ const incidentFile={...row,entity_type:'incident_evidence'};
+ await assertAvailableFileReferences({query:async()=>({rows:[incidentFile]})},auth,[id]);
+ await assert.rejects(assertAvailableFileReferences({query:async()=>({rows:[incidentFile]})},{...auth,role:'rrhh'},[id]),{code:'MODULE_FILE_UNAVAILABLE'});
 });
 
 let fixtureIndex=0;
 async function fixture(){
  const tenant=crypto.randomUUID(),user=crypto.randomUUID(),file=crypto.randomUUID(),session=crypto.randomUUID();
  const worker='worker-qa',doc='doc-qa',project='project-qa';
- const rut=['13.848.379-7','76.666.330-5'][fixtureIndex++];
+ const number=19000000+fixtureIndex++;let sum=0,multiplier=2;for(const digit of String(number).split('').reverse()){sum+=Number(digit)*multiplier;multiplier=multiplier===7?2:multiplier+1}const check=11-sum%11;const rut=`${number}-${check===11?'0':check===10?'K':check}`;
  await pool.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin,subscription_managed) VALUES($1,$2,'Empresa QA',$3,'qa@example.test','active',false,false)",[tenant,'qa-'+tenant,rut]);
  await pool.query("INSERT INTO app_users(id,tenant_id,email,full_name,role,permissions,active) VALUES($1,$2,$3,'Admin QA','client_admin','{}',true)",[user,tenant,`${user}@example.test`]);
  await pool.query("INSERT INTO user_sessions(id,tenant_id,user_id,token_hash,csrf_token,expires_at,mfa_verified) VALUES($1,$2,$3,$4,$5,now()+interval '1 hour',true)",[session,tenant,user,crypto.createHash('sha256').update(token+tenant).digest('hex'),csrf]);
  await pool.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'worker_document',$4,'qa.pdf','application/pdf',1,'local',$5,$6,'clean')",[file,tenant,user,worker,`tenants/${tenant}/qa`,crypto.createHash('sha256').update('qa').digest('hex')]);
  const workerRecord={id:worker,nombre:'QA Persona',rut:'14.567.890-0',workerItems:[{id:doc,name:'QA documento',documentType:'OTHER',fileId:file}]};
  for(const [key,data] of [['trabajadores',[workerRecord]],['incidentes',[]],['mantenciones',[{id:project,nombre:'QA Servicio'}]]]) await pool.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by) VALUES($1,$2,$3::jsonb,1,$4)',[tenant,key,JSON.stringify(data),user]);
- const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
+ const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use('/api/operations',operationsRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
  const base=`http://127.0.0.1:${server.address().port}`;
  const headers={'cookie':`${cookieName()}=${token+tenant}`,'x-csrf-token':csrf,'content-type':'application/json'};
  const remove=()=>fetch(`${base}/api/state/workers/${worker}/documents/${doc}`,{method:'DELETE',headers}).then(async r=>({status:r.status,body:await r.json()}));
  const attach=()=>fetch(`${base}/api/state/modules`,{method:'PUT',headers,body:JSON.stringify({changes:{incidentes:{version:1,data:[{id:'incident-qa',mantId:project,tipo:'QA',descripcion:'Referencia sintética',fileId:file}]}}})}).then(async r=>({status:r.status,body:await r.json()}));
- return {tenant,file,server,remove,attach};
+ const verify=()=>fetch(`${base}/api/operations/documents`,{method:'POST',headers,body:JSON.stringify({fileId:file,entityType:'worker_document',entityId:worker,documentType:'OTHER',checks:{}})}).then(async r=>({status:r.status,body:await r.json()}));
+ return {tenant,file,server,remove,attach,verify};
 }
 
 // Intercept only the test harness query boundaries, not production routes.
@@ -95,3 +109,22 @@ async function race(order){
 
 test('authenticated cross-module reference before deletion stays accessible',{skip:!dbUrl,timeout:15000},()=>race('write-first'));
 test('authenticated deletion before cross-module reference rejects or preserves evidence',{skip:!dbUrl,timeout:15000},()=>race('delete-first'));
+test('a verification referencing the document keeps its file when the worker document is removed',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{assert.equal((await f.verify()).status,201);assert.equal((await f.remove()).status,200);const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('a new verification cannot reference a previously deleted file',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{assert.equal((await f.remove()).status,200);const result=await f.verify();assert.equal(result.status,409,JSON.stringify(result));assert.equal(result.body.error,'DOCUMENT_FILE_UNAVAILABLE');const row=(await pool.query('SELECT count(*)::int AS total FROM document_verifications WHERE tenant_id=$1',[f.tenant])).rows[0];assert.equal(row.total,0);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('shared references preserve the file regardless of UUID letter case',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{
+  await pool.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='incidentes'",[f.tenant,JSON.stringify([{id:'qa-shared',fileId:f.file.toUpperCase()}])]);
+  assert.equal((await f.remove()).status,200);const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);
+ }finally{await new Promise(r=>f.server.close(r))}
+});
+test('deleting historical worker document with malformed file ID does not fail the transaction',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{
+  const row=(await pool.query("SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant])).rows[0];row.data[0].workerItems[0].fileId='old-invalid-id';
+  await pool.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant,JSON.stringify(row.data)]);
+  const result=await f.remove();assert.equal(result.status,200,JSON.stringify(result));
+ }finally{await new Promise(r=>f.server.close(r))}
+});
