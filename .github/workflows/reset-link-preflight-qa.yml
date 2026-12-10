@@ -19,6 +19,11 @@ jobs:
   reset-link-preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      NODE_ENV: test
+      # Tests mock database queries: this is a non-production placeholder,
+      # never connected to a real DB or used for credentials.
+      DATABASE_URL: postgresql://qa:qa@127.0.0.1:5432/reset_link_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
