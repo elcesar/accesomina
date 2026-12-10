@@ -180,6 +180,8 @@ async function removeWorkerFile(fileId) {
 function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
   const fileRef = useRef(null)
   const checklistFileRef = useRef(null)
+  const documentNameRef = useRef(null)
+  const documentListRef = useRef(null)
   const documentTypes = documentOptionsForTab(tabKey)
   const [form, setForm] = useState({ documentType: documentTypes[0]?.value || 'OTHER', name: '', vence: '', notes: '' })
   const [selectedFile, setSelectedFile] = useState(null)
@@ -216,6 +218,7 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
       uploadedFiles = []
       setForm({ documentType: documentTypes[0]?.value || 'OTHER', name: '', vence: '', notes: '' }); setSelectedFile(null); setFrontFile(null); setBackFile(null)
       if (fileRef.current) fileRef.current.value = ''
+      requestAnimationFrame(() => documentNameRef.current?.focus())
     } catch (e) { await removeUploadedFiles(uploadedFiles, removeWorkerFile); onError(e.message || 'Error al cargar el archivo') } finally { setUploading(false) }
   }
 
@@ -255,6 +258,7 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
         fileSize: uploaded.byte_size,
       }
       await onAppendItem(item, `Requisito cargado desde checklist: ${req.name}`)
+      requestAnimationFrame(() => documentListRef.current?.focus())
     } catch (e) {
       if (uploadedFileId) await removeWorkerFile(uploadedFileId).catch(() => {})
       onError(e.message || 'Error al cargar el requisito')
@@ -283,6 +287,8 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
     try {
       await onRemoveItem(documentToRemove)
       setDocumentToRemove(null)
+      // El botón que abrió el diálogo desaparece al borrar la fila: usar un destino estable.
+      requestAnimationFrame(() => documentListRef.current?.focus())
     } catch (e) {
       const message = e.message || 'Error al eliminar el documento'
       setDeleteError(message)
@@ -297,7 +303,7 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
       {evidenceMissing && <p id="worker-document-evidence-hint" className="nk-field-help">{evidenceHint}</p>}
       <div className="nk-person-grid">
         <Field label="Tipo" htmlFor="worker-document-type"><select id="worker-document-type" className="nk-select" value={form.documentType} onChange={e => setForm(f => { const documentType = e.target.value; const selected = DOCUMENT_TYPE_OPTIONS.find(option => option.value === documentType); const previous = DOCUMENT_TYPE_OPTIONS.find(option => option.value === f.documentType); const useSuggestedName = !f.name.trim() || f.name === previous?.label; const name = useSuggestedName ? (selected?.label || '') : f.name; return { ...f, documentType, name, vence: documentRule(documentType, name).expiration === 'never' ? '' : f.vence } })}>{documentTypes.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
-        <Field label="Nombre / referencia" htmlFor="worker-document-name"><input id="worker-document-name" className="nk-input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value, vence: documentRule(f.documentType, e.target.value).expiration === 'never' ? '' : f.vence }))} list={`sugg-${tabKey}`} /><datalist id={`sugg-${tabKey}`}>{reqs.map(r => <option key={r.name} value={documentDisplayName(r)} />)}</datalist></Field>
+        <Field label="Nombre / referencia" htmlFor="worker-document-name"><input id="worker-document-name" ref={documentNameRef} className="nk-input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value, vence: documentRule(f.documentType, e.target.value).expiration === 'never' ? '' : f.vence }))} list={`sugg-${tabKey}`} /><datalist id={`sugg-${tabKey}`}>{reqs.map(r => <option key={r.name} value={documentDisplayName(r)} />)}</datalist></Field>
         {rule.expiration !== 'never' && <Field label={rule.expiration === 'required' ? 'Fecha de vencimiento obligatoria' : 'Fecha de vencimiento'} htmlFor="worker-document-expiry"><input id="worker-document-expiry" className="nk-input" type="date" required={rule.expiration === 'required'} value={form.vence} onChange={e => setForm(f => ({ ...f, vence: e.target.value }))} /></Field>}
         {rule.twoSided ? <><Field label="Archivo anverso" htmlFor="worker-document-front"><input id="worker-document-front" className="nk-input" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setFrontFile(e.target.files?.[0] || null)} />{frontFile && <span className="nk-person-file"><IconPaperclip size={13} />{frontFile.name}</span>}</Field><Field label="Archivo reverso" htmlFor="worker-document-back"><input id="worker-document-back" className="nk-input" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={e => setBackFile(e.target.files?.[0] || null)} />{backFile && <span className="nk-person-file"><IconPaperclip size={13} />{backFile.name}</span>}</Field></> : <Field label="Archivo" htmlFor="worker-document-file"><input id="worker-document-file" ref={fileRef} className="nk-input" type="file" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xlsx" onChange={e => setSelectedFile(e.target.files?.[0] || null)} />{selectedFile && <span className="nk-person-file"><IconPaperclip size={13} />{selectedFile.name}</span>}</Field>}
         <div className="nk-person-grid-wide"><Field label="Notas"><input className="nk-input" value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} /></Field></div>
@@ -312,7 +318,9 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
     </CardSection>
 
     <CardSection title={tabKey === 'cursos' ? `Formación registrada (${docs.length})` : `Documentos cargados (${docs.length})`} subtitle="Los archivos nuevos pueden descargarse directamente desde la ficha.">
+      <div ref={documentListRef} tabIndex={-1} role="group" aria-label={tabKey === 'cursos' ? 'Formación registrada' : 'Documentos cargados'}>
       {docs.length === 0 ? <div className="nk-empty"><IconFileText size={30} strokeWidth={1.3} /><div className="nk-empty-title"><EmptyState title="Todavía no hay registros cargados." /></div></div> : <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 4</caption><thead><tr><th scope="col">Tipo</th><th scope="col">Nombre</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Archivo</th><th scope="col" /></tr></thead><tbody>{docs.map((d, i) => { const status = documentStatus(d); const files = Array.isArray(d.files) ? d.files : []; return <tr key={d.id || i}><td><span className="nk-badge nk-badge-none">{documentTypeLabel(d)}</span></td><td><strong>{documentDisplayName(d)}</strong>{d.notes && <div className="nk-person-text-sub">{d.notes}</div>}</td><td>{formatChileDate(d.vence || '—')}</td><td><span className={`nk-badge ${status.className}`}>{status.label}</span></td><td>{files.length ? <div className="nk-actions">{files.map(file => <a key={file.fileId} className="nk-button nk-button-quiet" href={`/api/files/${file.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{file.side === 'front' ? 'Anverso' : 'Reverso'}</a>)}</div> : d.fileId ? <a className="nk-button nk-button-quiet" href={`/api/files/${d.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{d.fileName || 'Descargar'}</a> : d.fileName ? <span className="nk-person-text-muted" title="Registro antiguo: el archivo físico no fue almacenado">{d.fileName} · no disponible</span> : <span className="nk-person-text-sub">Sin archivo</span>}</td><td><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => solicitarEliminacion(d)}>Eliminar</ActionButton></td></tr> })}</tbody></table></div>}
+      </div>
 
     </CardSection>
 
