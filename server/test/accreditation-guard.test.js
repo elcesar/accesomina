@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { prepareAccreditation, assertAccreditationSnapshot, enteringAccreditation } from '../accreditation-guard.js';
+import { friendlyApiError } from '../../nexo-v2/src/services/api.js';
 import { WORKER_COMPLIANCE_REQUIREMENTS } from '../../nexo-v2/src/services/worker-document-status.js';
 const id='00000000-0000-4000-8000-000000000001', tenantId='t1';
 const worker={id:'w',workerItems:WORKER_COMPLIANCE_REQUIREMENTS.map((r,i)=>({...r,id:`doc${i}`,fileId:id,vence:'2099-12-31',...(r.documentType==='IDENTITY_CARD'?{files:[{side:'front',fileId:id},{side:'back',fileId:id}]}:{})}))};
@@ -8,7 +9,7 @@ const old=[{id:'a',trabId:'w',recruitmentStage:'contrato_firmado'}];
 const next=[{id:'a',trabId:'w',recruitmentStage:'acreditacion_enviada'}];
 const dbfile={id,tenant_id:tenantId,entity_type:'trabajador',storage_provider:'local',storage_key:'tenants/t1/archivo',malware_status:'clean',deleted_at:null};
 function fixture({person=worker,file=dbfile,restrictions=[],stat=async()=>({isFile:()=>true}),permitted=true}={}) {
-  const state={trabajadores:[person],asignaciones:old,restricciones:restrictions};
+  const state={trabajadores:[person],asignaciones:old,restricted:restrictions};
   const client={query:async sql=>({rows:sql.includes('tenant_module_state')?Object.entries(state).map(([module_key,data])=>({module_key,data,version:1})):file?[file]:[]})};
   return {state,client,args:{auth:{tenantId},changes:{asignaciones:{data:next}},withTenant:async(_,f)=>f(client),assertModuleAccess:()=>{},assertEntityTypeAccess:()=>{if(!permitted)throw new Error('denied')},assertSubscriptionFileAccess:()=>{},statLocal:stat,headS3:async()=>{},uploadDir:'/tmp'}};
 }
@@ -20,7 +21,7 @@ test('identifies direct and legacy transitions without blocking edits to old acc
 });
 test('only advances with all required evidence available and an unchanged snapshot',async()=>{
  const f=fixture(); const snap=await prepareAccreditation(f.args);
- await assertAccreditationSnapshot(f.client,tenantId,snap,f.state,{...f.state,asignaciones:next},{trabajadores:1,asignaciones:1,restricciones:1});
+ await assertAccreditationSnapshot(f.client,tenantId,snap,f.state,{...f.state,asignaciones:next},{trabajadores:1,asignaciones:1,restricted:1});
 });
 test('rejects missing, expired, restricted, forbidden and storage-failure evidence',async()=>{
  for(const f of [fixture({file:null}),fixture({person:{...worker,workerItems:worker.workerItems.slice(1)}}),fixture({person:{...worker,workerItems:worker.workerItems.map(x=>({...x,vence:'2000-01-01'}))}}),fixture({restrictions:[{workerId:'w',estado:'activa'}]}),fixture({permitted:false}),fixture({stat:async()=>{throw new Error('I/O')}})]) await assert.rejects(prepareAccreditation(f.args),{code:'ACCREDITATION_EVIDENCE_REQUIRED'});
@@ -28,7 +29,9 @@ test('rejects missing, expired, restricted, forbidden and storage-failure eviden
 test('rejects concurrent worker change or evidence deletion',async()=>{
  const f=fixture();const snap=await prepareAccreditation(f.args);
  const clean={...f.state,asignaciones:next};
- await assert.rejects(assertAccreditationSnapshot(f.client,tenantId,snap,f.state,clean,{trabajadores:2,asignaciones:1,restricciones:1}),{code:'ACCREDITATION_VERSION_CONFLICT'});
+ await assert.rejects(assertAccreditationSnapshot(f.client,tenantId,snap,f.state,clean,{trabajadores:2,asignaciones:1,restricted:1}),{code:'ACCREDITATION_VERSION_CONFLICT'});
  const removed={query:async()=>({rows:[]})};
- await assert.rejects(assertAccreditationSnapshot(removed,tenantId,snap,f.state,clean,{trabajadores:1,asignaciones:1,restricciones:1}),{code:'ACCREDITATION_VERSION_CONFLICT'});
+ await assert.rejects(assertAccreditationSnapshot(removed,tenantId,snap,f.state,clean,{trabajadores:1,asignaciones:1,restricted:1}),{code:'ACCREDITATION_VERSION_CONFLICT'});
 });
+
+test('client presents actionable accreditation errors without technical codes',()=>{for(const code of ['ACCREDITATION_EVIDENCE_REQUIRED','ACCREDITATION_VERSION_CONFLICT','ACCREDITATION_TOO_MANY_EVIDENCES']){const text=friendlyApiError(code,409);assert.ok(text.length>20);assert.ok(!text.includes(code));}});
