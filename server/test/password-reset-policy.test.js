@@ -8,6 +8,7 @@ import {
   passwordResetSmtpReadiness,
   recordPasswordResetDelivery,
   validatePasswordResetRequest,
+  verifyPasswordResetToken,
 } from '../password-reset.js';
 
 // Delivery is successful only when SMTP explicitly accepts the intended recipient.
@@ -220,4 +221,36 @@ test('unrecognized delivery reasons cannot select administrative wording', async
   });
   assert.match(message.text, /Solicitaste restablecer/);
   assert.doesNotMatch(message.text, /Un administrador de tu empresa/);
+});
+
+test('reset token preflight checks active, unused, unexpired tokens without consuming them', async () => {
+  const calls = [];
+  const token = 'a'.repeat(43);
+  const tenantId = '12345678-1234-1234-1234-123456789abc';
+  const lookup = async (_tenantId, callback) => callback({
+    query: async (sql, values) => {
+      calls.push({ sql, values });
+      return { rows: [{ '?column?': 1 }] };
+    },
+  });
+  assert.equal(await verifyPasswordResetToken({ tenantId, token, withTenantFn: lookup }), true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /used_at IS NULL/);
+  assert.match(calls[0].sql, /expires_at>now\(\)/);
+  assert.match(calls[0].sql, /u.active/);
+  assert.doesNotMatch(calls[0].sql, /UPDATE|DELETE|INSERT/);
+  assert.notEqual(calls[0].values[1], token);
+});
+
+test('reset preflight handles malformed, missing, used and expired links identically', async () => {
+  const tenantId = '12345678-1234-1234-1234-123456789abc';
+  const token = 'b'.repeat(43);
+  let queries = 0;
+  const unavailable = async (_, callback) => callback({
+    query: async () => { queries++; return { rows: [] }; },
+  });
+  assert.equal(await verifyPasswordResetToken({ tenantId, token, withTenantFn: unavailable }), false);
+  assert.equal(await verifyPasswordResetToken({ tenantId, token: '', withTenantFn: unavailable }), false);
+  assert.equal(await verifyPasswordResetToken({ tenantId: 'not-uuid', token, withTenantFn: unavailable }), false);
+  assert.equal(queries, 1);
 });
