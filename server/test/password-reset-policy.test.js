@@ -166,3 +166,58 @@ test('operational logs use correlation data and exclude sensitive reset values',
   assert.equal(typeof entry.service, 'string');
   assertNoSensitiveResetValues(entry);
 });
+
+
+test('self-service recovery retains its own subject and instructions in both formats', async () => {
+  let message;
+  const result = await deliverPasswordReset({
+    email: 'persona@example.test',
+    fullName: 'Persona QA',
+    url: 'https://example.test/reset?token=fake',
+    smtpConfig,
+    createTransport: () => ({ sendMail: async payload => { message = payload; return { accepted: ['persona@example.test'] }; } }),
+  });
+  assert.equal(result.delivered, true);
+  assert.equal(message.subject, 'Restablece tu contraseña de Nexo Klar');
+  assert.match(message.text, /Solicitaste restablecer tu contraseña/);
+  assert.match(message.html, /Solicitaste restablecer tu contraseña/);
+  assert.match(message.text, /puedes ignorar este mensaje/);
+  assert.match(message.html, /ignora este mensaje/);
+  assert.match(message.text, /30 minutos/);
+  assert.match(message.html, /30 minutos/);
+});
+
+test('administrator-initiated recovery has distinct actionable email, without implying completion', async () => {
+  let message;
+  const result = await deliverPasswordReset({
+    email: 'persona@example.test',
+    fullName: 'Persona QA',
+    url: 'https://example.test/reset?token=fake',
+    reason: 'company_admin',
+    smtpConfig,
+    createTransport: () => ({ sendMail: async payload => { message = payload; return { accepted: ['persona@example.test'] }; } }),
+  });
+  assert.equal(result.delivered, true);
+  assert.match(message.subject, /Un administrador solicitó restablecer tu acceso/);
+  for (const format of ['text', 'html']) {
+    assert.match(message[format], /Un administrador de tu empresa inició el restablecimiento/);
+    assert.match(message[format], /30 minutos/);
+    assert.match(message[format], /un solo uso/);
+    assert.match(message[format], /contacta al administrador de tu empresa/);
+    assert.match(message[format], /https:\/\/example\.test\/reset\?token=fake/);
+    assert.doesNotMatch(message[format], /Solicitaste restablecer|Si no realizaste esta solicitud|ignora este mensaje|contraseña fue restablecida/i);
+  }
+});
+
+test('unrecognized delivery reasons cannot select administrative wording', async () => {
+  let message;
+  await deliverPasswordReset({
+    email: 'persona@example.test',
+    url: 'https://example.test/reset?token=fake',
+    reason: 'unknown',
+    smtpConfig,
+    createTransport: () => ({ sendMail: async payload => { message = payload; return { accepted: ['persona@example.test'] }; } }),
+  });
+  assert.match(message.text, /Solicitaste restablecer/);
+  assert.doesNotMatch(message.text, /Un administrador de tu empresa/);
+});
