@@ -94,3 +94,22 @@ test('el centro operativo utiliza nombres completos', async ({ page }) => {
   expect(copy).toContain('Acciones correctivas y preventivas abiertas')
   expect(copy).not.toMatch(/\b(?:CAPA|HH|OS)\b/)
 })
+test('Centro Operativo desarrolla las acciones correctivas en mensajes y bitácora sin cambiar claves internas', async ({ page }) => {
+  await page.route('**/api/state', route => route.fulfill({ json: {
+    state: { capaActions: [{ id: 'capa_qa', title: 'Seguimiento QA', status: 'abierta', createdAt: '2026-11-27T13:00:00Z' }] },
+    moduleVersions: { capaActions: 1 },
+  } }))
+  await page.goto('/app/operaciones')
+  await page.getByRole('tab', { name: 'Bitácora' }).click()
+  const operations = page.locator('.nk-operations-page')
+  await expect(operations).toContainText('cambios en acciones correctivas y preventivas')
+  await expect(operations).toContainText('Acción correctiva o preventiva')
+  await expect(operations).not.toContainText(/\bCAPA\b/)
+
+  await page.getByRole('tab', { name: 'Acciones correctivas y preventivas' }).click()
+  await page.locator('#nk-centrooperativo-8').fill('Acción QA')
+  await page.locator('#nk-centrooperativo-12').fill('Corregir condición QA')
+  await page.getByRole('button', { name: 'Crear acción correctiva o preventiva' }).click()
+  await expect(operations).toContainText('Acción correctiva o preventiva creada.')
+  await expect(operations).not.toContainText(/\bCAPA\b/)
+})
