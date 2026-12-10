@@ -7,7 +7,7 @@ import { assertModuleAccess } from '../module-access.js';
 import { enforceStateScope, removeWorkerDocument, sanitizeJson, summarizeChanges, validateAppendChanges, validateTenantState, validateWorkerDocumentAppend } from '../validation.js';
 import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS } from '../../shared/opportunity-domain.js';
 import { materializeHelmetState, stampHelmetConfiguration } from '../../shared/helmet-policy.js';
-import { assertWorkerDocumentFileReferences, changedWorkerDocuments } from '../worker-document-evidence.js';
+import { assertAvailableFileReferences, assertWorkerDocumentFileReferences, changedWorkerDocuments } from '../worker-document-evidence.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { assertSubscriptionWorkerCapacity } from '../subscriptions.js';
 
@@ -220,6 +220,29 @@ export function referencedFileIds(value) {
   return ids;
 }
 
+// Compare counts per changed module so untouched historical links remain readable,
+// while introducing a reference (including a duplicate) validates availability.
+export function addedModuleFileIds(before, after) {
+  function counts(value) {
+    const result = new Map();
+    function visit(current, owner=[]) {
+      if (Array.isArray(current)) { current.forEach(item=>visit(item,owner)); return; }
+      if (!current || typeof current !== 'object') return;
+      const scope=current.id == null ? owner : [...owner,String(current.id)];
+      for (const [key, nested] of Object.entries(current)) {
+        if ((key === 'fileId' || key === 'file_id') && nested) {
+          const id = String(nested).toLowerCase();
+          const reference=JSON.stringify([scope,id]);
+          result.set(reference, (result.get(reference) || 0) + 1);
+        } else visit(nested,scope);
+      }
+    }
+    visit(value);return result;
+  }
+  const previous=counts(before), next=counts(after);
+  return [...new Set([...next].filter(([ref,count])=>count>(previous.get(ref)||0)).map(([ref])=>JSON.parse(ref)[1]))];
+}
+
 export async function referencedFileIdsOutsideRemovedDocument(client, tenantId, nextWorkers, candidateFileIds) {
   const referenced = referencedFileIds(nextWorkers);
   const moduleRows = (await client.query(`SELECT data FROM tenant_module_state
@@ -317,6 +340,8 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
       clean = sanitizeJson(normalized);
     }
     if(requestedKeys.includes('trabajadores'))await assertWorkerDocumentFileReferences(client,req.auth,changedWorkerDocuments(current.trabajadores,clean.trabajadores,sanitizeJson));
+    const addedFileIds=[...new Set(requestedKeys.filter(key=>key!=='trabajadores').flatMap(key=>addedModuleFileIds(current[key],clean[key])))];
+    await assertAvailableFileReferences(client,req.auth,addedFileIds);
     enforceStateScope(
       req.auth.role,
       Object.fromEntries(requestedKeys.map(k=>[k,current[k]])),
