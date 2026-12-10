@@ -203,6 +203,8 @@ export function documentFileIds(item) {
   const ids = [item?.fileId, ...(Array.isArray(item?.files) ? item.files.map(file => file?.fileId) : [])];
   return [...new Set(ids.map(id => String(id || '')).filter(Boolean))];
 }
+const FILE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const canonicalFileId=value=>{const id=String(value);return FILE_UUID.test(id)?id.toLowerCase():id};
 
 // Files are deduplicated per tenant. A reference can therefore live in another
 // module or in an operational verification, not only in a worker document.
@@ -212,7 +214,7 @@ export function referencedFileIds(value) {
     if (Array.isArray(current)) return current.forEach(visit);
     if (!current || typeof current !== 'object') return;
     for (const [key, nested] of Object.entries(current)) {
-      if ((key === 'fileId' || key === 'file_id') && nested) ids.add(String(nested));
+      if ((key === 'fileId' || key === 'file_id') && nested) ids.add(canonicalFileId(nested));
       else visit(nested);
     }
   };
@@ -223,15 +225,20 @@ export function referencedFileIds(value) {
 // Compare counts per changed module so untouched historical links remain readable,
 // while introducing a reference (including a duplicate) validates availability.
 export function addedModuleFileIds(before, after) {
+  function identity(value) {
+    if (Array.isArray(value)) return value.map(identity).sort((a,b)=>(JSON.stringify(a)||'').localeCompare(JSON.stringify(b)||''));
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.keys(value).filter(key=>key!=='fileId'&&key!=='file_id').sort().map(key=>[key,identity(value[key])]));
+  }
   function counts(value) {
     const result = new Map();
     function visit(current, owner=[]) {
-      if (Array.isArray(current)) { current.forEach(item=>visit(item,owner)); return; }
+      if (Array.isArray(current)) { current.forEach(item=>visit(item,item&&typeof item==='object'&&!Array.isArray(item)&&item.id==null?[...owner,`anonymous:${JSON.stringify(identity(item))}`]:owner)); return; }
       if (!current || typeof current !== 'object') return;
       const scope=current.id == null ? owner : [...owner,String(current.id)];
       for (const [key, nested] of Object.entries(current)) {
         if ((key === 'fileId' || key === 'file_id') && nested) {
-          const id = String(nested).toLowerCase();
+          const id = canonicalFileId(nested);
           const reference=JSON.stringify([scope,id]);
           result.set(reference, (result.get(reference) || 0) + 1);
         } else visit(nested,scope);
@@ -252,7 +259,7 @@ export async function referencedFileIdsOutsideRemovedDocument(client, tenantId, 
   if (candidateFileIds.length) {
     const verificationRows = (await client.query(`SELECT file_id FROM document_verifications
       WHERE tenant_id=$1 AND file_id = ANY($2::uuid[])`, [tenantId, candidateFileIds])).rows;
-    for (const row of verificationRows) referenced.add(String(row.file_id));
+    for (const row of verificationRows) referenced.add(canonicalFileId(row.file_id));
   }
   return referenced;
 }
@@ -273,9 +280,9 @@ stateRouter.delete('/workers/:workerId/documents/:documentId',editors,async(req,
     const removed=removeWorkerDocument(workers[workerIndex],documentId);
     const nextWorkers=[...workers];
     nextWorkers[workerIndex]=removed.worker;
-    const removedFileIds=documentFileIds(removed.item);
+    const removedFileIds=documentFileIds(removed.item).filter(id=>FILE_UUID.test(id));
     const stillReferenced=await referencedFileIdsOutsideRemovedDocument(client,req.auth.tenantId,nextWorkers,removedFileIds);
-    const removableFileIds=removedFileIds.filter(fileId=>!stillReferenced.has(fileId));
+    const removableFileIds=removedFileIds.filter(fileId=>!stillReferenced.has(canonicalFileId(fileId)));
     const updated=(await client.query(`UPDATE tenant_module_state
       SET data=$3::jsonb,version=version+1,updated_by=$4,updated_at=now()
       WHERE tenant_id=$1 AND module_key=$2 RETURNING version`,[req.auth.tenantId,'trabajadores',JSON.stringify(nextWorkers),req.auth.userId])).rows[0];
