@@ -67,7 +67,21 @@ async function storeFile(storageKey, file) {
   if (config.fileStorage === 's3') {
     if (!config.aws.bucket) throw Object.assign(new Error('AWS_S3_BUCKET is required'), { status: 503, code:'STORAGE_NOT_CONFIGURED' });
     await s3.send(new PutObjectCommand({ Bucket:config.aws.bucket,Key:storageKey,Body:file.buffer,ContentType:file.mimetype,ServerSideEncryption:'AES256',Metadata:{originalname:safeName(file.originalname)} }));
-  } else { const target=path.join(config.uploadDir,storageKey);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,file.buffer,{mode:0o600}); }
+  } else {
+    const target=path.join(config.uploadDir,storageKey);
+    await fs.mkdir(path.dirname(target),{recursive:true});
+    // Keep the previous object intact until a complete write is ready. A unique
+    // temporary file in the same directory allows the final rename to be atomic.
+    const temporary=`${target}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary,file.buffer,{mode:0o600,flag:'wx'});
+      await fs.rename(temporary,target);
+    } catch (error) {
+      try { await fs.rm(temporary,{force:true}); }
+      catch { console.error('FILE_UPLOAD_TEMP_CLEANUP_FAILED'); }
+      throw error;
+    }
+  }
 }
 // Compensate only after rechecking under the same per-key lock used by uploads.
 // A committed, restored or concurrent file row always wins: never remove its bytes.
