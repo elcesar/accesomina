@@ -14,7 +14,7 @@ import { assertModuleAccess } from '../module-access.js';
 import { enforceStateScope, removeWorkerDocument, sanitizeJson, summarizeChanges, validateAppendChanges, validateTenantState, validateWorkerDocumentAppend } from '../validation.js';
 import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS } from '../../shared/opportunity-domain.js';
 import { materializeHelmetState, stampHelmetConfiguration } from '../../shared/helmet-policy.js';
-import { assertWorkerDocumentFileReferences, changedWorkerDocuments } from '../worker-document-evidence.js';
+import { assertAvailableFileReferences, assertWorkerDocumentFileReferences, changedWorkerDocuments } from '../worker-document-evidence.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { assertSubscriptionWorkerCapacity } from '../subscriptions.js';
 
@@ -210,6 +210,8 @@ export function documentFileIds(item) {
   const ids = [item?.fileId, ...(Array.isArray(item?.files) ? item.files.map(file => file?.fileId) : [])];
   return [...new Set(ids.map(id => String(id || '')).filter(Boolean))];
 }
+const FILE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const canonicalFileId=value=>{const id=String(value);return FILE_UUID.test(id)?id.toLowerCase():id};
 
 // Files are deduplicated per tenant. A reference can therefore live in another
 // module or in an operational verification, not only in a worker document.
@@ -219,7 +221,7 @@ export function referencedFileIds(value) {
     if (Array.isArray(current)) return current.forEach(visit);
     if (!current || typeof current !== 'object') return;
     for (const [key, nested] of Object.entries(current)) {
-      if ((key === 'fileId' || key === 'file_id') && nested) ids.add(String(nested));
+      if ((key === 'fileId' || key === 'file_id') && nested) ids.add(canonicalFileId(nested));
       else visit(nested);
     }
   };
@@ -227,8 +229,47 @@ export function referencedFileIds(value) {
   return ids;
 }
 
+// Compare counts per changed module so untouched historical links remain readable,
+// while introducing a reference (including a duplicate) validates availability.
+export function addedModuleFileIds(before, after) {
+  function counts(value) {
+    const result = new Map();
+    function visit(current, owner=[]) {
+      if (Array.isArray(current)) { current.forEach(item=>visit(item,owner)); return; }
+      if (!current || typeof current !== 'object') return;
+      const scope=current.id == null ? owner : [...owner,String(current.id)];
+      for (const [key, nested] of Object.entries(current)) {
+        if ((key === 'fileId' || key === 'file_id') && nested) {
+          const id = canonicalFileId(nested);
+          const reference=JSON.stringify([scope,id]);
+          result.set(reference, (result.get(reference) || 0) + 1);
+        } else visit(nested,scope);
+      }
+    }
+    visit(value);return result;
+  }
+  const previous=counts(before), next=counts(after);
+  return [...new Set([...next].filter(([ref,count])=>count>(previous.get(ref)||0)).map(([ref])=>JSON.parse(ref)[1]))];
+}
+
+// Include non-module consumers whenever a file is considered for deletion.
+// One object can be shared by a worker document, the logo and commercial files.
+export async function referencedFileIdsInBrandingAndCommercial(client, tenantId, candidateFileIds) {
+  const referenced = new Set();
+  if (!candidateFileIds.length) return referenced;
+  const settings = (await client.query('SELECT branding FROM tenant_settings WHERE tenant_id=$1', [tenantId])).rows[0];
+  const logoId = String(settings?.branding?.logoFileId || '').toLowerCase();
+  const commercial = (await client.query('SELECT documents FROM subscription_requests WHERE tenant_id=$1', [tenantId])).rows;
+  for (const candidate of candidateFileIds) {
+    const id = canonicalFileId(candidate);
+    if (logoId === id || commercial.some(row => JSON.stringify(row.documents || {}).toLowerCase().includes(id))) referenced.add(id);
+  }
+  return referenced;
+}
+
 export async function referencedFileIdsOutsideRemovedDocument(client, tenantId, nextWorkers, candidateFileIds) {
   const referenced = referencedFileIds(nextWorkers);
+  for (const id of await referencedFileIdsInBrandingAndCommercial(client, tenantId, candidateFileIds)) referenced.add(id);
   const moduleRows = (await client.query(`SELECT data FROM tenant_module_state
     WHERE tenant_id=$1 AND module_key <> 'trabajadores'`, [tenantId])).rows;
   for (const id of referencedFileIds(moduleRows.map(row => row.data))) referenced.add(id);
@@ -236,7 +277,7 @@ export async function referencedFileIdsOutsideRemovedDocument(client, tenantId, 
   if (candidateFileIds.length) {
     const verificationRows = (await client.query(`SELECT file_id FROM document_verifications
       WHERE tenant_id=$1 AND file_id = ANY($2::uuid[])`, [tenantId, candidateFileIds])).rows;
-    for (const row of verificationRows) referenced.add(String(row.file_id));
+    for (const row of verificationRows) referenced.add(canonicalFileId(row.file_id));
   }
   return referenced;
 }
@@ -257,9 +298,9 @@ stateRouter.delete('/workers/:workerId/documents/:documentId',editors,async(req,
     const removed=removeWorkerDocument(workers[workerIndex],documentId);
     const nextWorkers=[...workers];
     nextWorkers[workerIndex]=removed.worker;
-    const removedFileIds=documentFileIds(removed.item);
+    const removedFileIds=documentFileIds(removed.item).filter(id=>FILE_UUID.test(id));
     const stillReferenced=await referencedFileIdsOutsideRemovedDocument(client,req.auth.tenantId,nextWorkers,removedFileIds);
-    const removableFileIds=removedFileIds.filter(fileId=>!stillReferenced.has(fileId));
+    const removableFileIds=removedFileIds.filter(fileId=>!stillReferenced.has(canonicalFileId(fileId)));
     const updated=(await client.query(`UPDATE tenant_module_state
       SET data=$3::jsonb,version=version+1,updated_by=$4,updated_at=now()
       WHERE tenant_id=$1 AND module_key=$2 RETURNING version`,[req.auth.tenantId,'trabajadores',JSON.stringify(nextWorkers),req.auth.userId])).rows[0];
@@ -327,6 +368,8 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
     }
     await assertAccreditationSnapshot(client,req.auth.tenantId,accreditation,current,clean,versions);
     if(requestedKeys.includes('trabajadores'))await assertWorkerDocumentFileReferences(client,req.auth,changedWorkerDocuments(current.trabajadores,clean.trabajadores,sanitizeJson));
+    const addedFileIds=[...new Set(requestedKeys.filter(key=>key!=='trabajadores').flatMap(key=>addedModuleFileIds(current[key],clean[key])))];
+    await assertAvailableFileReferences(client,req.auth,addedFileIds);
     enforceStateScope(
       req.auth.role,
       Object.fromEntries(requestedKeys.map(k=>[k,current[k]])),
@@ -354,3 +397,4 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
 });
 
 stateRouter.put('/',editors,(req,res)=>res.status(410).json({error:'MODULAR_STATE_REQUIRED',message:'Update individual modules through /api/state/modules.'}));
+
