@@ -3,22 +3,32 @@ import { eraseTenantFiles, ERASURE_REASONS, tenantFingerprint, validErasureConfi
 
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
 const text = value => String(value ?? '').trim();
+// This is an operational review record, never a physical storage provider.
+// It survives account deletion so unregistered objects are not silently
+// equated with an empty storage inventory.
+const STORAGE_RECONCILIATION = 'storage_reconciliation_v1:';
+const isReconciliation = provider => String(provider || '').startsWith(STORAGE_RECONCILIATION);
 
 // Dependencies permit database and storage failures to be exercised without
 // touching a real company or bucket. No recovery state lives in this process.
-// Default to preserving objects until an authoritative cross-tenant ownership
-// verifier exists. Tenant-scoped RLS and a key prefix cannot prove exclusivity.
 export function createTenantErasureService({ connect = () => pool.connect(), runQuery = query, eraseFiles = eraseTenantFiles, verifyExclusiveOwnership = async () => false } = {}) {
   async function cleanup(erasureId) {
     if (!/^[a-f0-9]{64}$/.test(erasureId || '')) throw failure(400, 'INVALID_ERASURE_ID');
     const receipt = (await runQuery('SELECT 1 FROM tenant_erasure_log WHERE tenant_fingerprint=$1', [erasureId])).rows[0];
     if (!receipt) throw failure(404, 'ERASURE_NOT_FOUND');
-    const rows = (await runQuery('SELECT id,storage_key,storage_provider FROM tenant_erasure_objects WHERE tenant_fingerprint=$1 ORDER BY id', [erasureId])).rows;
+    let rows = (await runQuery('SELECT id,storage_key,storage_provider FROM tenant_erasure_objects WHERE tenant_fingerprint=$1 ORDER BY id', [erasureId])).rows;
+    if (!rows.some(row => isReconciliation(row.storage_provider))) {
+      // Legacy receipts have no reversible tenant ID. Do not invent a prefix.
+      await runQuery('INSERT INTO tenant_erasure_objects(tenant_fingerprint,storage_provider,storage_key,last_error) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [erasureId, `${STORAGE_RECONCILIATION}unknown`, '../', 'STORAGE_RECONCILIATION_REQUIRED']);
+      rows = (await runQuery('SELECT id,storage_key,storage_provider FROM tenant_erasure_objects WHERE tenant_fingerprint=$1 ORDER BY id', [erasureId])).rows;
+    }
     let removed = 0, ownershipVerificationRequired = false;
-    for (const file of rows) {
+    const files = rows.filter(row => !isReconciliation(row.storage_provider));
+    for (const file of files) {
       try {
-        // Failed or unavailable checks are not proof of exclusive ownership.
-        const verified = await Promise.resolve().then(() => verifyExclusiveOwnership(file, erasureId)).catch(() => false);
+        let verified;
+        try { verified = await verifyExclusiveOwnership(file, erasureId); }
+        catch { ownershipVerificationRequired = true; throw failure(409, 'FILE_OWNERSHIP_UNVERIFIED'); }
         if (verified !== true) { ownershipVerificationRequired = true; throw failure(409, 'FILE_OWNERSHIP_UNVERIFIED'); }
         await eraseFiles([file]);
         // Completed entries must not retain storage keys indefinitely. Revisit
@@ -31,7 +41,8 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
         await runQuery('UPDATE tenant_erasure_objects SET last_error=$2 WHERE id=$1', [file.id, String(error?.code || 'STORAGE_DELETE_FAILED').slice(0, 200)]).catch(() => {});
       }
     }
-    return { erasureId, filesErased: removed, filesPending: rows.length - removed, cleanupPending: removed < rows.length, ownershipVerificationRequired };
+    return { erasureId, filesErased: removed, filesPending: files.length - removed, cleanupPending: true,
+      storageReconciliationRequired: true, ownershipVerificationRequired };
   }
 
   async function erase({ tenantId, actorId, reasonCode, confirmation }) {
@@ -53,6 +64,10 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
         UNION SELECT s3_key,'s3' FROM worker_items WHERE tenant_id=$1 AND s3_key IS NOT NULL
         UNION SELECT s3_key,'s3' FROM digital_signatures WHERE tenant_id=$1 AND s3_key IS NOT NULL`, [tenant.id])).rows;
       for (const file of files) if (file.storage_key) await client.query('INSERT INTO tenant_erasure_objects(tenant_fingerprint,storage_provider,storage_key) VALUES($1,$2,$3) ON CONFLICT DO NOTHING', [erasureId, file.storage_provider || 'local', file.storage_key]);
+      // Persist only the tenant storage scope, not a claimed empty inventory.
+      // This is not a valid local file path: the old guard rejects it. This
+      // defence in depth does not make mixed-version rollout safe.
+      await client.query('INSERT INTO tenant_erasure_objects(tenant_fingerprint,storage_provider,storage_key,last_error) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [erasureId, `${STORAGE_RECONCILIATION}${tenant.id}`, '../', 'STORAGE_RECONCILIATION_REQUIRED']);
       await client.query('SELECT hard_delete_tenant($1,$2,$3,$4)', [tenant.id, actorId, text(reasonCode), erasureId]);
       commitAttempted = true;
       await client.query('COMMIT');
@@ -73,7 +88,7 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
         confirmed = row?.recorded === true && row.tenant_present === false;
       } catch { /* The client will reconcile the durable queue when available. */ }
       if (!confirmed) throw transactionError;
-      return { erased: true, erasureId, filesErased: 0, filesPending: null, cleanupPending: true, message: 'Cuenta eliminada; limpieza de archivos pendiente.' };
+      return { erased: true, erasureId, filesErased: 0, filesPending: null, cleanupPending: true, storageReconciliationRequired: true, message: 'Cuenta eliminada; limpieza y revisión de almacenamiento pendientes.' };
     }
     let result;
     try {
@@ -81,17 +96,19 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
     } catch {
       // The company is already gone. Reporting a failed deletion would invite
       // an impossible retry by tenant ID; its durable receipt enables recovery.
-      result = { erasureId, filesErased: 0, filesPending: null, cleanupPending: true };
+      result = { erasureId, filesErased: 0, filesPending: null, cleanupPending: true, storageReconciliationRequired: true };
     }
-    return { erased: true, ...result, message: result.cleanupPending ? 'Cuenta eliminada; limpieza de archivos pendiente.' : 'Cuenta y archivos eliminados.' };
+    return { erased: true, ...result, message: 'Cuenta eliminada; revisión de almacenamiento pendiente.' };
   }
 
   async function listPending() {
     return (await runQuery(`SELECT l.tenant_fingerprint AS "erasureId",max(l.deleted_at) AS "deletedAt",
-      max(l.reason_code) AS "reasonCode",count(o.id)::int AS "filesPending",
-      CASE WHEN bool_or(o.last_error='FILE_OWNERSHIP_UNVERIFIED') THEN 'FILE_OWNERSHIP_UNVERIFIED'
-        ELSE max(o.last_error) END AS "lastError"
-      FROM tenant_erasure_log l JOIN tenant_erasure_objects o ON o.tenant_fingerprint=l.tenant_fingerprint
+      max(l.reason_code) AS "reasonCode",count(o.id) FILTER (WHERE left(o.storage_provider,length('${STORAGE_RECONCILIATION}')) <> '${STORAGE_RECONCILIATION}')::int AS "filesPending",
+      CASE WHEN bool_or(o.last_error = 'FILE_OWNERSHIP_UNVERIFIED') THEN 'FILE_OWNERSHIP_UNVERIFIED'
+        ELSE max(o.last_error) FILTER (WHERE left(o.storage_provider,length('${STORAGE_RECONCILIATION}')) <> '${STORAGE_RECONCILIATION}') END AS "lastError",
+      coalesce(bool_or(left(o.storage_provider,length('${STORAGE_RECONCILIATION}')) <> '${STORAGE_RECONCILIATION}'),false) AS "ownershipVerificationRequired",
+      true AS "storageReconciliationRequired"
+      FROM tenant_erasure_log l LEFT JOIN tenant_erasure_objects o ON o.tenant_fingerprint=l.tenant_fingerprint
       GROUP BY l.tenant_fingerprint ORDER BY max(l.deleted_at) DESC`)).rows;
   }
 

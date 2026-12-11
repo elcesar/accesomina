@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
+import pg from 'pg';
 import { tenantsRouter } from '../routes/tenants.js';
 import { createTenantErasureService, tenantErasureService } from '../tenant-erasure-service.js';
 
@@ -17,6 +18,13 @@ const FILE_TABLES = ['file_objects', 'worker_documents', 'occupational_exams', '
 const fixtureKey = (tenant, table) => `tenants/${tenant}/QA-private-${table}.pdf`;
 const eraseInput = patch => ({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: `ELIMINAR ${TARGET_RUT}`, ...patch });
 let db, tables, columns, foreignKeys;
+const realUrl = process.env.ERASURE_QA_DATABASE_URL;
+function assertDisposableDatabase(url) {
+  const parsed = new URL(url);
+  if (!['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname) || parsed.pathname !== '/nexo_erasure_qa') {
+    throw new Error('ERASURE_QA_DATABASE_URL must point to local disposable nexo_erasure_qa');
+  }
+}
 
 async function migrate(database, { after = 0, through = Infinity } = {}) {
   for (const file of (await fs.readdir('database/postgres')).filter(file => /^\d+.*\.sql$/.test(file) && Number.parseInt(file, 10) > after && Number.parseInt(file, 10) <= through).sort()) {
@@ -50,6 +58,13 @@ const values = {
   privacy_incidents: { severity: 'baja' },
   privacy_rights_requests: { request_type: 'acceso' },
   retention_policies: { action: 'review', retention_days: 1 },
+  subscription_governance_policies: { kind: 'CANCELLATION', status: 'DRAFT' },
+  subscription_operator_profiles: { profile: 'COMMERCIAL' },
+  subscription_contracts: { plan_code: 'FREE', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
+  subscription_periods: { snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
+  subscription_contract_packages: { code: 'EXTRA_100', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z' },
+  subscription_requests: { type: 'RENEWAL', proposal: '{}' },
+  subscription_notifications: { channel: 'EMAIL', days_before: 30 },
   tenant_integrations: { provider: 'smtp' },
   tenant_module_state: { module_key: 'qaModule' },
   work_books: { book_type: 'maestro' },
@@ -63,6 +78,12 @@ const values = {
 // Schema-driven selection makes newly added tenant tables visible to this test.
 async function seedTenant(database, tenantId, metadata) {
   const created = new Map(), pending = new Set(metadata.tables);
+  if (metadata.tables.includes('subscription_contracts')) {
+    for (const table of ['subscription_plan_versions', 'subscription_package_versions']) {
+      const row = (await database.query(`SELECT * FROM ${table} LIMIT 1`)).rows[0];
+      if (row) created.set(table, row);
+    }
+  }
   while (pending.size) {
     let inserted = false;
     for (const table of pending) {
@@ -77,11 +98,15 @@ async function seedTenant(database, tenantId, metadata) {
           if (!created.has(reference.referenced_table)) { ready = false; break; }
           fields[name] = created.get(reference.referenced_table)[reference.referenced_column];
         } else if (Object.hasOwn(values[table] || {}, name)) fields[name] = values[table][name];
+        else if (name.endsWith('payload_hash')) fields[name] = crypto.createHash('sha256').update(`${tenantId}:${table}`).digest('hex');
+        else if (name.endsWith('idempotency_key')) fields[name] = `qa:${tenantId}:${table}`;
+        else if (name === 'company_fingerprint') fields[name] = crypto.createHash('sha256').update(tenantId).digest('hex');
         else if (name === 'token_hash') fields[name] = crypto.createHash('sha256').update(`${tenantId}:${table}`).digest('hex');
         else if (name === 'storage_key') fields[name] = fixtureKey(tenantId, table);
         else if (name.includes('email') || name === 'recipient') fields[name] = `qa-${tenantId}@example.test`;
         else if (name === 'rut') fields[name] = TARGET_RUT;
         else if (['integer', 'bigint', 'numeric'].includes(column.data_type)) fields[name] = 1;
+        else if (['json', 'jsonb'].includes(column.data_type)) fields[name] = '{}';
         else if (column.data_type === 'date') fields[name] = '2026-01-01';
         else if (column.data_type.includes('timestamp')) fields[name] = '2030-01-01T00:00:00Z';
         else fields[name] = `QA ${name}`;
@@ -100,6 +125,10 @@ async function seedTenant(database, tenantId, metadata) {
 
 async function seed(database, metadata) {
   await database.exec('TRUNCATE tenants CASCADE; TRUNCATE tenant_erasure_log,tenant_erasure_objects;');
+  if (metadata.tables.includes('subscription_contracts')) {
+    await database.query("INSERT INTO subscription_plan_versions(code,version,name,monthly_price,worker_limit,trial_months,grace_days,display_order,cta_text) VALUES('FREE',1,'QA Free',0,15,6,0,1,'Comenzar') ON CONFLICT DO NOTHING");
+    await database.query("INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price) VALUES('EXTRA_100',1,'QA 100',100,1) ON CONFLICT DO NOTHING");
+  }
   await database.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin) VALUES
     ($1,'qa-target','Empresa ficticia objetivo',$4,'qa-target@example.test','suspended',false),
     ($2,'qa-other','Empresa ficticia intacta','76.100.001-2','qa-other@example.test','active',false),
@@ -110,7 +139,13 @@ async function seed(database, metadata) {
 }
 
 before(async () => {
-  db = new PGlite(); await migrate(db);
+  if (realUrl) {
+    assertDisposableDatabase(realUrl);
+    const client = new pg.Client({ connectionString: realUrl });
+    await client.connect();
+    db = { query: (...args) => client.query(...args), exec: sql => client.query(sql), close: () => client.end() };
+  } else db = new PGlite();
+  await migrate(db);
   ({ tables, columns, foreignKeys } = await schema(db));
 });
 after(async () => { await db?.close(); });
@@ -124,12 +159,11 @@ function fixtureService({ database = db, beforeSql = async () => {}, afterSql = 
     }),
     runQuery: runQuery || ((sql, params) => database.query(sql, params)),
     eraseFiles,
-    // Simulate a future authoritative verifier only for existing cleanup tests.
     verifyExclusiveOwnership: async () => true,
   });
 }
 async function targetExists(database = db) { return (await database.query('SELECT 1 FROM tenants WHERE id=$1', [TARGET])).rows.length === 1; }
-async function manifest(database = db) { return (await database.query('SELECT * FROM tenant_erasure_objects ORDER BY storage_key')).rows; }
+async function manifest(database = db) { return (await database.query("SELECT * FROM tenant_erasure_objects WHERE left(storage_provider,26) <> 'storage_reconciliation_v1:' ORDER BY storage_key")).rows; }
 async function tenantSnapshot(tenantId, database = db, ownedTables = tables) {
   return Object.fromEntries(await Promise.all(ownedTables.map(async table => [table, (await database.query(`SELECT * FROM ${table} WHERE tenant_id=$1`, [tenantId])).rows])));
 }
@@ -172,10 +206,42 @@ test('active or platform companies and invalid reason or literal confirmation ca
   assert.equal(await targetExists(), true); assert.equal((await manifest()).length, 0); assert.deepEqual(calls, []);
 });
 
+test('PostgreSQL serializes deletion against an in-flight upload lock', { skip: !realUrl }, async () => {
+  const uploader = new pg.Client({ connectionString: realUrl });
+  const worker = new pg.Client({ connectionString: realUrl });
+  await uploader.connect(); await worker.connect();
+  const calls = [];
+  try {
+    await uploader.query('BEGIN');
+    await uploader.query('SELECT id FROM tenants WHERE id=$1 FOR SHARE', [TARGET]);
+    const service = createTenantErasureService({
+      connect: async () => ({ query: async (sql, params) => {
+        const result = await worker.query(sql, params);
+        if (sql === 'BEGIN') await worker.query("SET LOCAL lock_timeout = '300ms'");
+        return result;
+      }, release() {} }),
+      runQuery: (...args) => db.query(...args),
+      eraseFiles: async files => calls.push(...files),
+    });
+    await assert.rejects(() => service.erase(eraseInput()), { code: '55P03' });
+    assert.equal(await targetExists(), true);
+    assert.equal((await manifest()).length, 0);
+    assert.deepEqual(calls, []);
+    await uploader.query('COMMIT');
+    const result = await service.erase(eraseInput());
+    assert.equal(result.erased, true);
+    assert.equal(await targetExists(), false);
+  } finally {
+    await uploader.query('ROLLBACK').catch(() => {});
+    await worker.query('ROLLBACK').catch(() => {});
+    await uploader.end(); await worker.end();
+  }
+});
+
 test('formatted RUT confirmation erases all seeded tenant tables, includes signatures and preserves the other company', async t => {
   const beforeOther = await tenantSnapshot(OTHER), calls = [];
   const result = await fixtureService({ eraseFiles: async files => calls.push(...files) }).erase(eraseInput());
-  assert.equal(result.erased, true); assert.equal(result.cleanupPending, false); assert.equal(result.filesPending, 0);
+  assert.equal(result.erased, true); assert.equal(result.cleanupPending, true); assert.equal(result.storageReconciliationRequired, true); assert.equal(result.filesPending, 0);
   assert.equal(result.filesErased, FILE_TABLES.length); assert.equal(await targetExists(), false);
   assert.deepEqual(new Set(calls.map(file => file.storage_key)), new Set(FILE_TABLES.map(table => fixtureKey(TARGET, table))));
   for (const table of tables) assert.equal((await db.query(`SELECT count(*)::int AS count FROM ${table} WHERE tenant_id=$1`, [TARGET])).rows[0].count, 0, table);
@@ -239,7 +305,7 @@ test('upgrading a populated migration025 database to migration026 preserves data
 
     const calls = [];
     const result = await fixtureService({ database: upgraded, eraseFiles: async files => calls.push(...files) }).erase(eraseInput());
-    assert.equal(result.erased, true); assert.equal(result.cleanupPending, false);
+    assert.equal(result.erased, true); assert.equal(result.cleanupPending, true); assert.equal(result.storageReconciliationRequired, true);
     assert.equal(await targetExists(upgraded), false);
     assert.deepEqual(new Set(calls.map(file => file.storage_key)), new Set(FILE_TABLES.map(table => fixtureKey(TARGET, table))));
     for (const table of metadata.tables) assert.equal((await upgraded.query(`SELECT count(*)::int AS count FROM ${table} WHERE tenant_id=$1`, [TARGET])).rows[0].count, 0, table);
@@ -270,14 +336,14 @@ test('partial physical failure returns HTTP202, lists only safe recovery metadat
   const deleted = await callRoute('delete', '/:id/data', { params: { id: TARGET }, body: { reasonCode: 'cuenta_prueba', confirmation: `ELIMINAR ${TARGET_RUT}` } });
   assert.equal(deleted.statusCode, 202); assert.equal(deleted.body.erased, true); assert.equal(deleted.body.filesPending, 1); assert.match(deleted.body.erasureId, /^[a-f0-9]{64}$/);
   const list = await callRoute('get', '/erasure-cleanups'); assert.equal(list.body.length, 1); assert.equal(list.body[0].filesPending, 1);
-  assert.deepEqual(Object.keys(list.body[0]).sort(), ['deletedAt', 'erasureId', 'filesPending', 'lastError', 'reasonCode'].sort());
+  assert.deepEqual(Object.keys(list.body[0]).sort(), ['deletedAt', 'erasureId', 'filesPending', 'lastError', 'reasonCode', 'storageReconciliationRequired', 'ownershipVerificationRequired'].sort());
   const serialized = JSON.stringify(list.body); for (const secret of [TARGET, TARGET_RUT, 'QA-private', 'qa@example.test', 'Empresa ficticia']) assert.ok(!serialized.includes(secret), secret);
   assert.equal((await manifest()).length, 1); fail = false;
   const retry = await callRoute('post', '/erasure-cleanup/:fingerprint', { params: { fingerprint: deleted.body.erasureId } });
-  assert.equal(retry.statusCode, 200); assert.equal(retry.body.filesErased, 1); assert.equal((await manifest()).length, 0);
+  assert.equal(retry.statusCode, 202); assert.equal(retry.body.filesErased, 1); assert.equal((await manifest()).length, 0);
   const callsAfterSuccess = calls.length;
-  const again = await service.cleanup(deleted.body.erasureId); assert.equal(again.filesErased, 0); assert.equal(again.cleanupPending, false); assert.equal(calls.length, callsAfterSuccess);
-  assert.deepEqual(await service.listPending(), []);
+  const again = await service.cleanup(deleted.body.erasureId); assert.equal(again.filesErased, 0); assert.equal(again.cleanupPending, true); assert.equal(calls.length, callsAfterSuccess);
+  assert.equal((await service.listPending())[0].storageReconciliationRequired, true);
 });
 
 test('a database failure immediately after COMMIT retains a discoverable receipt and pending cleanup', async () => {
@@ -290,7 +356,7 @@ test('a database failure immediately after COMMIT retains a discoverable receipt
   assert.equal(result.erased, true); assert.equal(result.cleanupPending, true); assert.equal(result.filesPending, null); assert.equal(await targetExists(), false);
   unavailable = false;
   const pending = await service.listPending(); assert.equal(pending[0].erasureId, result.erasureId); assert.equal(pending[0].filesPending, FILE_TABLES.length);
-  const recovered = await service.cleanup(pending[0].erasureId); assert.equal(recovered.cleanupPending, false); assert.equal((await manifest()).length, 0);
+  const recovered = await service.cleanup(pending[0].erasureId); assert.equal(recovered.cleanupPending, true); assert.equal((await manifest()).length, 0);
 });
 
 test('a lost COMMIT acknowledgement returns a recoverable erasure when the durable receipt proves it committed', async () => {
@@ -315,7 +381,7 @@ test('an unverifiable lost COMMIT acknowledgement never deletes files or claims 
   assert.equal(await targetExists(), false); assert.deepEqual(calls, []); assert.equal((await manifest()).length, FILE_TABLES.length);
   const recovered = fixtureService(), pending = await recovered.listPending();
   assert.equal(pending.length, 1); assert.equal(pending[0].filesPending, FILE_TABLES.length);
-  assert.equal((await recovered.cleanup(pending[0].erasureId)).cleanupPending, false); assert.equal((await manifest()).length, 0);
+  assert.equal((await recovered.cleanup(pending[0].erasureId)).cleanupPending, true); assert.equal((await manifest()).length, 0);
 });
 
 for (const alsoFailErrorWrite of [false, true]) {
@@ -328,7 +394,7 @@ for (const alsoFailErrorWrite of [false, true]) {
     const result = await service.erase(eraseInput());
     assert.equal(result.cleanupPending, true); assert.equal(result.filesPending, FILE_TABLES.length); assert.equal((await manifest()).length, FILE_TABLES.length);
     failing = false; const retry = await service.cleanup(result.erasureId);
-    assert.equal(retry.cleanupPending, false); assert.equal((await manifest()).length, 0); assert.equal(calls.length, FILE_TABLES.length * 2);
+    assert.equal(retry.cleanupPending, true); assert.equal((await manifest()).length, 0); assert.equal(calls.length, FILE_TABLES.length * 2);
   });
 }
 
@@ -355,7 +421,7 @@ test('pending cleanup survives a PGlite close/reopen and a new service without i
     await persisted.close(); persisted = new PGlite(directory);
     const freshCalls = [], restarted = fixtureService({ database: persisted, eraseFiles: async files => freshCalls.push(...files) });
     const pending = await restarted.listPending(); assert.equal(pending.length, 1); assert.equal(pending[0].filesPending, FILE_TABLES.length);
-    assert.equal((await restarted.cleanup(pending[0].erasureId)).cleanupPending, false); assert.equal(freshCalls.length, FILE_TABLES.length); assert.equal((await manifest(persisted)).length, 0);
+    assert.equal((await restarted.cleanup(pending[0].erasureId)).cleanupPending, true); assert.equal(freshCalls.length, FILE_TABLES.length); assert.equal((await manifest(persisted)).length, 0);
     assert.equal(await targetExists(persisted), false); assert.equal((await persisted.query('SELECT 1 FROM tenants WHERE id=$1', [OTHER])).rows.length, 1);
   } finally {
     await persisted?.close();
@@ -363,3 +429,4 @@ test('pending cleanup survives a PGlite close/reopen and a new service without i
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
