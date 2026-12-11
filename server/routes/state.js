@@ -245,8 +245,24 @@ export function addedModuleFileIds(before, after) {
   return [...new Set([...next].filter(([ref,count])=>count>(previous.get(ref)||0)).map(([ref])=>JSON.parse(ref)[1]))];
 }
 
+// Include non-module consumers whenever a file is considered for deletion.
+// One object can be shared by a worker document, the logo and commercial files.
+export async function referencedFileIdsInBrandingAndCommercial(client, tenantId, candidateFileIds) {
+  const referenced = new Set();
+  if (!candidateFileIds.length) return referenced;
+  const settings = (await client.query('SELECT branding FROM tenant_settings WHERE tenant_id=$1', [tenantId])).rows[0];
+  const logoId = String(settings?.branding?.logoFileId || '').toLowerCase();
+  const commercial = (await client.query('SELECT documents FROM subscription_requests WHERE tenant_id=$1', [tenantId])).rows;
+  for (const candidate of candidateFileIds) {
+    const id = canonicalFileId(candidate);
+    if (logoId === id || commercial.some(row => JSON.stringify(row.documents || {}).toLowerCase().includes(id))) referenced.add(id);
+  }
+  return referenced;
+}
+
 export async function referencedFileIdsOutsideRemovedDocument(client, tenantId, nextWorkers, candidateFileIds) {
   const referenced = referencedFileIds(nextWorkers);
+  for (const id of await referencedFileIdsInBrandingAndCommercial(client, tenantId, candidateFileIds)) referenced.add(id);
   const moduleRows = (await client.query(`SELECT data FROM tenant_module_state
     WHERE tenant_id=$1 AND module_key <> 'trabajadores'`, [tenantId])).rows;
   for (const id of referencedFileIds(moduleRows.map(row => row.data))) referenced.add(id);
