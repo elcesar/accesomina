@@ -3,16 +3,16 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { config } from '../config.js';
 import { withTenant } from '../db.js';
 import { appendAudit } from '../audit.js';
 import { allowRoles } from '../middleware.js';
-import { assertEntityTypeAccess, assertModuleAccess } from '../module-access.js';
-import { createWorkerEvidenceAvailabilityHandler } from '../worker-evidence-availability-route.js';
+import { assertEntityTypeAccess } from '../module-access.js';
 import { assertSubscriptionFileAccess, separateServiceForEntity } from '../subscription-entitlements.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { lockSubscriptionTenant } from '../subscriptions.js';
+import { referencedFileIds } from './state.js';
 
 export const filesRouter = Router();
 // This capability is set only by the verified global subscription route. It is
@@ -123,12 +123,6 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   res.status(row.deduplicated?200:201).json(row);
 });
 
-// Availability is only exposed for references in workers of the authorized tenant.
-filesRouter.get('/evidence-availability',createWorkerEvidenceAvailabilityHandler({
-  isCommercial:commercialDocumentsRequest,assertModuleAccess,withTenant,assertEntityTypeAccess,assertSubscriptionFileAccess,uploadDir:config.uploadDir,statLocal:fs.stat,
-  headS3:async (key,options)=>{if(!config.aws.bucket)throw new Error('STORAGE_NOT_CONFIGURED');await s3.send(new HeadObjectCommand({Bucket:config.aws.bucket,Key:key}),options);}
-}));
-
 filesRouter.get('/:id', async (req,res) => {
   const result=await withTenant(req.auth.tenantId,client=>client.query('SELECT * FROM file_objects WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL',[req.params.id,req.auth.tenantId]));const file=result.rows[0];
   if(!file)return res.status(404).json({error:'FILE_NOT_FOUND'});
@@ -138,4 +132,13 @@ filesRouter.get('/:id', async (req,res) => {
   if(file.storage_provider==='s3'){const object=await s3.send(new GetObjectCommand({Bucket:config.aws.bucket,Key:file.storage_key}));object.Body.pipe(res);}else res.sendFile(path.join(config.uploadDir,file.storage_key));
 });
 
-filesRouter.delete('/:id',allowRoles('domian_admin','client_admin','rrhh','prevencion','acreditacion'),async(req,res)=>{const row=await withTenant(req.auth.tenantId,async client=>{if(typeof req.auth.subscriptionManaged==='boolean')await lockSubscriptionTenant(client,req.auth.tenantId);const existing=(await client.query('SELECT id,original_name,entity_type FROM file_objects WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL',[req.params.id,req.auth.tenantId])).rows[0];if(!existing)return null;assertEntityTypeAccess(req.auth,existing.entity_type);assertSubscriptionFileAccess(req.auth,existing.entity_type,{write:true});const service=separateServiceForEntity(existing.entity_type);await lockSubscriptionForWrite(client,req.auth,{modules:service?[service==='libroObra'?'libroObra':'prospectos']:undefined});const result=await client.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL RETURNING id,original_name',[req.params.id,req.auth.tenantId]);if(result.rows[0])await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:req.params.id,action:'file.deleted',oldValue:result.rows[0]});return result.rows[0];});if(!row)return res.status(404).json({error:'FILE_NOT_FOUND'});res.status(204).end();});
+filesRouter.delete('/:id',allowRoles('domian_admin','client_admin','rrhh','prevencion','acreditacion'),async(req,res)=>{const row=await withTenant(req.auth.tenantId,async client=>{if(typeof req.auth.subscriptionManaged==='boolean')await lockSubscriptionTenant(client,req.auth.tenantId);const existing=(await client.query('SELECT id,original_name,entity_type FROM file_objects WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL FOR UPDATE',[req.params.id,req.auth.tenantId])).rows[0];if(!existing)return null;assertEntityTypeAccess(req.auth,existing.entity_type);assertSubscriptionFileAccess(req.auth,existing.entity_type,{write:true});const service=separateServiceForEntity(existing.entity_type);await lockSubscriptionForWrite(client,req.auth,{modules:service?[service==='libroObra'?'libroObra':'prospectos']:undefined});
+  const id=String(existing.id).toLowerCase();
+  const modules=(await client.query('SELECT data FROM tenant_module_state WHERE tenant_id=$1',[req.auth.tenantId])).rows;
+  const verification=(await client.query('SELECT 1 FROM document_verifications WHERE tenant_id=$1 AND file_id=$2 LIMIT 1',[req.auth.tenantId,id])).rows[0];
+  const settings=(await client.query('SELECT branding FROM tenant_settings WHERE tenant_id=$1',[req.auth.tenantId])).rows[0];
+  const commercial=(await client.query('SELECT documents FROM subscription_requests WHERE tenant_id=$1',[req.auth.tenantId])).rows;
+  if(referencedFileIds(modules.map(r=>r.data)).has(id)||verification||String(settings?.branding?.logoFileId||'').toLowerCase()===id||commercial.some(r=>JSON.stringify(r.documents||{}).toLowerCase().includes(id)))throw Object.assign(new Error('El archivo está en uso. Retira primero sus referencias antes de eliminarlo.'),{status:409,code:'FILE_IN_USE'});
+  const result=await client.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1 AND tenant_id=$2 AND deleted_at IS NULL RETURNING id,original_name',[req.params.id,req.auth.tenantId]);if(result.rows[0])await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:req.params.id,action:'file.deleted',oldValue:result.rows[0]});return result.rows[0];});if(!row)return res.status(404).json({error:'FILE_NOT_FOUND'});res.status(204).end();});
+
+
