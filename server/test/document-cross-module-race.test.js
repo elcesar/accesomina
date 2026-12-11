@@ -173,3 +173,15 @@ test('direct delete permits removal of an unreferenced file',{skip:!dbUrl,timeou
 test('backup restore rejects a new reference to a deleted file without modifying the module',{skip:!dbUrl,timeout:15000},async()=>{
  const f=await fixture();try{assert.equal((await f.remove()).status,200);const result=await f.restore();assert.equal(result.status,409,JSON.stringify(result));const row=(await pool.query("SELECT data,version FROM tenant_module_state WHERE tenant_id=$1 AND module_key='incidentes'",[f.tenant])).rows[0];assert.deepEqual(row.data,[]);assert.equal(Number(row.version),1);}finally{await new Promise(r=>f.server.close(r))}
 });
+test('backup restore preserves an unchanged historical reference',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{assert.equal((await f.remove()).status,200);await pool.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='incidentes'",[f.tenant,JSON.stringify([{id:'backup-incident',mantId:'project-qa',tipo:'QA',descripcion:'QA',fileId:f.file}])]);const result=await f.restore();assert.equal(result.status,200,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete protects evidence in a verification',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);assert.equal((await f.verify()).status,201);const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete protects configured company logo',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);await pool.query("INSERT INTO tenant_settings(tenant_id,branding) VALUES($1,$2::jsonb) ON CONFLICT(tenant_id) DO UPDATE SET branding=$2::jsonb",[f.tenant,JSON.stringify({logoFileId:f.file})]);const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete protects commercial documents linked to a subscription request',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);await pool.query("INSERT INTO subscription_requests(tenant_id,type,target_plan_version_id,proposal,documents,reason,idempotency_key,payload_hash) SELECT $1,'INITIAL',id,'{}',$2::jsonb,'QA','qa-key','qa-hash' FROM subscription_plan_versions LIMIT 1",[f.tenant,JSON.stringify({quote:{fileId:f.file}})]);const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
