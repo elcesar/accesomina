@@ -124,6 +124,8 @@ function fixtureService({ database = db, beforeSql = async () => {}, afterSql = 
     }),
     runQuery: runQuery || ((sql, params) => database.query(sql, params)),
     eraseFiles,
+    // Simulate a future authoritative verifier only for existing cleanup tests.
+    verifyExclusiveOwnership: async () => true,
   });
 }
 async function targetExists(database = db) { return (await database.query('SELECT 1 FROM tenants WHERE id=$1', [TARGET])).rows.length === 1; }
