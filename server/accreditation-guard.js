@@ -15,11 +15,12 @@ const denied = (code = 'ACCREDITATION_EVIDENCE_REQUIRED') => Object.assign(new E
 // Detect new entries, stage transitions, and replacement of the person behind an
 // already accredited assignment. Old unchanged records remain editable.
 export function enteringAccreditation(before, after) {
-  const old = new Map(rows(before).map(a => [identity(a?.id), a]));
+  const key = a => a?.id != null && identity(a.id) ? `id:${identity(a.id)}` : `legacy:${identity(a?.trabId)}:${identity(a?.mantId)}`;
+  const old = new Map(rows(before).map(a => [key(a), a]));
   return rows(after).filter(a => {
     if (staffingAssignmentStage(a) !== 'acreditacion_enviada') return false;
-    const previous = old.get(identity(a?.id));
-    return !previous || staffingAssignmentStage(previous) !== 'acreditacion_enviada' || identity(previous.trabId) !== identity(a.trabId);
+    const previous = old.get(key(a));
+    return !previous || staffingAssignmentStage(previous) !== 'acreditacion_enviada' || identity(previous.trabId) !== identity(a.trabId) || identity(previous.mantId) !== identity(a.mantId);
   });
 }
 
@@ -68,7 +69,7 @@ export async function assertAccreditationSnapshot(client, tenantId, snapshot, cu
   for (const key of dependencies) {
     if (Number(snapshot.versions[key]) !== Number(versions[key] || 0)) throw denied('ACCREDITATION_VERSION_CONFLICT');
   }
-  const transitions = value => enteringAccreditation(current.asignaciones,value).map(a => [identity(a.id),identity(a.trabId)]);
+  const transitions = value => enteringAccreditation(current.asignaciones,value).map(a => [identity(a.id),identity(a.trabId),identity(a.mantId)]);
   if (!isDeepStrictEqual(transitions(snapshot.assignments), transitions(clean.asignaciones))) throw denied('ACCREDITATION_VERSION_CONFLICT');
   if (!isDeepStrictEqual(rows(snapshot.restrictions),rows(clean.restricted))) throw denied('ACCREDITATION_VERSION_CONFLICT');
   const relevant = w => ({id:w?.id,especialidad:w?.especialidad,workerItems:w?.workerItems,bloqueado:w?.bloqueado,restringido:w?.restringido,operationalStatus:w?.operationalStatus,disponibilidad:w?.disponibilidad});
