@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { staffingAssignmentStage } from '../nexo-v2/src/services/staffing-coverage.js';
 import { hasActiveRestriction } from '../nexo-v2/src/services/worker-segments.js';
 import { verifiedWorkerSummary } from '../nexo-v2/src/services/verified-document-status.js';
+import { workerComplianceRequirements, workerItemMatchesRequirement } from '../nexo-v2/src/services/worker-document-status.js';
 import { workerDocumentFileIds } from './worker-document-evidence.js';
 import { workerEvidenceAvailability } from './worker-evidence-availability.js';
 
@@ -24,7 +25,7 @@ export function enteringAccreditation(before, after) {
 
 // Snapshot logical state in a short transaction, then contact object storage with
 // no database locks. The write transaction subsequently checks the snapshot.
-export async function prepareAccreditation({ auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, statLocal, headS3, uploadDir }) {
+export async function prepareAccreditation({ auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, statLocal, headS3, uploadDir, deadlineMs = 12000 }) {
   if (!Object.hasOwn(changes, 'asignaciones')) return null;
   const snapshot = await withTenant(auth.tenantId, async client => {
     const states = (await client.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[])', [auth.tenantId, dependencies])).rows;
@@ -39,14 +40,22 @@ export async function prepareAccreditation({ auth, changes, withTenant, assertMo
     const targets = transitions.map(a => rows(workers).find(w => identity(w?.id) === identity(a.trabId)));
     if (targets.some(w => !w)) throw denied();
     if (targets.some(w => w.bloqueado || w.restringido || /bloquead|restringid/.test(String(w.operationalStatus || w.disponibilidad || '').toLowerCase()) || hasActiveRestriction(w, rows(restrictions)))) throw denied();
-    const ids = [...new Set(targets.flatMap(w => rows(w.workerItems).flatMap(workerDocumentFileIds)).filter(id => uuid.test(id)).map(id => id.toLowerCase()))];
+    const ids = [...new Set(targets.flatMap(w => rows(w.workerItems).filter(item => workerComplianceRequirements(w).some(requirement => workerItemMatchesRequirement(item,requirement))).flatMap(workerDocumentFileIds)).filter(id => uuid.test(id)).map(id => id.toLowerCase()))];
     if (ids.length > 1000) throw denied('ACCREDITATION_TOO_MANY_EVIDENCES');
     const files = ids.length ? (await client.query('SELECT id,tenant_id,entity_type,storage_provider,storage_key,malware_status,deleted_at FROM file_objects WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [auth.tenantId,ids])).rows : [];
     return { versions, workers, restrictions, assignments, targets, ids, files };
   });
   if (!snapshot) return null;
   const statuses = {};
-  for (let i=0; i<snapshot.ids.length; i+=100) Object.assign(statuses, await workerEvidenceAvailability({ tenantId:auth.tenantId, workers:snapshot.targets, requestedIds:snapshot.ids.slice(i,i+100), files:snapshot.files, uploadDir, statLocal, headS3, canRead:file => { assertEntityTypeAccess(auth,file.entity_type); assertSubscriptionFileAccess(auth,file.entity_type); return true; } }));
+  let expired = false, timer;
+  const verify = async () => {
+    // Small batches bound background work if the overall deadline expires.
+    for (let i=0; i<snapshot.ids.length && !expired; i+=6) Object.assign(statuses, await workerEvidenceAvailability({ tenantId:auth.tenantId, workers:snapshot.targets, requestedIds:snapshot.ids.slice(i,i+6), files:snapshot.files, uploadDir, statLocal, headS3, canRead:file => { assertEntityTypeAccess(auth,file.entity_type); assertSubscriptionFileAccess(auth,file.entity_type); return true; } }));
+  };
+  try {
+    await Promise.race([verify(), new Promise((_, reject) => { timer=setTimeout(() => { expired=true; reject(denied('ACCREDITATION_VERIFICATION_TIMEOUT')); }, deadlineMs); })]);
+  } finally { expired=true; clearTimeout(timer); }
+
   for (const worker of snapshot.targets) if (verifiedWorkerSummary(worker,statuses).checks.some(check => !check.status.ok)) throw denied();
   return snapshot;
 }
