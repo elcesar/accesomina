@@ -185,3 +185,10 @@ test('direct delete protects configured company logo',{skip:!dbUrl,timeout:15000
 test('direct delete protects commercial documents linked to a subscription request',{skip:!dbUrl,timeout:15000},async()=>{
  const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);await pool.query("INSERT INTO subscription_requests(tenant_id,type,target_plan_version_id,proposal,documents,reason,idempotency_key,payload_hash) SELECT $1,'INITIAL',id,'{}',$2::jsonb,'QA','qa-key','qa-hash' FROM subscription_plan_versions LIMIT 1",[f.tenant,JSON.stringify({quote:{fileId:f.file}})]);const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
 });
+
+test('worker document deletion preserves a file also used as company logo',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE file_objects SET content_type='image/png' WHERE id=$1",[f.file]);await pool.query("INSERT INTO tenant_settings(tenant_id,branding) VALUES($1,$2::jsonb) ON CONFLICT(tenant_id) DO UPDATE SET branding=$2::jsonb",[f.tenant,JSON.stringify({logoFileId:f.file})]);assert.equal((await f.remove()).status,200);const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('worker document deletion preserves a file also used in commercial request',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("INSERT INTO subscription_requests(tenant_id,type,target_plan_version_id,proposal,documents,reason,idempotency_key,payload_hash) SELECT $1,'INITIAL',id,'{}',$2::jsonb,'QA','qa-key','qa-hash' FROM subscription_plan_versions LIMIT 1",[f.tenant,JSON.stringify({quote:{fileId:f.file}})]);assert.equal((await f.remove()).status,200);const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
