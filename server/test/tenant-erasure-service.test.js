@@ -163,7 +163,7 @@ function fixtureService({ database = db, beforeSql = async () => {}, afterSql = 
   });
 }
 async function targetExists(database = db) { return (await database.query('SELECT 1 FROM tenants WHERE id=$1', [TARGET])).rows.length === 1; }
-async function manifest(database = db) { return (await database.query("SELECT * FROM tenant_erasure_objects WHERE storage_provider <> 'storage_reconciliation_v1' ORDER BY storage_key")).rows; }
+async function manifest(database = db) { return (await database.query("SELECT * FROM tenant_erasure_objects WHERE left(storage_provider,26) <> 'storage_reconciliation_v1:' ORDER BY storage_key")).rows; }
 async function tenantSnapshot(tenantId, database = db, ownedTables = tables) {
   return Object.fromEntries(await Promise.all(ownedTables.map(async table => [table, (await database.query(`SELECT * FROM ${table} WHERE tenant_id=$1`, [tenantId])).rows])));
 }

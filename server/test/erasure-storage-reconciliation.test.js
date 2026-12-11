@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
 import { createTenantErasureService } from '../tenant-erasure-service.js';
+import { eraseTenantFiles } from '../tenant-erasure.js';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 const tenant = '11111111-1111-4111-8111-111111111111';
 const actor = '22222222-2222-4222-8222-222222222222';
@@ -73,9 +77,23 @@ test('a historical receipt with no manifest is visible and remains unverified af
     assert.equal(result.cleanupPending, true);
     assert.equal(result.storageReconciliationRequired, true);
     assert.deepEqual(attempts, []);
-    const marker = (await db.query('SELECT storage_key FROM tenant_erasure_objects')).rows[0];
-    assert.equal(marker.storage_key, `unknown:${fingerprint}`);
+    const marker = (await db.query('SELECT storage_provider,storage_key FROM tenant_erasure_objects')).rows[0];
+    assert.equal(marker.storage_provider, 'storage_reconciliation_v1:unknown');
+    assert.equal(marker.storage_key, '../');
     pending = await service.listPending(); assert.equal(pending.length, 1);
+  } finally { await db.close(); }
+});
+
+test('historical physical entries remain unverified even without a persisted error', async () => {
+  const { db, service } = await fixture();
+  try {
+    await db.query('INSERT INTO tenant_erasure_log(tenant_fingerprint,reason_code) VALUES($1,$2)', [fingerprint,'cuenta_prueba']);
+    await db.query('INSERT INTO tenant_erasure_objects(tenant_fingerprint,storage_provider,storage_key) VALUES($1,$2,$3)', [fingerprint,'s3','qa-historical']);
+    const pending = await service.listPending();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].filesPending, 1);
+    assert.equal(pending[0].ownershipVerificationRequired, true);
+    assert.equal(pending[0].storageReconciliationRequired, true);
   } finally { await db.close(); }
 });
 
@@ -89,4 +107,15 @@ test('the pending verification is retained for local storage with no recorded ob
     assert.deepEqual(attempts, []);
     assert.equal((await service.listPending()).length, 1);
   } finally { await db.close(); }
+});
+
+test('the reconciliation marker is rejected by the old local path guard', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nexo-erasure-path-'));
+  let called = false;
+  try {
+    await assert.rejects(() => eraseTenantFiles([{ storage_provider: `storage_reconciliation_v1:${tenant}`, storage_key: '../' }], {
+      uploadDir: root, removeFile: async () => { called = true; },
+    }), { code: 'INVALID_STORAGE_KEY' });
+    assert.equal(called, false);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
