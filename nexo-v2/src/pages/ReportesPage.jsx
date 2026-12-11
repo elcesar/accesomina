@@ -1,3 +1,4 @@
+import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { localDate } from '../services/calendar-date.js'
 import { useEffect, useMemo, useState } from 'react'
@@ -61,7 +62,7 @@ const MODULES = {
   personalContratista: { label: 'Trabajadores de la empresa colaboradora', get: state => rows(state.personalContratista) },
   habilitaciones: { label: 'Habilitaciones', get: state => rows(state.habilitaciones) },
   evaluaciones: { label: 'Evaluaciones', get: state => rows(state.evaluaciones) },
-  alertas: { label: 'Alertas operacionales', get: state => operationalAlerts(state) },
+  alertas: { label: 'Alertas operacionales', get: (state,evidence) => operationalAlerts(state,evidence) },
 }
 
 const CATEGORIES = [
@@ -116,8 +117,9 @@ export default function ReportesPage() {
 
   useEffect(() => { load() }, [])
 
+  const evidence = useEvidenceAvailability(rows(state.trabajadores))
   const selected = CATEGORIES.find(item => item.id === categoryId) || CATEGORIES[0]
-  const collections = useMemo(() => selected.modules.map(key => [key, MODULES[key].get(state)]), [selected, state])
+  const collections = useMemo(() => selected.modules.map(key => [key, MODULES[key].get(state,evidence.files)]), [selected, state,evidence.files])
   const total = collections.reduce((sum, [, items]) => sum + items.length, 0)
 
   return (
@@ -128,12 +130,13 @@ export default function ReportesPage() {
           <p>Consulta indicadores y descarga información por categoría, respetando el ownership de cada módulo.</p>
         </div>
         <div className="nk-module-actions">
-          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={16} /> Actualizar</ActionButton>
+          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={() => { evidence.retry(); load() }} disabled={loading}><IconRefresh size={16} /> Actualizar</ActionButton>
           <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-primary" onClick={() => downloadCsv(selected, collections)} disabled={loading || total === 0}><IconDownload size={16} /> Descargar categoría</ActionButton>
         </div>
       </header>
 
       {notice && <p className="nk-form-message">{notice}</p>}
+      {evidence.canVerify === false && <p role="status">La disponibilidad documental no es verificable con tus permisos.</p>}
 
       <div className="nk-report-summary">
         <article className="nk-dashboard-metric"><IconCategory size={22} /><div><b>{CATEGORIES.length}</b><span>Categorías</span></div></article>
@@ -144,7 +147,7 @@ export default function ReportesPage() {
 
       <div className="nk-report-categories" role="tablist" aria-label="Categorías de reportes">
         {CATEGORIES.map(item => {
-          const count = item.modules.reduce((sum, key) => sum + MODULES[key].get(state).length, 0)
+          const count = item.modules.reduce((sum, key) => sum + MODULES[key].get(state,evidence.files).length, 0)
           return <button type="button" role="tab" aria-selected={item.id === categoryId} className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => setCategoryId(item.id)}><b>{item.name}</b><span>{loading ? '…' : count}</span></button>
         })}
       </div>
