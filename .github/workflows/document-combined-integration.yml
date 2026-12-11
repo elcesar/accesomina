@@ -1,0 +1,37 @@
+name: Combined document integration QA
+on:
+  push:
+    branches: ['qa/integration-documents-final']
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: disposable-qa-only
+          POSTGRES_DB: nexo_accreditation_qa
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qa -d nexo_accreditation_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_accreditation_qa
+      ACCREDITATION_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_accreditation_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node server/scripts/migrate.js
+      - run: node --test server/test/accreditation-guard.test.js server/test/accreditation-http-pg.test.js server/test/worker-document-status.test.js
+      - run: PGPASSWORD=disposable-qa-only createdb -h 127.0.0.1 -U qa nexo_reference_qa
+      - run: DATABASE_URL=postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_reference_qa node server/scripts/migrate.js
+      - run: DATABASE_URL=postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_reference_qa DOCUMENT_REFERENCE_QA_DATABASE_URL=postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_reference_qa node --test server/test/document-cross-module-race.test.js
