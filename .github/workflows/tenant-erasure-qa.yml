@@ -36,3 +36,7 @@ jobs:
         env:
           ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
         run: node --test server/test/tenant-erasure-service.test.js
+      - name: Run authenticated HTTP deletion checks
+        env:
+          ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+        run: node --test server/test/tenant-erasure-http-pg.test.js
