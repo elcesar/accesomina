@@ -56,6 +56,7 @@ const ERROR_MESSAGES = {
   LIMIT_FILE_SIZE: 'El archivo supera el tamaño máximo permitido de 10 MB.',
   ACCREDITATION_EVIDENCE_REQUIRED: 'No se puede enviar a acreditación. Revisa la vigencia de los documentos, sus archivos y las restricciones de la persona.',
   ACCREDITATION_VERSION_CONFLICT: 'La información cambió durante la validación. Recarga la página, revisa los antecedentes y vuelve a intentarlo.',
+  ACCREDITATION_IMPORT_REQUIRES_REVIEW: 'El respaldo contiene nuevas acreditaciones. Revísalas y envíalas desde Gestión de trabajadores después de restaurar.',
   ACCREDITATION_VERIFICATION_TIMEOUT: 'La revisión de documentos tardó demasiado. Inténtalo de nuevo en unos minutos.',
   ACCREDITATION_TOO_MANY_EVIDENCES: 'No fue posible verificar todos los documentos de una vez. Contacta a soporte.',
   MODULE_VERSION_CONFLICT: 'La información cambió mientras la estabas editando. Actualizamos los datos; revísalos y vuelve a guardar.',
