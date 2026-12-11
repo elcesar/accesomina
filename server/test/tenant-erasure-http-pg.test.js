@@ -22,7 +22,7 @@ test('HTTP sessions enforce role, CSRF, confirmation and isolation before deleti
   const platform = crypto.randomUUID(), other = crypto.randomUUID(), target = crypto.randomUUID();
   const globalUser = crypto.randomUUID(), clientUser = crypto.randomUUID();
   const globalToken = `qa-global-${crypto.randomUUID()}`, clientToken = `qa-client-${crypto.randomUUID()}`;
-  const csrf = 'synthetic-qa-erasure-csrf', rut = '13.848.379-7';
+  const csrf = 'synthetic-qa-erasure-csrf', rut = '99.999.999-9';
   await pool.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin) VALUES
     ($1,$4,'Plataforma ficticia','qa-platform','qa@example.test','active',true),
     ($2,$5,'Empresa ficticia intacta','qa-other','qa@example.test','active',false),
