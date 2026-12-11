@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
 import { createTenantErasureService } from '../tenant-erasure-service.js';
 
 const target = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -10,7 +11,7 @@ const otherKey = `tenants/${neighbor}/objects/qa-other`;
 
 // Simulates the tenant-scoped SELECT: callers cannot infer other tenants'
 // references. Storage and every object below exist only in memory.
-function fixture(selectedKeys) {
+function fixture(selectedKeys, verifier) {
   const objects = new Map([[ownKey, 'QA A'], [otherKey, 'QA B']]);
   const entries = [];
   const calls = [];
@@ -29,7 +30,7 @@ function fixture(selectedKeys) {
     if (sql.startsWith('DELETE FROM tenant_erasure_objects')) throw new Error('Manifest must not be deleted');
     return { rows: [] };
   };
-  const service = createTenantErasureService({ connect: async () => client, runQuery, eraseFiles: async files => { calls.push(...files); for (const file of files) objects.delete(file.storage_key); } });
+  const service = createTenantErasureService({ connect: async () => client, runQuery, ...(verifier && { verifyExclusiveOwnership: verifier }), eraseFiles: async files => { calls.push(...files); for (const file of files) objects.delete(file.storage_key); } });
   return { service, objects, entries, calls };
 }
 
@@ -51,4 +52,24 @@ test('a repeated cleanup conserves the manifest and does not call storage', asyn
   await f.service.erase({ tenantId: target, actorId: 'qa-admin', reasonCode: 'cuenta_prueba', confirmation: 'ELIMINAR 76.123.456-7' });
   const result = await f.service.cleanup(receipt);
   assert.equal(result.filesPending, 2); assert.equal(result.cleanupPending, true); assert.equal(f.entries.length, 2); assert.deepEqual(f.calls, []);
+});
+
+test('a failed ownership check preserves objects and reports verification required', async () => {
+  const f = fixture([ownKey], () => { throw new Error('QA verifier unavailable'); });
+  const result = await f.service.erase({ tenantId: target, actorId: 'qa-admin', reasonCode: 'cuenta_prueba', confirmation: 'ELIMINAR 76.123.456-7' });
+  assert.equal(result.ownershipVerificationRequired, true); assert.equal(f.entries[0].last_error, 'FILE_OWNERSHIP_UNVERIFIED');
+  assert.equal(f.objects.get(ownKey), 'QA A'); assert.deepEqual(f.calls, []);
+});
+
+test('pending list retains ownership warning even when another object has a different error', async () => {
+  const database = new PGlite();
+  try {
+    await database.exec('CREATE TABLE tenant_erasure_log (tenant_fingerprint TEXT, deleted_at TIMESTAMPTZ, reason_code TEXT); CREATE TABLE tenant_erasure_objects (id INT, tenant_fingerprint TEXT, last_error TEXT);');
+    await database.query('INSERT INTO tenant_erasure_log VALUES ($1,now(),$2)', [receipt, 'cuenta_prueba']);
+    await database.query('INSERT INTO tenant_erasure_objects VALUES (1,$1,$2),(2,$1,$3)', [receipt, 'FILE_OWNERSHIP_UNVERIFIED', 'STORAGE_DELETE_FAILED']);
+    const service = createTenantErasureService({ runQuery: (sql, params) => database.query(sql, params) });
+    const pending = await service.listPending();
+    assert.equal(pending.length, 1); assert.equal(pending[0].filesPending, 2);
+    assert.equal(pending[0].lastError, 'FILE_OWNERSHIP_UNVERIFIED');
+  } finally { await database.close(); }
 });

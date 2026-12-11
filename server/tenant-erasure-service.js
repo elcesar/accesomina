@@ -17,7 +17,8 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
     let removed = 0, ownershipVerificationRequired = false;
     for (const file of rows) {
       try {
-        const verified = await verifyExclusiveOwnership(file, erasureId);
+        // Failed or unavailable checks are not proof of exclusive ownership.
+        const verified = await Promise.resolve().then(() => verifyExclusiveOwnership(file, erasureId)).catch(() => false);
         if (verified !== true) { ownershipVerificationRequired = true; throw failure(409, 'FILE_OWNERSHIP_UNVERIFIED'); }
         await eraseFiles([file]);
         // Completed entries must not retain storage keys indefinitely. Revisit
@@ -87,7 +88,9 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
 
   async function listPending() {
     return (await runQuery(`SELECT l.tenant_fingerprint AS "erasureId",max(l.deleted_at) AS "deletedAt",
-      max(l.reason_code) AS "reasonCode",count(o.id)::int AS "filesPending",max(o.last_error) AS "lastError"
+      max(l.reason_code) AS "reasonCode",count(o.id)::int AS "filesPending",
+      CASE WHEN bool_or(o.last_error='FILE_OWNERSHIP_UNVERIFIED') THEN 'FILE_OWNERSHIP_UNVERIFIED'
+        ELSE max(o.last_error) END AS "lastError"
       FROM tenant_erasure_log l JOIN tenant_erasure_objects o ON o.tenant_fingerprint=l.tenant_fingerprint
       GROUP BY l.tenant_fingerprint ORDER BY max(l.deleted_at) DESC`)).rows;
   }
