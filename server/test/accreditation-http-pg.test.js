@@ -56,3 +56,8 @@ test('authenticated transition refuses concurrent logical deletion of evidence',
 });
 
 test('backup cannot introduce accreditation without evidence verification',{skip:!dbUrl,timeout:15000},async()=>{const f=await fixture({present:false});try{const r=await f.backup({...f.assignment,recruitmentStage:'acreditacion_enviada'});assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'ACCREDITATION_IMPORT_REQUIRES_REVIEW');const row=await pool.query("SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key='asignaciones'",[f.tenant]);assert.equal(row.rows[0].data[0].recruitmentStage,'contrato_firmado');}finally{await f.close();}});
+test('backup preserves an unchanged historical accreditation',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture({present:false}); const historical={...f.assignment,recruitmentStage:'acreditacion_enviada'};
+ try {await pool.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='asignaciones'",[f.tenant,JSON.stringify([historical])]);const r=await f.backup(historical);assert.equal(r.status,200,JSON.stringify(r));}
+ finally {await f.close();}
+});
