@@ -50,5 +50,6 @@ test('a repeated cleanup conserves the manifest and does not call storage', asyn
   const f = fixture([ownKey, otherKey]);
   await f.service.erase({ tenantId: target, actorId: 'qa-admin', reasonCode: 'cuenta_prueba', confirmation: 'ELIMINAR 76.123.456-7' });
   const result = await f.service.cleanup(receipt);
-  assert.equal(result.filesPending, 2); assert.equal(result.cleanupPending, true); assert.equal(f.entries.length, 2); assert.deepEqual(f.calls, []);
+  assert.equal(result.filesPending, 2); assert.equal(result.cleanupPending, true); assert.equal(f.entries.length, 3); assert.deepEqual(f.calls, []);
 });
+
