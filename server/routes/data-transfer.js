@@ -7,9 +7,12 @@ import { allowRoles } from '../middleware.js';
 import { appendAudit } from '../audit.js';
 import { boundedImportIssues, createImportDiagnostics, csvDataRowLines, csvFileIssues, csvParseIssues, csvTenantIssues, globalImportIssue } from '../import-diagnostics.js';
 import {
+  assertAvailableFileReferences,
   assertWorkerDocumentFileReferences,
   changedWorkerDocuments,
 } from '../worker-document-evidence.js';
+import { addedModuleFileIds } from './state.js';
+import { tenantLogoObject, validLogoObject } from '../branding.js';
 import { sanitizeJson, validateTenantState } from '../validation.js';
 import { assertModuleAccess, filterAccessibleModules } from '../module-access.js';
 import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS, opportunityRows, opportunityFields } from '../../shared/opportunity-domain.js';
@@ -193,6 +196,12 @@ if (Object.hasOwn(importModules, 'trabajadores')) {
       sanitizeJson
     )
   );
+}
+await assertAvailableFileReferences(client,req.auth,[...new Set(Object.keys(importModules).filter(key=>key!=='trabajadores').flatMap(key=>addedModuleFileIds(state[key],clean[key])))]);
+if(importSettings?.branding?.logoFileId){
+  const old=(await client.query('SELECT branding FROM tenant_settings WHERE tenant_id=$1',[req.auth.tenantId])).rows[0];
+  const id=String(importSettings.branding.logoFileId),previous=String(old?.branding?.logoFileId||'');
+  if(id.toLowerCase()!==previous.toLowerCase()&&(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||!validLogoObject(await tenantLogoObject(client,req.auth.tenantId,id))))throw Object.assign(new Error('Logo no válido.'),{status:400,code:'INVALID_LOGO_FILE'});
 }
     for(const key of Object.keys(importModules)){
       await client.query(`INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by)

@@ -12,6 +12,7 @@ const {authenticate,requireCsrf,cookieName}=await import('../middleware.js');
 const {stateRouter,addedModuleFileIds,referencedFileIds}=await import('../routes/state.js');
 const {operationsRouter}=await import('../routes/operations.js');
 const {filesRouter}=await import('../routes/files.js');
+const {dataTransferRouter}=await import('../routes/data-transfer.js');
 const {assertAvailableFileReferences}=await import('../worker-document-evidence.js');
 const token='synthetic-qa-session',csrf='synthetic-qa-csrf';
 const wait=()=>{let resolve;const promise=new Promise(r=>{resolve=r});return {promise,resolve}};
@@ -63,7 +64,7 @@ async function fixture(){
  await pool.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'worker_document',$4,'qa.pdf','application/pdf',1,'local',$5,$6,'clean')",[file,tenant,user,worker,`tenants/${tenant}/qa`,crypto.createHash('sha256').update('qa').digest('hex')]);
  const workerRecord={id:worker,nombre:'QA Persona',rut:'14.567.890-0',workerItems:[{id:doc,name:'QA documento',documentType:'OTHER',fileId:file}]};
  for(const [key,data] of [['trabajadores',[workerRecord]],['incidentes',[]],['mantenciones',[{id:project,nombre:'QA Servicio'}]]]) await pool.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by) VALUES($1,$2,$3::jsonb,1,$4)',[tenant,key,JSON.stringify(data),user]);
- const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use('/api/operations',operationsRouter);app.use('/api/files',filesRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
+ const app=express();app.use(express.json());app.use(cookieParser());app.use(authenticate,requireCsrf);app.use('/api/state',stateRouter);app.use('/api/operations',operationsRouter);app.use('/api/files',filesRouter);app.use('/api/data-transfer',dataTransferRouter);app.use((error,req,res,next)=>res.status(error.status||500).json({error:error.code||error.message}));
  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
  const base=`http://127.0.0.1:${server.address().port}`;
  const headers={'cookie':`${cookieName()}=${token+tenant}`,'x-csrf-token':csrf,'content-type':'application/json'};
@@ -71,7 +72,8 @@ async function fixture(){
  const attach=()=>fetch(`${base}/api/state/modules`,{method:'PUT',headers,body:JSON.stringify({changes:{incidentes:{version:1,data:[{id:'incident-qa',mantId:project,tipo:'QA',descripcion:'Referencia sintética',fileId:file}]}}})}).then(async r=>({status:r.status,body:await r.json()}));
  const verify=()=>fetch(`${base}/api/operations/documents`,{method:'POST',headers,body:JSON.stringify({fileId:file,entityType:'worker_document',entityId:worker,documentType:'OTHER',checks:{}})}).then(async r=>({status:r.status,body:await r.json()}));
  const deleteFile=(id=file)=>fetch(`${base}/api/files/${id}`,{method:'DELETE',headers}).then(async r=>{const text=await r.text();return {status:r.status,body:text?JSON.parse(text):{}}});
- return {tenant,file,server,remove,attach,verify,deleteFile};
+ const restore=()=>{const form=new FormData();form.set('file',new Blob([JSON.stringify({format:'nexo-klar-backup',modules:{incidentes:[{id:'backup-incident',mantId:project,tipo:'QA',descripcion:'QA',fileId:file}]}})],{type:'application/json'}),'qa.json');return fetch(`${base}/api/data-transfer/import/backup`,{method:'POST',headers:{cookie:headers.cookie,'x-csrf-token':csrf},body:form}).then(async r=>({status:r.status,body:await r.json()}))};
+ return {tenant,file,server,remove,attach,verify,deleteFile,restore};
 }
 
 // Intercept only the test harness query boundaries, not production routes.
@@ -162,3 +164,31 @@ async function verificationRace(order){
 }
 test('concurrent verification first preserves file on deletion',{skip:!dbUrl,timeout:15000},()=>verificationRace('verify-first'));
 test('concurrent deletion first rejects stale verification',{skip:!dbUrl,timeout:15000},()=>verificationRace('delete-first'));
+test('direct delete refuses to remove a file referenced by a worker document',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete permits removal of an unreferenced file',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);const result=await f.deleteFile();assert.equal(result.status,204,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+test('backup restore rejects a new reference to a deleted file without modifying the module',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{assert.equal((await f.remove()).status,200);const result=await f.restore();assert.equal(result.status,409,JSON.stringify(result));const row=(await pool.query("SELECT data,version FROM tenant_module_state WHERE tenant_id=$1 AND module_key='incidentes'",[f.tenant])).rows[0];assert.deepEqual(row.data,[]);assert.equal(Number(row.version),1);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('backup restore preserves an unchanged historical reference',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{assert.equal((await f.remove()).status,200);await pool.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='incidentes'",[f.tenant,JSON.stringify([{id:'backup-incident',mantId:'project-qa',tipo:'QA',descripcion:'QA',fileId:f.file}])]);const result=await f.restore();assert.equal(result.status,200,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete protects evidence in a verification',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);assert.equal((await f.verify()).status,201);const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete protects configured company logo',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);await pool.query("INSERT INTO tenant_settings(tenant_id,branding) VALUES($1,$2::jsonb) ON CONFLICT(tenant_id) DO UPDATE SET branding=$2::jsonb",[f.tenant,JSON.stringify({logoFileId:f.file})]);const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+test('direct delete protects commercial documents linked to a subscription request',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE tenant_module_state SET data='[]'::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[f.tenant]);await pool.query("INSERT INTO subscription_requests(tenant_id,type,target_plan_version_id,proposal,documents,reason,idempotency_key,payload_hash) SELECT $1,'INITIAL',id,'{}',$2::jsonb,'QA','qa-key','qa-hash' FROM subscription_plan_versions LIMIT 1",[f.tenant,JSON.stringify({quote:{fileId:f.file}})]);const result=await f.deleteFile();assert.equal(result.status,409,JSON.stringify(result));}finally{await new Promise(r=>f.server.close(r))}
+});
+
+test('worker document deletion preserves a file also used as company logo',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("UPDATE file_objects SET content_type='image/png' WHERE id=$1",[f.file]);await pool.query("INSERT INTO tenant_settings(tenant_id,branding) VALUES($1,$2::jsonb) ON CONFLICT(tenant_id) DO UPDATE SET branding=$2::jsonb",[f.tenant,JSON.stringify({logoFileId:f.file})]);assert.equal((await f.remove()).status,200);const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
+test('worker document deletion preserves a file also used in commercial request',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();try{await pool.query("INSERT INTO subscription_requests(tenant_id,type,target_plan_version_id,proposal,documents,reason,idempotency_key,payload_hash) SELECT $1,'INITIAL',id,'{}',$2::jsonb,'QA','qa-key','qa-hash' FROM subscription_plan_versions LIMIT 1",[f.tenant,JSON.stringify({quote:{fileId:f.file}})]);assert.equal((await f.remove()).status,200);const row=(await pool.query('SELECT deleted_at FROM file_objects WHERE id=$1',[f.file])).rows[0];assert.equal(row.deleted_at,null);}finally{await new Promise(r=>f.server.close(r))}
+});
