@@ -3,7 +3,7 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { config } from '../config.js';
 import { withTenant } from '../db.js';
 import { appendAudit } from '../audit.js';
@@ -76,8 +76,10 @@ async function discardUnreferencedUpload(tenantId, storageKey) {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[storageKey]);
     const existing=(await client.query('SELECT id FROM file_objects WHERE tenant_id=$1 AND storage_key=$2',[tenantId,storageKey])).rows[0];
     if(existing)return false;
-    if(config.fileStorage==='s3')await s3.send(new DeleteObjectCommand({Bucket:config.aws.bucket,Key:storageKey}));
-    else await fs.rm(path.join(config.uploadDir,storageKey),{force:true});
+    // A timed-out S3 delete can still complete after this lock is released and
+    // erase a later upload at the same key. Defer S3 to durable reconciliation.
+    if(config.fileStorage==='s3'){console.error('FILE_UPLOAD_ORPHAN_CLEANUP_DEFERRED');return false;}
+    await fs.rm(path.join(config.uploadDir,storageKey),{force:true});
     return true;
   });
 }
