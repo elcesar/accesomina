@@ -17,6 +17,10 @@ test('identifies direct and legacy transitions without blocking edits to old acc
  assert.equal(enteringAccreditation(old,next).length,1);
  assert.equal(enteringAccreditation(next,next).length,0);
  assert.equal(enteringAccreditation(next,[{...next[0],trabId:'other'}]).length,1);
+ assert.equal(enteringAccreditation([{...next[0],mantId:'order-1'}],[{...next[0],mantId:'order-2'}]).length,1);
+ const legacy={trabId:'w',mantId:'order-1',estadoGestion:'habilitado'};
+ assert.equal(enteringAccreditation([legacy],[legacy]).length,0);
+ assert.equal(enteringAccreditation([legacy],[{...legacy,mantId:'order-2'}]).length,1);
  assert.equal(enteringAccreditation(old,[{...old[0],estadoGestion:'habilitado',recruitmentStage:undefined}]).length,1);
 });
 test('only advances with all required evidence available and an unchanged snapshot',async()=>{
