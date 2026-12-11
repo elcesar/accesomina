@@ -69,6 +69,20 @@ async function storeFile(storageKey, file) {
     await s3.send(new PutObjectCommand({ Bucket:config.aws.bucket,Key:storageKey,Body:file.buffer,ContentType:file.mimetype,ServerSideEncryption:'AES256',Metadata:{originalname:safeName(file.originalname)} }));
   } else { const target=path.join(config.uploadDir,storageKey);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,file.buffer,{mode:0o600}); }
 }
+// Compensate only after rechecking under the same per-key lock used by uploads.
+// A committed, restored or concurrent file row always wins: never remove its bytes.
+async function discardUnreferencedUpload(tenantId, storageKey) {
+  return withTenant(tenantId, async client => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[storageKey]);
+    const existing=(await client.query('SELECT id FROM file_objects WHERE tenant_id=$1 AND storage_key=$2',[tenantId,storageKey])).rows[0];
+    if(existing)return false;
+    // A timed-out S3 delete can still complete after this lock is released and
+    // erase a later upload at the same key. Defer S3 to durable reconciliation.
+    if(config.fileStorage==='s3'){console.error('FILE_UPLOAD_ORPHAN_CLEANUP_DEFERRED');return false;}
+    await fs.rm(path.join(config.uploadDir,storageKey),{force:true});
+    return true;
+  });
+}
 export async function readStoredFile(file){if(file.storage_provider==='s3'){const object=await s3.send(new GetObjectCommand({Bucket:config.aws.bucket,Key:file.storage_key}));return Buffer.from(await object.Body.transformToByteArray());}return fs.readFile(path.join(config.uploadDir,file.storage_key));}
 
 filesRouter.get('/status', allowRoles('domian_admin','client_admin','rrhh','prevencion','acreditacion'), (req,res) => {
@@ -83,7 +97,9 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   if(commercial&&entityType!=='subscription_document')return res.status(400).json({error:'SUBSCRIPTION_DOCUMENT_TYPE_REQUIRED'});
   if(!commercial){assertEntityTypeAccess(req.auth,entityType);assertSubscriptionFileAccess(req.auth,entityType,{write:true});}
   const id=crypto.randomUUID(),sha=crypto.createHash('sha256').update(req.file.buffer).digest('hex'),storageKey=`tenants/${req.auth.tenantId}/objects/${commercial?'commercial/':''}${sha}`;
-  const row=await withTenant(req.auth.tenantId,async client=>{
+  let storageWriteAttempted=false;
+  let row;
+  try { row=await withTenant(req.auth.tenantId,async client=>{
     await lockFileWrite(client,req,entityType);
     // Serialize new physical uploads with suspension and definitive tenant erasure.
     const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
@@ -99,6 +115,7 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
     }
     const malwareStatus=await scanFile(req.file);
     if(malwareStatus==='blocked')throw Object.assign(new Error('Malware detected'),{status:422,code:'MALWARE_DETECTED'});
+    storageWriteAttempted=true;
     await storeFile(storageKey,req.file);
     if(existing){
       // Keep the original ID: other historical references may still point to it.
@@ -118,7 +135,14 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
       [id,req.auth.tenantId,req.auth.userId,entityType,entityId,safeName(req.file.originalname),req.file.mimetype,req.file.size,config.fileStorage,storageKey,sha,malwareStatus])).rows[0];
     await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:id,action:'file.uploaded',newValue:{entityType,entityId,name:safeName(req.file.originalname),sha256:sha,malwareStatus}});
     return result;
-  });
+  }); } catch(error) {
+    // DB errors and uncertain COMMIT results require a fresh transaction. If
+    // cleanup itself fails, retain the original error and log a generic signal;
+    // operations must reconcile orphaned storage when infrastructure recovers.
+    if(storageWriteAttempted)try{await discardUnreferencedUpload(req.auth.tenantId,storageKey);}
+    catch{console.error('FILE_UPLOAD_ORPHAN_CLEANUP_FAILED');}
+    throw error;
+  }
   res.status(row.deduplicated?200:201).json(row);
 });
 

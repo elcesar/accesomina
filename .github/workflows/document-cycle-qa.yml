@@ -1,0 +1,44 @@
+name: Document lifecycle QA
+
+on:
+  pull_request:
+    paths: ['server/**', '.github/workflows/document-cycle-qa.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  document-lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: disposable-qa-only
+          POSTGRES_DB: nexo_document_qa
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qa -d nexo_document_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_document_qa
+      DOCUMENT_CYCLE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_document_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Document lifecycle and simulated S3
+        run: >-
+          node --test --test-concurrency=1
+          server/test/document-cycle-qa.test.js
+          server/test/document-s3-compensation.test.js
+          server/test/worker-evidence-save.test.js
+          server/test/worker-document-upload.test.js
+          server/test/worker-evidence-required.test.js
