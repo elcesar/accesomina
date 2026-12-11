@@ -142,3 +142,22 @@ test('PostgreSQL: cleanup lock precedes competing upload and preserves its later
  await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,bytes);await b.query('INSERT INTO file_objects(id,tenant_id,original_name,storage_key,malware_status) VALUES($1,$2,$3,$4,$5)',['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',tenant,'qa-later.pdf',storageKey,'clean']);await b.query('COMMIT');await b.end();
  assert.deepEqual(await fs.readFile(target),bytes);assert.equal((await db.query('SELECT count(*)::int AS n FROM file_objects')).rows[0].n,1);
 });
+
+test('failed local restoration preserves previous bytes and soft-deleted metadata',async()=>{
+ const first=await upload();await db.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[first.body.id]);
+ const realWrite=fs.writeFile.bind(fs);
+ const stub=mock.method(fs,'writeFile',async(file,data,options)=>{await realWrite(file,data.subarray(0,7),options);throw Object.assign(new Error('QA simulated interrupted write'),{code:'ENOSPC'});});
+ try {await assert.rejects(upload(),{code:'ENOSPC'});} finally {stub.mock.restore();}
+ assert.ok((await fileRow(first.body.id)).deleted_at);
+ assert.deepEqual(await fs.readFile(target),bytes);
+ assert.deepEqual(await fs.readdir(path.dirname(target)),[path.basename(target)]);
+});
+
+test('failed local rename preserves previous bytes and removes the temporary file',async()=>{
+ const first=await upload();await db.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[first.body.id]);
+ const stub=mock.method(fs,'rename',async()=>{throw Object.assign(new Error('QA simulated rename failure'),{code:'EIO'});});
+ try {await assert.rejects(upload(),{code:'EIO'});} finally {stub.mock.restore();}
+ assert.ok((await fileRow(first.body.id)).deleted_at);
+ assert.deepEqual(await fs.readFile(target),bytes);
+ assert.deepEqual(await fs.readdir(path.dirname(target)),[path.basename(target)]);
+});
