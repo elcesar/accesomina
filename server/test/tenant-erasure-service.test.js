@@ -50,6 +50,13 @@ const values = {
   privacy_incidents: { severity: 'baja' },
   privacy_rights_requests: { request_type: 'acceso' },
   retention_policies: { action: 'review', retention_days: 1 },
+  subscription_governance_policies: { kind: 'CANCELLATION', status: 'DRAFT' },
+  subscription_operator_profiles: { profile: 'COMMERCIAL' },
+  subscription_contracts: { plan_code: 'FREE', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
+  subscription_periods: { snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
+  subscription_contract_packages: { code: 'EXTRA_100', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z' },
+  subscription_requests: { type: 'RENEWAL', proposal: '{}' },
+  subscription_notifications: { channel: 'EMAIL', days_before: 30 },
   tenant_integrations: { provider: 'smtp' },
   tenant_module_state: { module_key: 'qaModule' },
   work_books: { book_type: 'maestro' },
@@ -63,6 +70,10 @@ const values = {
 // Schema-driven selection makes newly added tenant tables visible to this test.
 async function seedTenant(database, tenantId, metadata) {
   const created = new Map(), pending = new Set(metadata.tables);
+  for (const table of ['subscription_plan_versions', 'subscription_package_versions']) {
+    const row = (await database.query(`SELECT * FROM ${table} LIMIT 1`)).rows[0];
+    if (row) created.set(table, row);
+  }
   while (pending.size) {
     let inserted = false;
     for (const table of pending) {
@@ -77,11 +88,14 @@ async function seedTenant(database, tenantId, metadata) {
           if (!created.has(reference.referenced_table)) { ready = false; break; }
           fields[name] = created.get(reference.referenced_table)[reference.referenced_column];
         } else if (Object.hasOwn(values[table] || {}, name)) fields[name] = values[table][name];
+        else if (name.endsWith('payload_hash')) fields[name] = crypto.createHash('sha256').update(`${tenantId}:${table}`).digest('hex');
+        else if (name.endsWith('idempotency_key')) fields[name] = `qa:${tenantId}:${table}`;
         else if (name === 'token_hash') fields[name] = crypto.createHash('sha256').update(`${tenantId}:${table}`).digest('hex');
         else if (name === 'storage_key') fields[name] = fixtureKey(tenantId, table);
         else if (name.includes('email') || name === 'recipient') fields[name] = `qa-${tenantId}@example.test`;
         else if (name === 'rut') fields[name] = TARGET_RUT;
         else if (['integer', 'bigint', 'numeric'].includes(column.data_type)) fields[name] = 1;
+        else if (['json', 'jsonb'].includes(column.data_type)) fields[name] = '{}';
         else if (column.data_type === 'date') fields[name] = '2026-01-01';
         else if (column.data_type.includes('timestamp')) fields[name] = '2030-01-01T00:00:00Z';
         else fields[name] = `QA ${name}`;
@@ -100,6 +114,10 @@ async function seedTenant(database, tenantId, metadata) {
 
 async function seed(database, metadata) {
   await database.exec('TRUNCATE tenants CASCADE; TRUNCATE tenant_erasure_log,tenant_erasure_objects;');
+  if (metadata.tables.includes('subscription_contracts')) {
+    await database.query("INSERT INTO subscription_plan_versions(code,version,name,monthly_price,worker_limit,trial_months,grace_days,display_order,cta_text) VALUES('FREE',1,'QA Free',0,15,6,0,1,'Comenzar') ON CONFLICT DO NOTHING");
+    await database.query("INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price) VALUES('EXTRA_100',1,'QA 100',100,1) ON CONFLICT DO NOTHING");
+  }
   await database.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin) VALUES
     ($1,'qa-target','Empresa ficticia objetivo',$4,'qa-target@example.test','suspended',false),
     ($2,'qa-other','Empresa ficticia intacta','76.100.001-2','qa-other@example.test','active',false),
@@ -124,6 +142,9 @@ function fixtureService({ database = db, beforeSql = async () => {}, afterSql = 
     }),
     runQuery: runQuery || ((sql, params) => database.query(sql, params)),
     eraseFiles,
+    // Exercises the existing cleanup mechanics with a simulated authoritative
+    // verifier; production never enables this fixture override.
+    verifyExclusiveOwnership: async () => true,
   });
 }
 async function targetExists(database = db) { return (await database.query('SELECT 1 FROM tenants WHERE id=$1', [TARGET])).rows.length === 1; }

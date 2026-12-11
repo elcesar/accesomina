@@ -6,15 +6,19 @@ const text = value => String(value ?? '').trim();
 
 // Dependencies permit database and storage failures to be exercised without
 // touching a real company or bucket. No recovery state lives in this process.
-export function createTenantErasureService({ connect = () => pool.connect(), runQuery = query, eraseFiles = eraseTenantFiles } = {}) {
+// Default to preserving objects until an authoritative cross-tenant ownership
+// verifier exists. Tenant-scoped RLS and a key prefix cannot prove exclusivity.
+export function createTenantErasureService({ connect = () => pool.connect(), runQuery = query, eraseFiles = eraseTenantFiles, verifyExclusiveOwnership = async () => false } = {}) {
   async function cleanup(erasureId) {
     if (!/^[a-f0-9]{64}$/.test(erasureId || '')) throw failure(400, 'INVALID_ERASURE_ID');
     const receipt = (await runQuery('SELECT 1 FROM tenant_erasure_log WHERE tenant_fingerprint=$1', [erasureId])).rows[0];
     if (!receipt) throw failure(404, 'ERASURE_NOT_FOUND');
     const rows = (await runQuery('SELECT id,storage_key,storage_provider FROM tenant_erasure_objects WHERE tenant_fingerprint=$1 ORDER BY id', [erasureId])).rows;
-    let removed = 0;
+    let removed = 0, ownershipVerificationRequired = false;
     for (const file of rows) {
       try {
+        const verified = await verifyExclusiveOwnership(file, erasureId);
+        if (verified !== true) { ownershipVerificationRequired = true; throw failure(409, 'FILE_OWNERSHIP_UNVERIFIED'); }
         await eraseFiles([file]);
         // Completed entries must not retain storage keys indefinitely. Revisit
         // legacy entries marked deleted_at as well, leaving only the receipt.
@@ -26,7 +30,7 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
         await runQuery('UPDATE tenant_erasure_objects SET last_error=$2 WHERE id=$1', [file.id, String(error?.code || 'STORAGE_DELETE_FAILED').slice(0, 200)]).catch(() => {});
       }
     }
-    return { erasureId, filesErased: removed, filesPending: rows.length - removed, cleanupPending: removed < rows.length };
+    return { erasureId, filesErased: removed, filesPending: rows.length - removed, cleanupPending: removed < rows.length, ownershipVerificationRequired };
   }
 
   async function erase({ tenantId, actorId, reasonCode, confirmation }) {
