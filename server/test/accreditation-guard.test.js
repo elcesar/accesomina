@@ -34,4 +34,9 @@ test('rejects concurrent worker change or evidence deletion',async()=>{
  await assert.rejects(assertAccreditationSnapshot(removed,tenantId,snap,f.state,clean,{trabajadores:1,asignaciones:1,restricted:1}),{code:'ACCREDITATION_VERSION_CONFLICT'});
 });
 
-test('client presents actionable accreditation errors without technical codes',()=>{for(const code of ['ACCREDITATION_EVIDENCE_REQUIRED','ACCREDITATION_VERSION_CONFLICT','ACCREDITATION_TOO_MANY_EVIDENCES']){const text=friendlyApiError(code,409);assert.ok(text.length>20);assert.ok(!text.includes(code));}});
+test('client presents actionable accreditation errors without technical codes',()=>{for(const code of ['ACCREDITATION_EVIDENCE_REQUIRED','ACCREDITATION_VERSION_CONFLICT','ACCREDITATION_TOO_MANY_EVIDENCES','ACCREDITATION_VERIFICATION_TIMEOUT']){const text=friendlyApiError(code,409);assert.ok(text.length>20);assert.ok(!text.includes(code));}});
+
+test('storage verification has an overall deadline and fails closed', async()=>{
+ const f=fixture({stat:()=>new Promise(()=>{})});
+ await assert.rejects(prepareAccreditation({...f.args,deadlineMs:20}),{code:'ACCREDITATION_VERIFICATION_TIMEOUT'});
+});
