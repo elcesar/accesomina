@@ -1,7 +1,7 @@
 name: Combined document integration QA
 on:
   push:
-    branches: ['qa/integration-documents-final']
+    branches: ['qa/integration-document-complete']
 permissions:
   contents: read
 jobs:
@@ -35,3 +35,6 @@ jobs:
       - run: PGPASSWORD=disposable-qa-only createdb -h 127.0.0.1 -U qa nexo_reference_qa
       - run: DATABASE_URL=postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_reference_qa node server/scripts/migrate.js
       - run: DATABASE_URL=postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_reference_qa DOCUMENT_REFERENCE_QA_DATABASE_URL=postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_reference_qa node --test server/test/document-cross-module-race.test.js
+      - run: PGPASSWORD=disposable-qa-only createdb -h 127.0.0.1 -U qa nexo_document_qa
+      - run: DOCUMENT_CYCLE_QA_DATABASE_URL=postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_document_qa node --test server/test/document-cycle-qa.test.js
+      - run: node --test server/test/document-s3-compensation.test.js server/test/db-rollback-safety.test.js
