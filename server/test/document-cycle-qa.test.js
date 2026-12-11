@@ -34,7 +34,7 @@ before(async()=>{
   db=new pg.Client({connectionString:realUrl});await db.connect();qaSchema=`qa_document_${crypto.randomBytes(8).toString('hex')}`;
   await db.query(`CREATE SCHEMA "${qaSchema}"`);await db.query(`SET search_path TO "${qaSchema}"`);
  }else db=new PGlite();
- await exec(`CREATE TABLE tenants (id text PRIMARY KEY,status text); CREATE TABLE tenant_module_state (tenant_id text,module_key text,data jsonb,version bigint DEFAULT 1,updated_by text,updated_at timestamptz DEFAULT now(),PRIMARY KEY(tenant_id,module_key)); CREATE TABLE audit_log (tenant_id text,user_id text,entity_type text,entity_id text,action text,old_value jsonb,new_value jsonb); CREATE TABLE file_objects (id uuid PRIMARY KEY,tenant_id text,uploaded_by text,entity_type text,entity_id text,original_name text,content_type text,byte_size bigint,storage_provider text,storage_key text UNIQUE,sha256 text,malware_status text,created_at timestamptz DEFAULT now(),deleted_at timestamptz); CREATE TABLE document_verifications (tenant_id text,file_id uuid);`);
+ await exec(`CREATE TABLE tenants (id text PRIMARY KEY,status text); CREATE TABLE tenant_module_state (tenant_id text,module_key text,data jsonb,version bigint DEFAULT 1,updated_by text,updated_at timestamptz DEFAULT now(),PRIMARY KEY(tenant_id,module_key)); CREATE TABLE audit_log (tenant_id text,user_id text,entity_type text,entity_id text,action text,old_value jsonb,new_value jsonb); CREATE TABLE file_objects (id uuid PRIMARY KEY,tenant_id text,uploaded_by text,entity_type text,entity_id text,original_name text,content_type text,byte_size bigint,storage_provider text,storage_key text UNIQUE,sha256 text,malware_status text,created_at timestamptz DEFAULT now(),deleted_at timestamptz); CREATE TABLE document_verifications (tenant_id text,file_id uuid); CREATE TABLE tenant_settings (tenant_id text,branding jsonb); CREATE TABLE subscription_requests (tenant_id text,documents jsonb);`);
  mock.method(pool,'connect',async()=>{const n=++connections;if(beforeConnection)await beforeConnection(n);return {query:async(sql,params)=>{
   if(!realUrl&&sql.includes('pg_advisory_xact_lock'))return {rows:[]};
   if(n===2&&sql.includes('pg_advisory_xact_lock')&&cleanupLockSignal)cleanupLockSignal();
@@ -48,7 +48,7 @@ beforeEach(async()=>{
  beforeConnection=null;connections=0;cleanupReadGate=null;cleanupReadSignal=null;cleanupLockSignal=null;
  await fs.rm(qaUploadDir,{recursive:true,force:true});
  await exec('ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS qa_reject_upload; ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS qa_reject_restore; ALTER TABLE audit_log DROP CONSTRAINT IF EXISTS qa_reject_remove');
- await exec('TRUNCATE tenants,tenant_module_state,audit_log,file_objects,document_verifications');
+ await exec('TRUNCATE tenants,tenant_module_state,audit_log,file_objects,document_verifications,tenant_settings,subscription_requests');
  await db.query('INSERT INTO tenants (id,status) VALUES ($1,$2),($3,$4)',[tenant,'active',other,'active']);
  await db.query('INSERT INTO tenant_module_state(tenant_id,module_key,data,version) VALUES($1,$2,$3::jsonb,1)',[tenant,'trabajadores',JSON.stringify([{id:worker,nombre:'QA Persona',workerItems:[]}])]);
 });
@@ -141,4 +141,23 @@ test('PostgreSQL: cleanup lock precedes competing upload and preserves its later
  const waiting=b.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[storageKey]);release.resolve();assert.match((await outcome).message,/qa_reject_upload/);await waiting;
  await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,bytes);await b.query('INSERT INTO file_objects(id,tenant_id,original_name,storage_key,malware_status) VALUES($1,$2,$3,$4,$5)',['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',tenant,'qa-later.pdf',storageKey,'clean']);await b.query('COMMIT');await b.end();
  assert.deepEqual(await fs.readFile(target),bytes);assert.equal((await db.query('SELECT count(*)::int AS n FROM file_objects')).rows[0].n,1);
+});
+
+test('failed local restoration preserves previous bytes and soft-deleted metadata',async()=>{
+ const first=await upload();await db.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[first.body.id]);
+ const realWrite=fs.writeFile.bind(fs);
+ const stub=mock.method(fs,'writeFile',async(file,data,options)=>{await realWrite(file,data.subarray(0,7),options);throw Object.assign(new Error('QA simulated interrupted write'),{code:'ENOSPC'});});
+ try {await assert.rejects(upload(),{code:'ENOSPC'});} finally {stub.mock.restore();}
+ assert.ok((await fileRow(first.body.id)).deleted_at);
+ assert.deepEqual(await fs.readFile(target),bytes);
+ assert.deepEqual(await fs.readdir(path.dirname(target)),[path.basename(target)]);
+});
+
+test('failed local rename preserves previous bytes and removes the temporary file',async()=>{
+ const first=await upload();await db.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[first.body.id]);
+ const stub=mock.method(fs,'rename',async()=>{throw Object.assign(new Error('QA simulated rename failure'),{code:'EIO'});});
+ try {await assert.rejects(upload(),{code:'EIO'});} finally {stub.mock.restore();}
+ assert.ok((await fileRow(first.body.id)).deleted_at);
+ assert.deepEqual(await fs.readFile(target),bytes);
+ assert.deepEqual(await fs.readdir(path.dirname(target)),[path.basename(target)]);
 });
