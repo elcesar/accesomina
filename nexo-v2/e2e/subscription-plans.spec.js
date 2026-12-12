@@ -232,6 +232,28 @@ test('publicación de catálogo UF completo y bloqueo de catálogo incompleto', 
 })
 
 for (const width of [375, 768, 1024, 1440]) {
+  test(`catálogo UF público completo mantiene las ofertas visibles a ${width}px`, async ({ page }) => {
+    test.skip(process.env.VITE_PUBLIC_PLANS_APPROVED !== 'true', 'Requiere habilitar el catálogo en el entorno aislado de QA')
+    await page.setViewportSize({ width, height: 1000 })
+    const state = await fixture(page)
+    state.catalog.plans.forEach((plan, index) => Object.assign(plan, index
+      ? { name: `Plan QA ${index}`, pricingBasis: 'UF', monthlyPriceUfCents: 123, monthlyPrice: null, currency: 'UF', priceVisibility: 'PUBLISHED' }
+      : { name: 'Plan QA gratuito', postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' }))
+    state.catalog.packages = ['EXTRA_100', 'EXTRA_200', 'EXTRA_400', 'EXTRA_800', 'EXTRA_1600'].map((code, index) => ({
+      code, name: `Paquete QA ${index}`, workersQuantity: Number(code.slice(6)), pricingBasis: 'UF',
+      monthlyPriceUfCents: 123, currency: 'UF', active: true, state: 'PUBLISHED', priceVisibility: 'PUBLISHED', maxQuantity: 1,
+    }))
+    await page.goto('/planes')
+    await expect(page.getByRole('heading', { name: 'Un plan para cada etapa de tu empresa' })).toBeVisible()
+    await expect(page.locator('[data-plan-code]')).toHaveCount(5)
+    await expect(page.locator('[data-plan-code="FREE"]')).toContainText('3,21 UF')
+    await expect(page.locator('[data-plan-code="PURRANQUE"]')).toContainText('1,23 UF')
+    await expect(page.getByText('Libro de Obra y Gestor de Oportunidades').first()).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+}
+
+for (const width of [375, 768, 1024, 1440]) {
   test.skip(`planes públicos, formulario y recomendador a ${width}px (ocultos por decisión comercial #341)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 })
     const state = await fixture(page)
