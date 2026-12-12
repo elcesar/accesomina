@@ -1,8 +1,56 @@
 // Version 1 remains the API default. Version 2 uses product vocabulary while
 // keeping the persisted model and the version 1 contract unchanged.
 const ALIASES = {
+  minas: { empresa: 'mandante' },
+  contratos: { cliente: 'minera' },
+  mantenciones: { cliente: 'minera' },
   vehiculos: { clientes: 'mineras', autorizacion_cliente: 'autorizacion_minera' },
   hoteles: { clientes: 'mineras' },
+  credenciales: { persona: 'trabajador', cliente: 'minera' },
+  turnos: { persona: 'trabajador', orden_servicio: 'proyecto' },
+  epp: { persona: 'trabajador', orden_servicio: 'proyecto' },
+}
+
+export const CSV_PUBLIC_NAMES = Object.freeze({
+  trabajadores: 'personas',
+  minas: 'clientes',
+  contratos: 'contratos',
+  mantenciones: 'ordenes_de_servicio',
+  vehiculos: 'vehiculos',
+  hoteles: 'alojamientos',
+  credenciales: 'credenciales',
+  turnos: 'turnos',
+  epp: 'entregas_epp',
+  oportunidades: 'oportunidades',
+})
+
+export function csvDownloadName(type, version = 1) {
+  return version === 2 ? (CSV_PUBLIC_NAMES[type] || type) : type
+}
+
+const OPPORTUNITY_LABELS = {
+  tipo: {
+    nuevo_cliente: 'Nuevo cliente',
+    nuevo_contrato: 'Nuevo contrato',
+    nuevo_servicio: 'Nuevo proyecto / servicio',
+  },
+  etapa: {
+    prospecto: 'Nuevo lead',
+    contactada: 'Contactado',
+    reunion: 'Reunión agendada',
+    levantamiento: 'Levantamiento',
+    propuesta: 'Propuesta enviada',
+    negociacion: 'Negociación',
+    ganada: 'Ganada',
+    perdida: 'Perdida',
+    pausa: 'En pausa',
+  },
+}
+const displayOpportunityValue = (field, value) => OPPORTUNITY_LABELS[field]?.[value] || value
+const parseOpportunityValue = (field, value) => {
+  const text = String(value ?? '').trim().toLocaleLowerCase('es')
+  return Object.entries(OPPORTUNITY_LABELS[field] || {})
+    .find(([, label]) => label.toLocaleLowerCase('es') === text)?.[0] || value
 }
 
 export function csvFormatVersion(value) {
@@ -49,7 +97,9 @@ export function csvExportShape(type, headers, rows, version) {
   const renamed = Object.fromEntries(Object.entries(aliases).map(([current, legacy]) => [legacy, current]))
   return {
     fields: headers.map(header => renamed[header] || header),
-    data: rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [renamed[key] || key, value]))),
+    data: rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [
+      renamed[key] || key, version === 2 && type === 'oportunidades' ? displayOpportunityValue(key, value) : value,
+    ]))),
   }
 }
 
@@ -71,7 +121,9 @@ export function normalizeCsvAliases(type, fields, rows) {
     .filter(([current]) => seen.has(current)).map(([current, legacy]) => [legacy, current]))
   return {
     fields: fields.map(field => aliases[field] || field),
-    rows: rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [aliases[key] || key, value]))),
+    rows: rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [
+      aliases[key] || key, type === 'oportunidades' ? parseOpportunityValue(key, value) : value,
+    ]))),
     columnNames,
     issues: [],
   }
