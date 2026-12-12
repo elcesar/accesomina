@@ -27,7 +27,7 @@ test('Libro de Obra: active sessions enforce company and individual permissions 
   assert.equal(dbName, 'subscription_qa');
   for (const id of [companyA, companyB]) {
     await pool.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,subscription_managed,subscription_services)
-      VALUES($1,$2,'Empresa ficticia QA',$3,'qa@example.test','active',false,$4::jsonb)`, [id, `qa-${id}`, `qa-${id}`, JSON.stringify({ libroObra: { enabled: true } })]);
+      VALUES($1,$2,'Empresa ficticia QA',$3,'qa@example.test','active',false,$4::jsonb)`, [id, `qa-${id}`, `qa-${id}`, JSON.stringify({ libroObra: { enabled: true, reference: 'Contrato QA' } })]);
   }
   await pool.query(`INSERT INTO tenant_settings(tenant_id,modules) VALUES($1,$3::jsonb),($2,$4::jsonb)
     ON CONFLICT(tenant_id) DO UPDATE SET modules=EXCLUDED.modules`,
@@ -87,6 +87,9 @@ test('Libro de Obra: active sessions enforce company and individual permissions 
       await pool.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1', [users[name], JSON.stringify({ modules: { libroObra: true } })]);
       assert.equal((await send(name)).status, 200, `${name} recupera acceso sólo al concederlo`);
     }
+    await pool.query('UPDATE tenants SET subscription_services=$2::jsonb WHERE id=$1', [companyA, JSON.stringify({ libroObra: { enabled: true } })]);
+    for (const name of ['hrA', 'safetyA', 'accreditationA']) assert.equal((await send(name)).status, 403, `${name} requiere referencia de contratación`);
+    assert.equal((await send('readerA')).status, 200, 'Consulta conserva el régimen histórico');
     await pool.query("UPDATE tenants SET subscription_services='{}'::jsonb WHERE id=$1", [companyA]);
     for (const name of ['hrA', 'safetyA', 'accreditationA']) assert.equal((await send(name)).status, 403, `${name} requiere contratación incluso en empresa legacy`);
     assert.equal((await send('adminB')).status, 200, 'la baja de una licencia no afecta otra empresa');

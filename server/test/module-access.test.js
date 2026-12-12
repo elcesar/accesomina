@@ -77,7 +77,8 @@ test('operational roles require an explicit individual work-book grant for read 
     assert.equal(canAccessModule({ role, tenantModules: { libroObra: false }, permissions: { modules } }, 'libroObra'), false)
     assert.equal(canAccessModule({ role, subscriptionManaged: true, subscriptionServices: {}, permissions: { modules } }, 'libroObra'), false)
     assert.equal(canAccessModule({ role, subscriptionManaged: false, subscriptionServices: {}, permissions: { modules } }, 'libroObra'), false)
-    assert.equal(canAccessModule({ role, subscriptionManaged: false, subscriptionServices: { libroObra: { enabled: true } }, permissions: { modules } }, 'libroObra'), true)
+    assert.equal(canAccessModule({ role, subscriptionManaged: false, subscriptionServices: { libroObra: { enabled: true } }, permissions: { modules } }, 'libroObra'), false)
+    assert.equal(canAccessModule({ role, subscriptionManaged: false, subscriptionServices: { libroObra: { enabled: true, reference: 'Contrato QA' } }, permissions: { modules } }, 'libroObra'), true)
     assert.equal(canAccessModule({ role, subscriptionManaged: false, subscriptionServices: { libroObra: { enabled: true, endsAt: '2000-01-01T00:00:00.000Z' } }, permissions: { modules } }, 'libroObra'), false)
   }
   assert.equal(userCanWriteModule({ role: 'consulta', modules: { libroObra: true } }, 'libroObra'), false)

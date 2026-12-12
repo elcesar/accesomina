@@ -81,6 +81,10 @@ export function requiresExplicitModuleGrant(role, moduleKey) {
   return moduleAccessKey(moduleKey) === 'libroObra' && ['rrhh', 'prevencion', 'acreditacion'].includes(role)
 }
 
+export function hasServiceContractReference(service) {
+  return typeof service?.reference === 'string' && service.reference.trim().length >= 3
+}
+
 export function moduleAccessKey(moduleKey) {
   const key = String(moduleKey || '').trim()
   return STATE_MODULE_ALIASES[key] || key

@@ -14,7 +14,7 @@ import { moduleForPath } from '../../services/module-access.js'
 import { useAuth } from '../../services/auth.jsx'
 import { SubscriptionProvider, useSubscription } from '../../services/subscription.jsx'
 import { FreePlanNotice } from '../ui/SubscriptionComponents.jsx'
-import { requiresExplicitModuleGrant } from '../../../../shared/role-access.js'
+import { hasServiceContractReference, requiresExplicitModuleGrant } from '../../../../shared/role-access.js'
 import '../../styles/layout/app-layout.css'
 
 function ModuleOutlet() {
@@ -38,7 +38,7 @@ function ModuleOutlet() {
   if (subscriptionError && !summary) return <section className="nk-module-page"><p role="alert">No fue posible verificar el estado de tu plan. {subscriptionError}</p><button className="nk-button nk-button-secondary" onClick={refresh}>Reintentar plan</button></section>
   const separateCode = pathname.startsWith('/app/libro-obra') ? 'libroObra' : pathname.startsWith('/app/oportunidades') ? 'oportunidades' : null
   const separateService = separateCode && summary?.separateServices?.[separateCode]
-  const separateAllowed = separateService?.enabled && (!separateService.endsAt || Date.parse(separateService.endsAt) > Date.now())
+  const separateAllowed = separateService?.enabled && (!separateService.endsAt || Date.parse(separateService.endsAt) > Date.now()) && (!requiresExplicitModuleGrant(session?.user?.role, moduleKey) || hasServiceContractReference(separateService))
   if ((summary?.managed || requiresExplicitModuleGrant(session?.user?.role, moduleKey)) && separateCode && !separateAllowed) {
     return <ErrorPage as="section" title="Este servicio requiere contratación independiente" description="Libro de Obra y Gestor de Oportunidades tienen condiciones propias. Consulta a tu administrador para habilitar el servicio." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app/mi-plan">Ver mi plan</Link>} />
   }
