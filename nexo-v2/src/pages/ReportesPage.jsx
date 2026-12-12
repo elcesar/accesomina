@@ -103,14 +103,19 @@ export default function ReportesPage() {
   const [categoryId, setCategoryId] = useState('ejecutivos')
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
+  const [bookStatus, setBookStatus] = useState('loading')
 
   const load = async () => {
-    setLoading(true); setNotice('')
+    setLoading(true); setNotice(''); setBookStatus('loading')
     try {
-      const [result, workBookEntries] = await Promise.all([api.get('/state'), api.get('/work-books/entries')])
-      setState({ ...(result?.state || result || {}), workBookEntries: rows(workBookEntries) })
+      const [stateResult, bookResult] = await Promise.allSettled([api.get('/state'), api.get('/work-books/entries')])
+      if (stateResult.status === 'rejected') throw stateResult.reason
+      const result = stateResult.value
+      const bookStatus = bookResult.status === 'fulfilled' ? 'available' : bookResult.reason?.status === 403 ? 'denied' : 'error'
+      setBookStatus(bookStatus)
+      setState({ ...(result?.state || result || {}), workBookEntries: bookResult.status === 'fulfilled' ? rows(bookResult.value) : [] })
     }
-    catch (error) { setNotice(error?.message || 'No fue posible cargar la información.') }
+    catch (error) { setState({}); setBookStatus('error'); setNotice(error?.message || 'No fue posible cargar la información.') }
     finally { setLoading(false) }
   }
 
@@ -133,7 +138,9 @@ export default function ReportesPage() {
         </div>
       </header>
 
-      {notice && <p className="nk-form-message">{notice}</p>}
+      {notice && <p className="nk-form-message" role="alert">{notice}</p>}
+      {!notice && bookStatus === 'denied' && <p role="status">Libro de Obra no está disponible con los permisos o la contratación actuales. Los demás reportes siguen disponibles.</p>}
+      {!notice && bookStatus === 'error' && <p role="alert">No fue posible cargar Libro de Obra. Los demás reportes siguen disponibles; usa Actualizar para reintentar.</p>}
 
       <div className="nk-report-summary">
         <article className="nk-dashboard-metric"><IconCategory size={22} /><div><b>{CATEGORIES.length}</b><span>Categorías</span></div></article>
@@ -155,7 +162,7 @@ export default function ReportesPage() {
           <div className="nk-report-grid">
             {collections.map(([key, items]) => (
               <article key={key} className="nk-report-card">
-                <div className="nk-report-card-head"><div><b>{MODULES[key].label}</b><strong>{items.length}</strong></div><button type="button" className="nk-report-download" onClick={() => downloadCsv(selected, collections, key)} disabled={!items.length} title={`Descargar ${MODULES[key].label}`}><IconDownload size={15} /></button></div>
+                <div className="nk-report-card-head"><div><b>{MODULES[key].label}</b><strong>{key === 'libroObra' && bookStatus !== 'available' ? 'No disponible' : items.length}</strong></div><button type="button" className="nk-report-download" onClick={() => downloadCsv(selected, collections, key)} disabled={!items.length} title={`Descargar ${MODULES[key].label}`}><IconDownload size={15} /></button></div>
               </article>
             ))}
           </div>

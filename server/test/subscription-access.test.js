@@ -153,7 +153,13 @@ test('Libro de Obra aplica el límite de empresa, rol y persona para empresas le
   await denied({ auth: auth({ tenantModules: { libroObra: false } }) })
   await denied({ auth: auth({ role: 'consulta', tenantModules: { libroObra: false } }) })
   await denied({ auth: auth({ role: 'consulta', permissions: { modules: { libroObra: false } } }) })
-  for (const role of ['rrhh', 'prevencion', 'acreditacion']) await denied({ auth: auth({ role }) })
+  for (const role of ['rrhh', 'prevencion', 'acreditacion']) {
+    await denied({ auth: auth({ role, permissions: { modules: {} } }) })
+    await denied({ auth: auth({ role, permissions: { modules: { libroObra: false } } }) })
+    await denied({ auth: auth({ role, tenantModules: { libroObra: false } }) })
+    assert.equal((await request({ auth: auth({ role }) })).status, 200, `${role} con acceso explícito`)
+    assert.equal((await request({ auth: auth({ role, subscriptionManaged: true }), summary: { canOperate: true, separateServices: {} } })).body.error, 'SUBSCRIPTION_SERVICE_REQUIRED')
+  }
   await denied({ auth: auth({ tenantModules: { libroObra: false } }) }, '/entries/id-qa')
   await denied({ auth: auth({ tenantModules: { libroObra: false } }) }, '/entries', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
   await denied({ auth: auth({ tenantModules: { libroObra: false } }) }, '/entries/id-qa', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: '{}' })

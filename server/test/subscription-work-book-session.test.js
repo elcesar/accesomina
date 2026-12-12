@@ -34,7 +34,7 @@ test('Libro de Obra: active sessions enforce company and individual permissions 
   [companyA, companyB, JSON.stringify({ libroObra: false }), JSON.stringify({ libroObra: true })]);
   for (const [name, company, role] of [
     ['adminA', companyA, 'client_admin'], ['readerA', companyA, 'consulta'],
-    ['hrA', companyA, 'rrhh'], ['supportA', companyA, 'domian_admin'],
+    ['hrA', companyA, 'rrhh'], ['safetyA', companyA, 'prevencion'], ['accreditationA', companyA, 'acreditacion'], ['supportA', companyA, 'domian_admin'],
     ['adminB', companyB, 'client_admin'],
   ]) {
     const userId = crypto.randomUUID(), token = `qa-${crypto.randomUUID()}`;
@@ -78,7 +78,15 @@ test('Libro de Obra: active sessions enforce company and individual permissions 
     const readerWrite = await send('readerA', 'POST');
     assert.equal(readerWrite.status, 403);
     assert.equal(readerWrite.body.error, 'PERMISSION_DENIED');
-    assert.equal((await send('hrA')).status, 403, 'se conserva la política vigente del rol RRHH');
+    for (const name of ['hrA', 'safetyA', 'accreditationA']) {
+      assert.equal((await send(name)).status, 200, `${name} con permiso explícito`);
+      await pool.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1', [users[name], JSON.stringify({ modules: {} })]);
+      assert.equal((await send(name)).status, 403, `${name} sin permiso explícito`);
+      await pool.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1', [users[name], JSON.stringify({ modules: { libroObra: false } })]);
+      assert.equal((await send(name)).status, 403, `${name} con denegación explícita`);
+      await pool.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1', [users[name], JSON.stringify({ modules: { libroObra: true } })]);
+      assert.equal((await send(name)).status, 200, `${name} recupera acceso sólo al concederlo`);
+    }
     await pool.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1', [users.readerA, JSON.stringify({ modules: { libroObra: false } })]);
     const deniedPerson = await send('readerA');
     assert.equal(deniedPerson.status, 403, 'la restricción individual se aplica sin nueva sesión');

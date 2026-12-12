@@ -61,6 +61,25 @@ test('read-only accounts can consult their role scope but cannot receive write a
   assert.equal(roleCanWriteStateKey('consulta', 'trabajadores'), false)
 })
 
+test('operational roles require an explicit individual work-book grant for read and existing editor actions', () => {
+  for (const role of ['rrhh', 'prevencion', 'acreditacion']) {
+    for (const modules of [{}, { libroObra: false }]) {
+      assert.equal(userCanReadModule({ role, modules }, 'libroObra'), false)
+      assert.equal(userCanWriteModule({ role, modules }, 'libroObra'), false)
+      assert.equal(moduleIsEnabled({ libroObra: true }, 'libroObra', modules, role), false)
+      assert.equal(canAccessModule({ role, tenantModules: { libroObra: true }, permissions: { modules } }, 'libroObra'), false)
+    }
+    const modules = { libroObra: true }
+    assert.equal(userCanReadModule({ role, modules }, 'libroObra'), true)
+    assert.equal(userCanWriteModule({ role, modules }, 'libroObra'), true)
+    assert.equal(moduleIsEnabled({ libroObra: true }, 'libroObra', modules, role), true)
+    assert.equal(moduleIsEnabled({ libroObra: false }, 'libroObra', modules, role), false)
+    assert.equal(canAccessModule({ role, tenantModules: { libroObra: false }, permissions: { modules } }, 'libroObra'), false)
+    assert.equal(canAccessModule({ role, subscriptionManaged: true, subscriptionServices: {}, permissions: { modules } }, 'libroObra'), false)
+  }
+  assert.equal(userCanWriteModule({ role: 'consulta', modules: { libroObra: true } }, 'libroObra'), false)
+})
+
 test('state write policy rejects read-only changes before persistence', () => {
   assert.throws(
     () => enforceStateScope('consulta', { trabajadores: [] }, { trabajadores: [{ id: 'qa-person' }] }),
@@ -92,6 +111,10 @@ test('company module restrictions are enforced by the API while Nexo Klar suppor
   assert.equal(canAccessEntityType(companyAdministrator, 'worker_document'), false)
   assert.equal(canAccessModule(supportAdministrator, 'trabajadores'), true)
   assert.equal(canAccessEntityType(supportAdministrator, 'worker_document'), true)
+  assert.equal(moduleIsEnabled({ trabajadores: false }, 'trabajadores', {}, 'domian_admin'), true)
+  assert.equal(moduleIsEnabled({ trabajadores: false }, 'trabajadores', {}, 'client_admin'), false)
+  assert.equal(moduleIsEnabled({ libroObra: false }, 'libroObra', {}, 'domian_admin'), true)
+  assert.equal(moduleIsEnabled({ libroObra: false }, 'libroObra', {}, 'client_admin'), false)
 })
 
 test('specialized file and transfer access resolves to the protected module', () => {

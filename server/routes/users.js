@@ -7,7 +7,7 @@ import { createPasswordReset, deliverPasswordReset, logPasswordResetOperationalE
 import { sanitizeJson, userSchema } from '../validation.js';
 import { createUserInvitation, invitationSummary, sendAndRecordUserInvitation } from '../user-invitations.js';
 import { ASSIGNABLE_MODULE_KEYS, emptyAssignableModulePermissions } from '../../shared/access-modules.js';
-import { roleCanReadModule } from '../../shared/role-access.js';
+import { requiresExplicitModuleGrant, roleCanReadModule } from '../../shared/role-access.js';
 
 export const usersRouter = Router();
 
@@ -38,7 +38,7 @@ function normalizeUserModulePermissions(role, permissions, companyModules, { req
     // changes, preserve only what the previous role could already use; never
     // turn a broader destination role into an implicit new assignment.
     const selected = inheritMissing
-      ? source[key] !== false && roleCanReadModule(previousRole, key)
+      ? (requiresExplicitModuleGrant(role, key) ? source[key] === true : source[key] !== false) && roleCanReadModule(previousRole, key)
       : source[key] === true;
     modules[key] = selected && companyAllowsModule(companyModules, key) && roleCanReadModule(role, key);
   }
