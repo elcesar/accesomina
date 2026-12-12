@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
-import { createTenantErasureService } from '../tenant-erasure-service.js';
+import { createTenantErasureService, createUnsafeErasureServiceForIsolatedTestsOnly } from '../tenant-erasure-service.js';
 
 // Both tenants, all documents, the database and object storage are synthetic.
 const TARGET = '11111111-1111-4111-8111-111111111111';
@@ -101,6 +101,17 @@ test('la consulta administrativa de pendientes permanece disponible durante la p
   const rows = [{ erasureId: 'a'.repeat(64), filesPending: 1 }];
   const service = createTenantErasureService({ runQuery: async () => ({ rows }) });
   assert.deepEqual(await service.listPending(), rows);
+});
+
+test('la herramienta de pruebas históricas no funciona fuera del entorno de test ni sin dependencias explícitas', async () => {
+  const previous = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = 'production';
+    assert.throws(() => createUnsafeErasureServiceForIsolatedTestsOnly({ connect: async () => {}, runQuery: async () => {}, eraseFiles: async () => {} }), /isolated test dependencies/);
+  } finally { process.env.NODE_ENV = previous; }
+  assert.throws(() => createUnsafeErasureServiceForIsolatedTestsOnly({}), /isolated test dependencies/);
+  const service = createTenantErasureService({}, 'untrusted-override');
+  await assert.rejects(() => service.cleanup('a'.repeat(64)), { code: 'TENANT_ERASURE_SAFETY_HOLD', status: 423 });
 });
 
 test.todo('permitir una eliminación completa y verificable una vez que existan titularidad, reconciliación y recuperación seguras');

@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 import { tenantsRouter } from '../routes/tenants.js';
-import { createTenantErasureService, tenantErasureService } from '../tenant-erasure-service.js';
+import { createUnsafeErasureServiceForIsolatedTestsOnly, tenantErasureService } from '../tenant-erasure-service.js';
 
 const TARGET = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -152,7 +152,7 @@ after(async () => { await db?.close(); });
 beforeEach(async () => { await seed(db, { tables, columns, foreignKeys }); });
 
 function fixtureService({ database = db, beforeSql = async () => {}, afterSql = async () => {}, onRelease = () => {}, runQuery, eraseFiles = async () => {} } = {}) {
-  return createTenantErasureService({
+  return createUnsafeErasureServiceForIsolatedTestsOnly({
     connect: async () => ({
       query: async (sql, params) => { await beforeSql(sql, params); const result = await database.query(sql, params); await afterSql(sql, params, result); return result; },
       release: onRelease,
@@ -213,7 +213,7 @@ test('PostgreSQL serializes deletion against an in-flight upload lock', { skip: 
   try {
     await uploader.query('BEGIN');
     await uploader.query('SELECT id FROM tenants WHERE id=$1 FOR SHARE', [TARGET]);
-    const service = createTenantErasureService({
+    const service = createUnsafeErasureServiceForIsolatedTestsOnly({
       connect: async () => ({ query: async (sql, params) => {
         const result = await worker.query(sql, params);
         if (sql === 'BEGIN') await worker.query("SET LOCAL lock_timeout = '300ms'");
