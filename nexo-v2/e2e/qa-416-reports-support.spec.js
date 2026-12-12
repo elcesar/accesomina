@@ -9,7 +9,7 @@ async function setup(page, { role = 'rrhh', bookStatus = 403, licensed = false, 
     const json = (body, status = 200) => route.fulfill({ json: body, status })
     if (path === '/api/auth/me') return json({ user: { id: 'qa-user', role, permissions: { modules: {} } }, tenant: { id: 'qa-tenant', name: 'Empresa QA' }, csrfToken: 'qa' })
     if (path === '/api/settings') return json({ settings: { branding: {}, modules: { libroObra: false } } })
-    if (path === '/api/subscription') return json(licensed ? { managed: true, canOperate: true, separateServices: { libroObra: { enabled: true, reference: 'Contrato QA' } } } : { managed: false, canOperate: true })
+    if (path === '/api/subscription') return json(licensed ? { managed: true, canOperate: true, separateServices: { libroObra: { enabled: true, hasContractReference: true } } } : { managed: false, canOperate: true })
     if (path === '/api/subscriptions/admin/access') return json({ capabilities: ['read'] })
     if (path === '/api/state') {
       if (stateFails) return json({ error: 'SERVER_ERROR' }, 500)
@@ -100,6 +100,15 @@ test('un rol con permiso individual no accede si falta referencia contractual', 
   await page.route('**/api/subscription', route => route.fulfill({ json: { managed: false, canOperate: true, separateServices: { libroObra: { enabled: true } } } }))
   await page.goto('/app/libro-obra')
   await expect(page.getByRole('heading', { name: 'Este servicio requiere contratación independiente' })).toBeVisible()
+})
+
+test('un rol autorizado accede usando el indicador sin recibir la referencia contractual', async ({ page }) => {
+  await setup(page, { role: 'rrhh', bookStatus: 200, licensed: true })
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { user: { id: 'qa-user', role: 'rrhh', permissions: { modules: { libroObra: true } } }, tenant: { id: 'qa-tenant', name: 'Empresa QA' } } }))
+  await page.route('**/api/settings', route => route.fulfill({ json: { settings: { branding: {}, modules: { libroObra: true } } } }))
+  await page.goto('/app/libro-obra')
+  await expect(page.getByRole('heading', { name: 'Libro de obra', level: 1 })).toBeVisible()
+  await expect(page.getByText('Este servicio requiere contratación independiente')).toHaveCount(0)
 })
 
 test('administrador puede asignar expresamente Libro de Obra a los tres perfiles', async ({ page }) => {

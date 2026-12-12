@@ -138,7 +138,13 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   assert.equal((await api(path,{method:'PATCH',body:{services:{libroObra:{enabled:true,reference:'Contrato QA'}},reason:'Licencia QA'}})).status,403);
   assert.equal((await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:true}},reason:'Licencia QA'}})).status,400);
   const enabled=await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:true,reference:'Contrato QA'}},reason:'Licencia QA'}});assert.equal(enabled.status,200);
-  const summary=await api('/subscription');assert.equal(summary.body.separateServices.libroObra.enabled,true);
+  for(const account of ['admin','reader']) {
+   const summary=await api('/subscription',{account});assert.equal(summary.body.separateServices.libroObra.enabled,true);
+   assert.equal(summary.body.separateServices.libroObra.hasContractReference,true);
+   assert.equal(JSON.stringify(summary.body).includes('Contrato QA'),false,'la referencia no se entrega al usuario de empresa');
+  }
+  const globalSummary=await api(`/subscriptions/admin/companies/${QA_IDS.tenant}`,{account:'global'});
+  assert.equal(globalSummary.body.separateServices.libroObra.reference,'Contrato QA','administración global puede gestionar la contratación');
   assert.equal((await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:false}},reason:'Fin de licencia QA'}})).status,200);
   assert.equal((await fixture.db.query("SELECT count(*)::int n FROM audit_log WHERE action='subscription.services.changed'")).rows[0].n,2);
  });
