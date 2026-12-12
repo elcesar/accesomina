@@ -22,7 +22,13 @@ test('HTTP reports the temporary hold and still rejects company roles', async ()
   const base = `http://127.0.0.1:${server.address().port}/api/tenants`;
   try {
     const call = async (path, method, role) => {
-      const response = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-qa-role': role }, body: '{}' });
+      // Neither query, header nor request body may supply the private test
+      // capability or turn the safety hold off.
+      const response = await fetch(`${base}${path}?unpause=true`, {
+        method,
+        headers: { 'content-type': 'application/json', 'x-qa-role': role, 'x-erasure-unpause': 'true' },
+        body: JSON.stringify({ unpause: true, testCapability: 'untrusted-override' }),
+      });
       return { status: response.status, body: await response.json() };
     };
     for (const [path, method] of [['/00000000-0000-4000-8000-000000000000/data', 'DELETE'], [`/erasure-cleanup/${'a'.repeat(64)}`, 'POST']]) {

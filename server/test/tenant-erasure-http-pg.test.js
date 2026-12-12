@@ -42,12 +42,13 @@ test('HTTP sessions enforce role and CSRF while the safety hold prevents all era
   app.use(authenticate, requireCsrf, requireMfa);
   app.use('/api/tenants', tenantsRouter); app.use(errorHandler);
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  const send = async (id, token, { confirmation = `ELIMINAR ${rut}`, useCsrf = true } = {}) => {
+  const send = async (id, token, { confirmation = `ELIMINAR ${rut}`, useCsrf = true, attemptUnpause = false } = {}) => {
     const headers = { 'content-type': 'application/json' };
     if (token) headers.cookie = `${cookieName()}=${token}`;
     if (useCsrf) headers['x-csrf-token'] = csrf;
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/tenants/${id}/data`, {
-      method: 'DELETE', headers, body: JSON.stringify({ reasonCode: 'cuenta_prueba', confirmation }),
+    if (attemptUnpause) headers['x-erasure-unpause'] = 'true';
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/tenants/${id}/data${attemptUnpause ? '?unpause=true' : ''}`, {
+      method: 'DELETE', headers, body: JSON.stringify({ reasonCode: 'cuenta_prueba', confirmation, ...(attemptUnpause ? { unpause: true, testCapability: 'untrusted-override' } : {}) }),
     });
     return { status: response.status, body: await response.json() };
   };
@@ -59,7 +60,7 @@ test('HTTP sessions enforce role and CSRF while the safety hold prevents all era
     assert.equal((await send(target, globalToken, { confirmation: 'ELIMINAR OTRA' })).status, 423);
     assert.equal((await send(other, globalToken)).status, 423);
     assert.equal((await pool.query('SELECT count(*)::int n FROM tenants WHERE id=$1', [target])).rows[0].n, 1);
-    const result = await send(target, globalToken);
+    const result = await send(target, globalToken, { attemptUnpause: true });
     assert.equal(result.status, 423, JSON.stringify(result));
     assert.equal(result.body.error, 'TENANT_ERASURE_SAFETY_HOLD');
     assert.equal((await pool.query('SELECT count(*)::int n FROM tenants WHERE id=$1', [target])).rows[0].n, 1);

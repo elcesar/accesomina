@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
-import { createTenantErasureService, createUnsafeErasureServiceForIsolatedTestsOnly } from '../tenant-erasure-service.js';
+import { createTenantErasureService, createUnsafeErasureServiceForIsolatedTestsOnly, tenantErasureService } from '../tenant-erasure-service.js';
 
 // Both tenants, all documents, the database and object storage are synthetic.
 const TARGET = '11111111-1111-4111-8111-111111111111';
@@ -105,13 +105,24 @@ test('la consulta administrativa de pendientes permanece disponible durante la p
 
 test('la herramienta de pruebas históricas no funciona fuera del entorno de test ni sin dependencias explícitas', async () => {
   const previous = process.env.NODE_ENV;
+  const previousRunner = process.env.NODE_TEST_CONTEXT;
   try {
     process.env.NODE_ENV = 'production';
     assert.throws(() => createUnsafeErasureServiceForIsolatedTestsOnly({ connect: async () => {}, runQuery: async () => {}, eraseFiles: async () => {} }), /isolated test dependencies/);
-  } finally { process.env.NODE_ENV = previous; }
+    process.env.NODE_ENV = 'test';
+    delete process.env.NODE_TEST_CONTEXT;
+    assert.throws(() => createUnsafeErasureServiceForIsolatedTestsOnly({ connect: async () => {}, runQuery: async () => {}, eraseFiles: async () => {} }), /isolated test dependencies/);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
+    if (previousRunner === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = previousRunner;
+  }
   assert.throws(() => createUnsafeErasureServiceForIsolatedTestsOnly({}), /isolated test dependencies/);
   const service = createTenantErasureService({}, 'untrusted-override');
   await assert.rejects(() => service.cleanup('a'.repeat(64)), { code: 'TENANT_ERASURE_SAFETY_HOLD', status: 423 });
+  // The route singleton is still paused even when both test environment
+  // variables are present; test-only access is never inferred from them.
+  await assert.rejects(() => tenantErasureService.cleanup('a'.repeat(64)), { code: 'TENANT_ERASURE_SAFETY_HOLD', status: 423 });
+  await assert.rejects(() => tenantErasureService.erase({ tenantId: TARGET }), { code: 'TENANT_ERASURE_SAFETY_HOLD', status: 423 });
 });
 
 test.todo('permitir una eliminación completa y verificable una vez que existan titularidad, reconciliación y recuperación seguras');
