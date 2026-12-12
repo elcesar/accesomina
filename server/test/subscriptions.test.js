@@ -340,4 +340,25 @@ test('historic CLP package snapshot survives newer UF offers and package retirem
  const cat=await getSubscriptionCatalog(db);assert.equal(cat.packages.length,5);assert.equal(cat.packages.some(p=>p.code==='EXTRA_500'),false);
  const recommendation=recommendSubscription(cat,{workers:1300,existingPackages:after.packages});assert.equal(recommendation.requiresQuote,true);assert.equal(recommendation.reason,'EXISTING_PACKAGE_NOT_OFFERED');
  await assert.rejects(()=>request({type:'RENEWAL',planCode:'PUERTO_OCTAY',packages:[]}),{code:'SUBSCRIPTION_RENEWAL_PACKAGE_CHANGE'});
+ // An explicit replacement is a new reviewed proposal, not a mutation of
+ // the existing CLP contract or an automatic conversion of its old package.
+ const change=await request({type:'PACKAGES',planCode:'PUERTO_OCTAY',packages:[{code:'EXTRA_400',quantity:1}]});
+ assert.equal(change.proposal.pricingBasis,'UF');assert.equal(change.proposal.totalCapacity,1120);
+ assert.deepEqual(change.proposal.packages.map(p=>p.code),['EXTRA_400']);
+ let unchanged=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));
+ assert.equal(unchanged.contract.id,oldId);assert.equal(JSON.stringify(unchanged.contract.snapshot),oldSnapshot);
+ assert.equal(JSON.stringify(unchanged.packages[0]),oldPackage);
+ await transition(change.id,{action:'review'});
+ await assert.rejects(()=>tx(c=>transitionSubscriptionRequest(c,{tenantId:TENANT,requestId:change.id,userId:ADMIN,input:{action:'approve',reason:'QA propia no válida'},now:NOW})),{code:'SUBSCRIPTION_SELF_APPROVAL_DENIED'});
+ await transition(change.id,{action:'approve'});
+ const docs=await documents();docs.quote.netAmount=12345;const due=new Date(after.contract.endsAt);
+ await transition(change.id,{action:'schedule',effectiveAt:due.toISOString(),documents:docs});
+ unchanged=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));assert.equal(unchanged.contract.id,oldId);
+ await assert.rejects(()=>transition(change.id,{action:'execute'}),{code:'SUBSCRIPTION_NOT_DUE'});
+ await transition(change.id,{action:'execute'},due);
+ const replaced=await tx(c=>getSubscriptionSummary(c,TENANT,{now:due}));
+ assert.notEqual(replaced.contract.id,oldId);assert.deepEqual(replaced.packages.map(p=>p.code),['EXTRA_400']);
+ assert.equal(replaced.contract.monthlyNetPrice,12345);assert.equal(replaced.contract.pricingBasis,'UF');
+ const historical=(await db.query('SELECT snapshot FROM subscription_contracts WHERE id=$1',[oldId])).rows[0];
+ assert.equal(JSON.stringify(historical.snapshot),oldSnapshot);
 });

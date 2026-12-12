@@ -205,15 +205,50 @@ test('plan pagado suspendido no se confunde con fin de gratuidad', async ({ page
   await expect(page.getByRole('heading', { name: 'Tu período gratuito de Nexo Klar ha finalizado' })).toHaveCount(0)
 })
 
-test('paquete histórico retirado no desaparece silenciosamente de una solicitud', async ({ page }) => {
-  const summary = fixtureSummary({ code: 'PUERTO_OCTAY' })
-  summary.packages = [{ code: 'EXTRA_500', quantity: 1, workersQuantity: 500 }]
+test('paquete histórico requiere consentimiento para solicitar reemplazo sin alterar el contrato', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'PUERTO_OCTAY', used: 800 })
+  summary.packages = [{ code: 'EXTRA_500', name: 'Bolsa histórica QA', quantity: 1, workersQuantity: 500 }]
+  summary.capacity = { base: 720, additional: 500, total: 1220, used: 800, available: 420, overCapacity: 0 }
   const state = await fixture(page, { role: 'client_admin', summary })
   state.catalog.packages = state.catalog.packages.filter(item => item.code !== 'EXTRA_500')
   await page.goto('/app/mi-plan')
-  await expect(page.getByText(/tu contrato tiene paquetes que ya no están disponibles/i)).toBeVisible()
+  await expect(page.getByText(/tu contrato incluye paquetes que ya no se ofrecen/i)).toBeVisible()
+  await page.getByLabel('Cantidad de 100 trabajadores adicionales').selectOption('1')
+  await page.locator('#subscription-request-reason').fill('Solicito reemplazar la bolsa histórica.')
   await expect(page.getByRole('button', { name: 'Enviar solicitud', exact: true })).toBeDisabled()
-  expect(state.calls.filter(item => item.path === '/api/subscription/requests' && item.method === 'POST')).toHaveLength(0)
+  await page.getByLabel('Confirmo que esta solicitud propone reemplazar los paquetes que ya no se ofrecen.').check()
+  await page.getByRole('button', { name: 'Enviar solicitud', exact: true }).click()
+  await expect(page.getByText(/solicitud registrada/i)).toBeVisible()
+  const request = state.calls.find(item => item.path === '/api/subscription/requests' && item.method === 'POST').payload
+  expect(request.type).toBe('PACKAGES')
+  expect(request.packages).toEqual([{ code: 'EXTRA_100', quantity: 1, versionId: 'EXTRA_100-v1' }])
+  expect(state.summary.packages).toMatchObject([{ code: 'EXTRA_500', quantity: 1 }])
+  expect(state.summary.contract.id).toBe('contract-qa')
+  await page.getByLabel('Tipo de solicitud').selectOption('RENEWAL')
+  await expect(page.getByText(/para renovar, primero solicita su reemplazo/i)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Enviar solicitud', exact: true })).toBeDisabled()
+})
+
+test('administración solicita reemplazo de paquete histórico sólo con confirmación explícita', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'PUERTO_OCTAY', used: 800 })
+  summary.packages = [{ code: 'EXTRA_500', name: 'Bolsa histórica QA', quantity: 1, workersQuantity: 500 }]
+  summary.capacity = { base: 720, additional: 500, total: 1220, used: 800, available: 420, overCapacity: 0 }
+  const state = await fixture(page, { role: 'domian_admin', summary })
+  state.catalog.packages = state.catalog.packages.filter(item => item.code !== 'EXTRA_500')
+  await page.goto('/app/administracion-planes?empresa=company-qa')
+  await page.getByText('Crear solicitud de contratación o cambio', { exact: true }).click()
+  await page.getByLabel('Tipo de solicitud').selectOption('PACKAGES')
+  await page.getByLabel('Cantidad de 100 trabajadores adicionales').selectOption('1')
+  await page.locator('form.nk-subscription-editor').filter({ has: page.getByLabel('Tipo de solicitud') }).getByLabel('Motivo', { exact: false }).fill('Propuesta QA de reemplazo explícito.')
+  await expect(page.getByRole('button', { name: 'Crear solicitud para revisión' })).toBeDisabled()
+  await page.getByLabel('Confirmo que esta solicitud propone reemplazar los paquetes que ya no se ofrecen.').check()
+  await page.getByRole('button', { name: 'Crear solicitud para revisión' }).click()
+  await expect.poll(() => state.calls.filter(item => item.path === '/api/subscriptions/admin/companies/company-qa/requests' && item.method === 'POST').length).toBe(1)
+  const calls = state.calls.filter(item => item.path === '/api/subscriptions/admin/companies/company-qa/requests' && item.method === 'POST')
+  expect(calls[0].payload.type).toBe('PACKAGES')
+  expect(calls[0].payload.packages).toEqual([{ code: 'EXTRA_100', quantity: 1, versionId: 'EXTRA_100-v1' }])
+  expect(state.summary.packages).toMatchObject([{ code: 'EXTRA_500', quantity: 1 }])
+  expect(state.summary.contract.id).toBe('contract-qa')
 })
 
 test('publicación de catálogo UF completo y bloqueo de catálogo incompleto', async ({ page }) => {
