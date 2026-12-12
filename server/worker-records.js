@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import {sanitizeJson,validateTenantState} from './validation.js'
 import {normalizeRut} from './security.js'
 import {isCanonicalWorkerRegimen} from '../shared/worker-catalogs.js'
+import {isPermittedWorkerRating} from '../shared/worker-performance-rating.js'
 export const WORKER_PROFILE_FIELDS=['nombre','rut','nacimiento','tel','email','region','ciudad','cargo','rol','especialidad','afp','salud','epp','mineras','calificacion','regimen']
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value
 export const recordRevision=record=>crypto.createHash('sha256').update(JSON.stringify(canonical(Object.fromEntries(['id',...WORKER_PROFILE_FIELDS].filter(key=>Object.hasOwn(record,key)).map(key=>[key,record[key]]))))).digest('hex')
@@ -20,7 +21,7 @@ export function patchWorkerProfile(workers,id,patch,revision,stateContext={}){
   const previousIds=new Set((Array.isArray(current.mineras)?current.mineras:[]).map(String))
   if(patch.mineras.some(value=>!validIds.has(String(value))&&!previousIds.has(String(value))))conflict('La persona referencia un cliente inexistente.','INVALID_REFERENCE',409,'mineras')
  }
- if(Object.hasOwn(patch,'calificacion')&&!['','insuficiente','en_desarrollo','suficiente','bueno','destacado'].includes(patch.calificacion)&&patch.calificacion!==current.calificacion)conflict('Selecciona una evaluación válida.','INVALID_WORKER_RATING',400,'calificacion')
+ if(Object.hasOwn(patch,'calificacion')&&!isPermittedWorkerRating(patch.calificacion,current.calificacion))conflict('Selecciona una evaluación válida.','INVALID_WORKER_RATING',400,'calificacion')
  if(Object.hasOwn(patch,'regimen')&&!isCanonicalWorkerRegimen(patch.regimen)&&patch.regimen!==current.regimen)conflict('Selecciona una jornada válida.','INVALID_WORKER_REGIMEN',400,'regimen')
  const next={...current,...sanitizeJson({trabajadores:[patch]}).trabajadores[0]}
  // Documents and operational assignments have separate endpoints and are immutable here.

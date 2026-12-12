@@ -25,9 +25,9 @@ test('operational fields, documents and identifiers cannot be altered through pr
 })
 
 test('profile saves and clears client links, evaluation and working schedule without losing evidence',()=>{
- const clients=[{id:'qa-client'}], patch={mineras:['qa-client'],calificacion:'bueno',regimen:'7x7'}
+ const clients=[{id:'qa-client'}], patch={mineras:['qa-client'],calificacion:'cumple',regimen:'7x7'}
  const result=patchWorkerProfile([first],first.id,patch,recordRevision(first),{clients})
- assert.deepEqual(result.record.mineras,['qa-client']);assert.equal(result.record.calificacion,'bueno');assert.equal(result.record.regimen,'7x7')
+ assert.deepEqual(result.record.mineras,['qa-client']);assert.equal(result.record.calificacion,'cumple');assert.equal(result.record.regimen,'7x7')
  assert.deepEqual(result.record.workerItems,first.workerItems)
  const cleared=patchWorkerProfile(result.records,first.id,{mineras:[],calificacion:'',regimen:'5x2'},result.revision,{clients})
  assert.deepEqual(cleared.record.mineras,[]);assert.equal(cleared.record.calificacion,'');assert.equal(cleared.record.regimen,'5x2')
@@ -40,7 +40,7 @@ test('client links require same-tenant clients and reject invalid selections',()
 
 test('concurrent client or schedule changes invalidate the worker revision',()=>{
  const start={...first,mineras:['qa-client'],regimen:'5x2'}, revision=recordRevision(start)
- for(const newer of [{...start,mineras:[]},{...start,regimen:'7x7'},{...start,calificacion:'bueno'}])assert.throws(()=>patchWorkerProfile([newer],first.id,{nombre:'Cambios obsoletos'},revision),e=>e.code==='RECORD_VERSION_CONFLICT')
+ for(const newer of [{...start,mineras:[]},{...start,regimen:'7x7'},{...start,calificacion:'cumple'}])assert.throws(()=>patchWorkerProfile([newer],first.id,{nombre:'Cambios obsoletos'},revision),e=>e.code==='RECORD_VERSION_CONFLICT')
 })
 
 test('legacy client references can be preserved or removed but not newly introduced',()=>{
@@ -69,4 +69,26 @@ test('independent evidence changes are preserved without a false profile conflic
  const result=patchWorkerProfile([current],first.id,{nombre:'Perfil QA actualizado'},revision)
  assert.equal(result.record.workerItems.length,2)
  assert.notEqual(result.revision,revision)
+})
+
+test('MESA-03 accepts exactly the five graded values and the unevaluated state',()=>{
+ for(const rating of ['', 'insuficiente','suficiente','cumple','destacado','excepcional']){
+  const result=patchWorkerProfile([first],first.id,{calificacion:rating},recordRevision(first))
+  assert.equal(result.record.calificacion,rating)
+ }
+})
+test('MESA-03 rejects prior labels, numeric scales and customer-defined values',()=>{
+ for(const rating of ['en_desarrollo','bueno',7,'7','10',1,'excelente','Excepcional',null]){
+  assert.throws(()=>patchWorkerProfile([first],first.id,{calificacion:rating},recordRevision(first)),e=>e.code==='INVALID_WORKER_RATING'&&e.field==='calificacion')
+ }
+})
+test('MESA-03 preserves historical ratings unchanged on unrelated edits but rejects a new legacy value',()=>{
+ const historical={...first,calificacion:7}
+ const result=patchWorkerProfile([historical],historical.id,{nombre:'Persona histórica'},recordRevision(historical))
+ assert.equal(result.record.calificacion,7)
+ const preserved=patchWorkerProfile([historical],historical.id,{calificacion:7},recordRevision(historical))
+ assert.equal(preserved.record.calificacion,7)
+ assert.throws(()=>patchWorkerProfile([historical],historical.id,{calificacion:8},recordRevision(historical)),e=>e.code==='INVALID_WORKER_RATING')
+ const converted=patchWorkerProfile([historical],historical.id,{calificacion:'cumple'},recordRevision(historical))
+ assert.equal(converted.record.calificacion,'cumple')
 })

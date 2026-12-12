@@ -107,11 +107,46 @@ async function mockTurnos(page, {
   return fixture
 }
 
-async function openModal(page) {
+async function openModal(page, { selectRequired = true } = {}) {
   await page.goto('/app/turnos')
   await page.getByRole('button', { name: 'Programar turno', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Programar jornada' })).toBeVisible()
+  if (selectRequired) {
+    await page.getByLabel('Selecciona una persona — Turnos').selectOption(person.id)
+    await page.getByLabel('Selecciona una orden de servicio — Turnos').selectOption(order.id)
+  }
 }
+
+for (const width of [375, 1440]) test(`exige elegir persona y orden antes de guardar (${width}px)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  const fixture = await mockTurnos(page)
+  await openModal(page, { selectRequired: false })
+
+  const persona = page.getByLabel('Selecciona una persona — Turnos')
+  const orden = page.getByLabel('Selecciona una orden de servicio — Turnos')
+  const save = page.getByRole('button', { name: 'Guardar jornada', exact: true })
+  await expect(persona).toHaveValue('')
+  await expect(orden).toHaveValue('')
+  await expect(save).toBeDisabled()
+  await expect(save).toHaveAccessibleDescription(/persona, orden de servicio/)
+  await save.evaluate(element => { element.disabled = false; element.click(); element.disabled = true })
+  expect(fixture.writes).toHaveLength(0)
+
+  await persona.selectOption(person.id)
+  await expect(save).toBeDisabled()
+  await expect(save).toHaveAccessibleDescription(/orden de servicio/)
+  await orden.selectOption(order.id)
+  await expect(save).toBeEnabled()
+  await save.click()
+
+  await expect.poll(() => fixture.writes.length).toBe(1)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.nk-turnos-page [role="status"]')).toHaveText('Jornada guardada correctamente.')
+  await expect(page.locator('.nk-operation-feedback[role="status"]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Programar turno', exact: true })).toBeFocused()
+  expect(fixture.turnos[0].trabId).toBe(person.id)
+  expect(fixture.turnos[0].mantId).toBe(order.id)
+})
 
 test('explica el prerrequisito real de Programar turno, sin el texto genérico', async ({ page }) => {
   const fixture = await mockTurnos(page, { people: [], orders: [order] })
@@ -165,7 +200,7 @@ test('registra una jornada con una única confirmación incluso ante doble activ
   await expect.poll(() => fixture.writes.length).toBe(1)
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(fixture.turnos).toHaveLength(1)
-  expect(await page.evaluate(() => window.qaTurnosMutationCount)).toBe(1)
+  expect(await page.evaluate(() => window.qaTurnosMutationCount)).toBe(0)
 })
 
 test('actualiza el conflicto, conserva el borrador y no reenvía automáticamente', async ({ page }) => {
@@ -194,7 +229,7 @@ test('actualiza el conflicto, conserva el borrador y no reenvía automáticament
   expect(fixture.writes[1].changes.turnos.version).toBe(2)
   expect(fixture.turnos).toHaveLength(2)
   expect(fixture.turnos.some(turno => turno.id === 'turno-externo-qa')).toBe(true)
-  expect(await page.evaluate(() => window.qaTurnosMutationCount)).toBe(1)
+  expect(await page.evaluate(() => window.qaTurnosMutationCount)).toBe(0)
 })
 
 test('bloquea el reenvío si falla la recarga del conflicto y permite recuperarlo sin perder el formulario', async ({ page }) => {

@@ -7,7 +7,7 @@ import { loginSchema, registerSchema } from '../validation.js';
 import { clientIp, decryptJson, encryptJson, generateRecoveryCodes, generateTotpSecret, hashPassword, hashRecoveryCode, isValidRut, normalizeEmail, normalizeRut, randomToken, sha256, timingSafeEqualString, validatePassword, verifyPassword, verifyTotp } from '../security.js';
 import { appendAudit } from '../audit.js';
 import { authenticate, clearSessionCookie, requireCsrf, setSessionCookie } from '../middleware.js';
-import { PASSWORD_RESET_GENERIC_MESSAGE, createPasswordReset, deliverPasswordReset, deliverPasswordResetConfirmation, logPasswordResetOperationalEvent, recordPasswordResetDelivery, validatePasswordResetRequest } from '../password-reset.js';
+import { PASSWORD_RESET_GENERIC_MESSAGE, createPasswordReset, deliverPasswordReset, deliverPasswordResetConfirmation, logPasswordResetOperationalEvent, recordPasswordResetDelivery, validatePasswordResetRequest, verifyPasswordResetToken } from '../password-reset.js';
 import { completeUserInvitation } from '../user-invitations.js';
 
 export const authRouter = Router();
@@ -148,6 +148,19 @@ authRouter.post('/forgot-password', passwordResetLimiter, async (req, res) => {
 
   if (config.env !== 'production' && !delivery.delivered) return reply({ previewUrl: request.url });
   return reply();
+});
+
+// Preflight never consumes the token or discloses the associated account.
+authRouter.post('/reset-password/verify', passwordResetLimiter, async (req, res) => {
+  const valid = await verifyPasswordResetToken({
+    tenantId: req.body?.tenant,
+    token: req.body?.token,
+  });
+  if (!valid) return res.status(400).json({
+    error: 'RESET_TOKEN_INVALID',
+    message: 'Este enlace ya se usó o venció. Solicita uno nuevo.',
+  });
+  res.json({ valid: true });
 });
 
 authRouter.post('/reset-password', passwordResetLimiter, async (req, res) => {
