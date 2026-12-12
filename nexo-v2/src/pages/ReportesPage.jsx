@@ -124,6 +124,7 @@ export default function ReportesPage() {
   const selected = CATEGORIES.find(item => item.id === categoryId) || CATEGORIES[0]
   const collections = useMemo(() => selected.modules.map(key => [key, MODULES[key].get(state)]), [selected, state])
   const total = collections.reduce((sum, [, items]) => sum + items.length, 0)
+  const partialCategory = selected.modules.includes('libroObra') && bookStatus !== 'available'
 
   return (
     <section className="nk-module-page nk-reports-page">
@@ -134,30 +135,30 @@ export default function ReportesPage() {
         </div>
         <div className="nk-module-actions">
           <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={16} /> Actualizar</ActionButton>
-          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-primary" onClick={() => downloadCsv(selected, collections)} disabled={loading || total === 0}><IconDownload size={16} /> Descargar categoría</ActionButton>
+          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-primary" onClick={() => downloadCsv(selected, collections)} disabled={loading || total === 0}><IconDownload size={16} /> {partialCategory ? 'Descargar categoría parcial' : 'Descargar categoría'}</ActionButton>
         </div>
       </header>
 
       {notice && <p className="nk-form-message" role="alert">{notice}</p>}
-      {!notice && bookStatus === 'denied' && <p role="status">Libro de Obra no está disponible con los permisos o la contratación actuales. Los demás reportes siguen disponibles.</p>}
-      {!notice && bookStatus === 'error' && <p role="alert">No fue posible cargar Libro de Obra. Los demás reportes siguen disponibles; usa Actualizar para reintentar.</p>}
+      {!notice && bookStatus === 'denied' && <p role="status">Libro de Obra no está disponible con los permisos o la contratación actuales. Los demás reportes siguen disponibles; la categoría comercial y su descarga excluyen Libro de Obra.</p>}
+      {!notice && bookStatus === 'error' && <p role="alert">No fue posible cargar Libro de Obra. Los demás reportes siguen disponibles; la categoría comercial y su descarga excluyen Libro de Obra. Usa Actualizar para reintentar.</p>}
 
       <div className="nk-report-summary">
         <article className="nk-dashboard-metric"><IconCategory size={22} /><div><b>{CATEGORIES.length}</b><span>Categorías</span></div></article>
         <article className="nk-dashboard-metric teal"><IconChartBar size={22} /><div><b>{selected.name}</b><span>Categoría activa</span></div></article>
         <article className="nk-dashboard-metric amber"><IconStack2 size={22} /><div><b>{selected.modules.length}</b><span>Módulos incluidos</span></div></article>
-        <article className="nk-dashboard-metric"><IconFiles size={22} /><div><b>{loading ? '—' : total}</b><span>Registros disponibles</span></div></article>
+        <article className="nk-dashboard-metric"><IconFiles size={22} /><div><b>{loading ? '—' : total}</b><span>{partialCategory ? 'Registros disponibles (parcial)' : 'Registros disponibles'}</span></div></article>
       </div>
 
       <div className="nk-report-categories" role="tablist" aria-label="Categorías de reportes">
         {CATEGORIES.map(item => {
           const count = item.modules.reduce((sum, key) => sum + MODULES[key].get(state).length, 0)
-          return <button type="button" role="tab" aria-selected={item.id === categoryId} className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => setCategoryId(item.id)}><b>{item.name}</b><span>{loading ? '…' : count}</span></button>
+          return <button type="button" role="tab" aria-selected={item.id === categoryId} className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => setCategoryId(item.id)}><b>{item.name}</b><span>{loading ? '…' : `${count}${item.modules.includes('libroObra') && bookStatus !== 'available' ? ' (parcial)' : ''}`}</span></button>
         })}
       </div>
 
       <section className="nk-report-workspace">
-        <header><div><h2>{selected.name}</h2><p>{selected.description}</p></div><span className="nk-report-total">{loading ? 'Cargando…' : `${total} registros`}</span></header>
+        <header><div><h2>{selected.name}</h2><p>{selected.description}</p></div><span className="nk-report-total">{loading ? 'Cargando…' : `${total} registros${partialCategory ? ' (parcial)' : ''}`}</span></header>
         {loading ? <p className="nk-report-loading">Cargando datos…</p> : (
           <div className="nk-report-grid">
             {collections.map(([key, items]) => (

@@ -26,8 +26,8 @@ test('Libro de Obra: active sessions enforce company and individual permissions 
   const dbName = (await pool.query('SELECT current_database() AS name')).rows[0].name;
   assert.equal(dbName, 'subscription_qa');
   for (const id of [companyA, companyB]) {
-    await pool.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,subscription_managed)
-      VALUES($1,$2,'Empresa ficticia QA',$3,'qa@example.test','active',false)`, [id, `qa-${id}`, `qa-${id}`]);
+    await pool.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,subscription_managed,subscription_services)
+      VALUES($1,$2,'Empresa ficticia QA',$3,'qa@example.test','active',false,$4::jsonb)`, [id, `qa-${id}`, `qa-${id}`, JSON.stringify({ libroObra: { enabled: true } })]);
   }
   await pool.query(`INSERT INTO tenant_settings(tenant_id,modules) VALUES($1,$3::jsonb),($2,$4::jsonb)
     ON CONFLICT(tenant_id) DO UPDATE SET modules=EXCLUDED.modules`,
@@ -87,6 +87,9 @@ test('Libro de Obra: active sessions enforce company and individual permissions 
       await pool.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1', [users[name], JSON.stringify({ modules: { libroObra: true } })]);
       assert.equal((await send(name)).status, 200, `${name} recupera acceso sólo al concederlo`);
     }
+    await pool.query("UPDATE tenants SET subscription_services='{}'::jsonb WHERE id=$1", [companyA]);
+    for (const name of ['hrA', 'safetyA', 'accreditationA']) assert.equal((await send(name)).status, 403, `${name} requiere contratación incluso en empresa legacy`);
+    assert.equal((await send('adminB')).status, 200, 'la baja de una licencia no afecta otra empresa');
     await pool.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1', [users.readerA, JSON.stringify({ modules: { libroObra: false } })]);
     const deniedPerson = await send('readerA');
     assert.equal(deniedPerson.status, 403, 'la restricción individual se aplica sin nueva sesión');

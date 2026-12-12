@@ -116,6 +116,7 @@ test('Libro de Obra aplica el límite de empresa, rol y persona para empresas le
   const auth = (overrides = {}) => ({
     tenantId: 'empresa-qa', userId: 'usuario-qa', role: 'client_admin',
     subscriptionManaged: false, tenantModules: { libroObra: true },
+    subscriptionServices: { libroObra: { enabled: true } },
     permissions: { modules: { libroObra: true } }, ...overrides,
   })
   const request = async (current, path = '/entries', options = {}) => {
@@ -157,6 +158,7 @@ test('Libro de Obra aplica el límite de empresa, rol y persona para empresas le
     await denied({ auth: auth({ role, permissions: { modules: {} } }) })
     await denied({ auth: auth({ role, permissions: { modules: { libroObra: false } } }) })
     await denied({ auth: auth({ role, tenantModules: { libroObra: false } }) })
+    await denied({ auth: auth({ role, subscriptionServices: {} }) })
     assert.equal((await request({ auth: auth({ role }) })).status, 200, `${role} con acceso explícito`)
     assert.equal((await request({ auth: auth({ role, subscriptionManaged: true }), summary: { canOperate: true, separateServices: {} } })).body.error, 'SUBSCRIPTION_SERVICE_REQUIRED')
   }

@@ -14,6 +14,7 @@ import { moduleForPath } from '../../services/module-access.js'
 import { useAuth } from '../../services/auth.jsx'
 import { SubscriptionProvider, useSubscription } from '../../services/subscription.jsx'
 import { FreePlanNotice } from '../ui/SubscriptionComponents.jsx'
+import { requiresExplicitModuleGrant } from '../../../../shared/role-access.js'
 import '../../styles/layout/app-layout.css'
 
 function ModuleOutlet() {
@@ -38,7 +39,7 @@ function ModuleOutlet() {
   const separateCode = pathname.startsWith('/app/libro-obra') ? 'libroObra' : pathname.startsWith('/app/oportunidades') ? 'oportunidades' : null
   const separateService = separateCode && summary?.separateServices?.[separateCode]
   const separateAllowed = separateService?.enabled && (!separateService.endsAt || Date.parse(separateService.endsAt) > Date.now())
-  if (summary?.managed && separateCode && !separateAllowed) {
+  if ((summary?.managed || requiresExplicitModuleGrant(session?.user?.role, moduleKey)) && separateCode && !separateAllowed) {
     return <ErrorPage as="section" title="Este servicio requiere contratación independiente" description="Libro de Obra y Gestor de Oportunidades tienen condiciones propias. Consulta a tu administrador para habilitar el servicio." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app/mi-plan">Ver mi plan</Link>} />
   }
   if (summary?.managed && summary.canOperate === false && pathname !== '/app/mi-plan' && !pathname.startsWith('/app/administracion-') && !separateAllowed && !retainedRead) {
