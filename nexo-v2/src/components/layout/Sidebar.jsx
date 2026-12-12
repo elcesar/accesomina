@@ -268,7 +268,7 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
           const items = group.items.filter(item => {
             if (item.to === '/app/mi-plan') return true
             if ((summary?.managed || requiresExplicitModuleGrant(session?.user?.role, moduleForPath(item.to))) && ['/app/libro-obra', '/app/oportunidades'].includes(item.to)) {
-              const service = summary.separateServices?.[item.to === '/app/libro-obra' ? 'libroObra' : 'oportunidades']
+              const service = summary?.separateServices?.[item.to === '/app/libro-obra' ? 'libroObra' : 'oportunidades']
               if (!service?.enabled || (service.endsAt && Date.parse(service.endsAt) <= Date.now())) return false
             }
             return isEnabled(moduleForPath(item.to))

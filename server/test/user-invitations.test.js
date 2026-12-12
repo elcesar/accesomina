@@ -108,6 +108,10 @@ test('work-book access for operational roles must be granted explicitly, includi
   await db.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1',[legacy.body.user.id,JSON.stringify({modules:{trabajadores:true}})]);
   const changed = await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{role:'rrhh'}});
   assert.equal(changed.body.permissions.modules.libroObra,false,'un campo legado ausente no se convierte en permiso explícito');
+  await db.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1',[legacy.body.user.id,JSON.stringify({modules:{trabajadores:true}})]);
+  const changedBack = await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{role:'consulta'}});
+  assert.equal(changedBack.body.permissions.modules.libroObra,false,'cambiar desde un rol sin permiso explícito no debe concederlo a Consulta');
+  await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{role:'rrhh'}});
   const granted = await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{permissions:selectedModules({trabajadores:true,libroObra:true})}});
   assert.equal(granted.body.permissions.modules.libroObra,true);
   await db.query("UPDATE tenant_settings SET modules=$2::jsonb WHERE tenant_id=$1",[TENANT,JSON.stringify({libroObra:false})]);
