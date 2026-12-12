@@ -7,7 +7,7 @@ const CLOSED_PROJECT_STATES = new Set([
 ])
 
 const OPERATIONAL_PROJECT_STATES = new Set([
-  'activa', 'activo', 'en_curso', 'en curso', 'confirmada', 'confirmado',
+  'activa', 'activo', 'pendiente', 'en_curso', 'en curso', 'confirmada', 'confirmado',
 ])
 
 const SCHEDULED_PROJECT_STATES = new Set(['programada', 'programado'])
