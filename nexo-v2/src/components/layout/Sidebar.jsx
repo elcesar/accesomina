@@ -133,7 +133,7 @@ const NEXO_ADMIN_NAV = {
   label: 'Administración Nexo Klar',
   items: [
     { to: '/app/administracion-clientes', label: 'Administración de clientes', icon: IconBuildingCommunity },
-    { to: '/app/administracion-planes', label: 'Planes y suscripciones', icon: IconPackage },
+    { to: '/app/administracion-planes', label: 'Planes y suscripciones', icon: IconPackage, badge: true },
   ],
 }
 
@@ -162,8 +162,9 @@ export function portalTitleForPath(pathname) {
 function NavItem({ to, icon: Icon, label, badge, exact, badgeCount }) {
   return (
     <NavLink
-      to={to}
+      to={to === '/app/administracion-planes' && badgeCount > 0 ? `${to}?vista=solicitudes` : to}
       end={exact}
+      aria-label={to === '/app/administracion-planes' && badgeCount > 0 ? `${label}, ${badgeCount} ${badgeCount === 1 ? 'solicitud nueva' : 'solicitudes nuevas'}` : undefined}
       className={({ isActive }) => `nk-side-link ${isActive ? 'active' : ''}`}
     >
       <Icon size={15} strokeWidth={1.7} />
@@ -197,6 +198,7 @@ function NavGroup({ group, badges, defaultOpen = true, pathname }) {
         aria-expanded={open}
       >
         <span>{group.label}</span>
+        {group.key === 'administracion-nexo-klar' && badges['/app/administracion-planes'] > 0 && <span className="nk-side-badge" aria-label={`${badges['/app/administracion-planes']} solicitudes nuevas de planes`}>{badges['/app/administracion-planes']}</span>}
         <IconChevronDown size={12} strokeWidth={2} />
       </button>
 
@@ -219,7 +221,7 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
   const { pathname } = useLocation()
   const navRef = useRef(null)
   const { session } = useAuth()
-  const { summary, administration } = useSubscription()
+  const { summary, administration, newRequestCount } = useSubscription()
   const { loading, isEnabled } = useModuleAccess()
   const isNexoAdmin = session?.user?.role === 'domian_admin'
 
@@ -251,6 +253,7 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
     '/app/libro-obra': session?.state?.workBookCount || 0,
     '/app/contratos': session?.state?.pendingSignatures || 0,
     '/app/epp': session?.state?.eppPending || 0,
+    '/app/administracion-planes': newRequestCount || 0,
   }
 
   return (

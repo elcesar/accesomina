@@ -122,6 +122,14 @@ subscriptionRouter.get('/subscription/notifications',ownAdmin,wrap(async(req,res
 }));
 
 subscriptionRouter.use('/subscriptions/admin',requireSubscriptionAdmin,requireSubscriptionCapability('read'));
+// Only global decision makers can see the cross-company count. It is counted in
+// the database, independently of the paginated inbox, and contains no tenant data.
+subscriptionRouter.get('/subscriptions/admin/new-request-count',requireSubscriptionCapability('requests.review'),wrap(async(req,res)=>{
+ const count=await withSubscriptionAdmin(async client=>(await client.query(`SELECT
+  (SELECT count(*)::int FROM subscription_requests WHERE status='REQUESTED') +
+  (SELECT count(*)::int FROM subscription_commercial_requests WHERE status='NEW') AS count`)).rows[0].count);
+ res.set('Cache-Control','private, no-store');res.json({count});
+}));
 subscriptionRouter.get('/subscriptions/admin/catalog',wrap(async(req,res)=>res.json(await getSubscriptionCatalog(undefined,{admin:true}))));
 subscriptionRouter.post('/subscriptions/admin/catalog',requireSubscriptionCapability('catalog.manage'),wrap(async(req,res)=>{
  const common={code:z.string().max(40),versionId:id.optional(),action:z.enum(['draft','publish']),name:z.string().trim().min(1).max(100).optional(),monthlyPrice:z.number().int().min(0).max(1000000000).optional(),taxRate:z.number().min(0).max(1).optional(),active:z.boolean().optional(),displayOrder:z.number().int().min(0).max(10000).optional(),priceVisibility:z.enum(['PUBLISHED','QUOTE']).optional()};

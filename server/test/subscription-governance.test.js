@@ -67,6 +67,24 @@ test('access is based on active global database identity and keeps delegated pro
  await db.query("UPDATE app_users SET role='consulta' WHERE id=$1",[ids.super]);
  try{assert.equal((await api('/subscriptions/admin/access')).status,403);}finally{await db.query("UPDATE app_users SET role='domian_admin' WHERE id=$1",[ids.super]);}
 });
+test('only global decision makers see the live count of new requests without company data',async()=>{
+ const endpoint='/subscriptions/admin/new-request-count';
+ const initial=await api(endpoint);assert.equal(initial.status,200);assert.deepEqual(Object.keys(initial.body),['count']);
+ for(const account of ['commercial','operations','unassigned','inactive','client','forgedSuper'])assert.equal((await api(endpoint,{account})).status,403,account);
+ const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' LIMIT 1")).rows[0];
+ const changeId=randomUUID(), leadId=randomUUID();
+ try{
+  await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash) VALUES($1,$2,'UPGRADE','REQUESTED',$3,'{}','Solicitud QA',$4,'qa')`,[changeId,ids.company,plan.id,`test-${changeId}`]);
+  await db.query(`INSERT INTO subscription_commercial_requests(id,company_name,rut,contact_name,contact_last_name,contact_email,phone,workers_quantity,requested_plan_code,proposal,terms_version,idempotency_key,payload_hash) VALUES($1,'Empresa QA','11.111.111-1','Persona','QA','qa@example.test','123',10,'LA_UNION','{}','qa',$2,'qa')`,[leadId,`test-${leadId}`]);
+  assert.equal((await api(endpoint)).body.count,initial.body.count+2);
+  await db.query("UPDATE subscription_requests SET status='UNDER_REVIEW' WHERE id=$1",[changeId]);
+  await db.query("UPDATE subscription_commercial_requests SET status='REJECTED' WHERE id=$1",[leadId]);
+  assert.equal((await api(endpoint)).body.count,initial.body.count);
+ }finally{
+  await db.query('DELETE FROM subscription_requests WHERE id=$1',[changeId]);
+  await db.query('DELETE FROM subscription_commercial_requests WHERE id=$1',[leadId]);
+ }
+});
 test('delegated commercial and operations profiles can read but cannot mutate subscriptions or nonpayment holds',async()=>{
  const companyPath=`/subscriptions/admin/companies/${ids.company}`;
  const requestPath=`${companyPath}/requests/${randomUUID()}`;
