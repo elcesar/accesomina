@@ -109,7 +109,7 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
 // and production singleton never receive the private symbol. This is not an
 // operational unpause and must be removed with the temporary hold.
 export function createUnsafeErasureServiceForIsolatedTestsOnly(dependencies) {
-  if (process.env.NODE_ENV !== 'test' || !process.env.NODE_TEST_CONTEXT ||
+  if (process.env.NODE_ENV !== 'test' || process.env.NODE_TEST_CONTEXT !== 'child-v8' ||
       !['connect', 'runQuery', 'eraseFiles'].every(key => typeof dependencies?.[key] === 'function')) {
     throw new Error('Historical erasure tests require isolated test dependencies');
   }

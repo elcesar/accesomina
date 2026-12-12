@@ -112,6 +112,8 @@ test('la herramienta de pruebas históricas no funciona fuera del entorno de tes
     process.env.NODE_ENV = 'test';
     delete process.env.NODE_TEST_CONTEXT;
     assert.throws(() => createUnsafeErasureServiceForIsolatedTestsOnly({ connect: async () => {}, runQuery: async () => {}, eraseFiles: async () => {} }), /isolated test dependencies/);
+    process.env.NODE_TEST_CONTEXT = 'not-a-test-runner';
+    assert.throws(() => createUnsafeErasureServiceForIsolatedTestsOnly({ connect: async () => {}, runQuery: async () => {}, eraseFiles: async () => {} }), /isolated test dependencies/);
   } finally {
     if (previous === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous;
     if (previousRunner === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = previousRunner;
