@@ -328,6 +328,15 @@ test('UF packages compose in exact hundredths and cannot mix with historic CLP p
  assert.throws(()=>recommendSubscription({...cat,packages:cat.packages.filter(p=>p.code==='EXTRA_500')},{workers:1000}),{code:'SUBSCRIPTION_PACKAGE_CURRENCY'});
 });
 
+test('draft changes between UF and CLP never convert or rewrite accepted snapshots',async()=>{
+ const original=await paid('PURRANQUE');const oldSnapshot=JSON.stringify(original.contract.snapshot);
+ const uf=await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,input:{kind:'plan',code:'PURRANQUE',action:'draft',pricingBasis:'UF',monthlyPriceUfCents:470}}));
+ assert.equal(uf.pricingBasis,'UF');assert.equal(uf.monthlyPriceUfCents,470);assert.equal(uf.monthlyPrice,null);
+ const clp=await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,input:{kind:'plan',code:'PURRANQUE',versionId:uf.versionId,action:'draft',pricingBasis:'CLP',monthlyPrice:2500}}));
+ assert.equal(clp.pricingBasis,'CLP');assert.equal(clp.monthlyPrice,2500);assert.equal(clp.monthlyPriceUfCents,null);
+ const current=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));assert.equal(JSON.stringify(current.contract.snapshot),oldSnapshot);assert.equal(current.contract.monthlyNetPrice,2000);assert.equal(current.contract.currency,'CLP');
+});
+
 test('historic CLP package snapshot survives newer UF offers and package retirement',async()=>{
  const original=await paid('PUERTO_OCTAY',[{code:'EXTRA_500',quantity:1}]);
  assert.equal(original.capacity.total,1220);const oldId=original.contract.id,oldSnapshot=JSON.stringify(original.contract.snapshot),oldPackage=JSON.stringify(original.packages[0]);
