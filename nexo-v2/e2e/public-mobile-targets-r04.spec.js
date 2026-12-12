@@ -20,17 +20,19 @@ for (const width of [375, 390, 480]) {
   test(`QA #102: public mobile touch targets at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     await page.goto('/')
-    await minimumTarget(page.locator('#inicio').getByRole('button', { name: 'Solicitar demostración' }), 'Inicio - demostración')
+    await minimumTarget(page.locator('#inicio').getByRole('link', { name: 'Escribir a contacto@nexoklar.com' }), 'Inicio - correo')
     await minimumTarget(page.locator('#inicio').getByRole('button', { name: 'Ver cómo funciona' }), 'Inicio - producto')
     await minimumTarget(page.locator('.nk-public-topbar').getByRole('button', { name: 'Abrir menú de secciones' }), 'Menú')
     await minimumTarget(page.locator('footer').getByRole('link', { name: 'Volver al inicio' }), 'Footer - Inicio')
     await minimumTarget(page.locator('footer').getByRole('link', { name: 'contacto@nexoklar.com' }), 'Footer - correo')
     await page.getByRole('button', { name: 'Abrir menú de secciones' }).click()
     await minimumTarget(page.locator('#public-section-menu').getByRole('link', { name: 'Producto' }), 'Menú móvil - Producto')
+    await minimumTarget(page.locator('#public-section-menu').getByRole('button', { name: 'Crear empresa' }), 'Menú móvil - crear empresa')
 
     await page.goto('/contacto')
-    await minimumTarget(page.locator('#contacto').getByRole('button', { name: 'Solicitar demostración' }), 'Contacto - demostración')
-    await minimumTarget(page.locator('#contacto').getByRole('button', { name: 'Crear empresa' }), 'Contacto - crear empresa')
+    await minimumTarget(page.locator('#contacto').getByRole('link', { name: 'Escribir a contacto@nexoklar.com' }), 'Contacto - correo')
+    await minimumTarget(page.locator('#contacto').getByRole('link', { name: '+56 9 7649 0489', exact: true }), 'Contacto - teléfono')
+    await minimumTarget(page.locator('#contacto').getByRole('link', { name: 'Contactar por WhatsApp al +56 9 7649 0489' }), 'Contacto - WhatsApp')
 
     await page.goto('/crear-empresa')
     for (const id of ['companyName', 'rut', 'phone', 'adminName', 'email', 'emailConfirmation', 'password', 'inviteCode']) {

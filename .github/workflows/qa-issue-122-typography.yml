@@ -5,6 +5,7 @@ on:
     paths:
       - 'nexo-v2/src/styles/**'
       - 'nexo-v2/e2e/qa-issue-122-minimum-typography.spec.js'
+      - 'nexo-v2/e2e/qa-issue-122-r05-fractional.spec.js'
       - '.github/workflows/qa-issue-122-typography.yml'
   workflow_dispatch:
 
@@ -27,7 +28,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run build
-      - run: pnpm exec playwright test e2e/qa-issue-122-minimum-typography.spec.js --workers=2
+      - run: pnpm exec playwright test e2e/qa-issue-122-minimum-typography.spec.js e2e/qa-issue-122-r05-fractional.spec.js --workers=2
       - uses: actions/upload-artifact@v4
         if: always()
         with:

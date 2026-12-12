@@ -10,6 +10,7 @@ test('administrative access reset uses the existing one-use recovery mechanism',
   assert.match(handler, /deliverPasswordReset\(/);
   assert.match(handler, /recordPasswordResetDelivery\(/);
   assert.match(handler, /reason: 'company_admin'/);
+  assert.match(handler, /deliverPasswordReset\\(\\{[^}]*reason: 'company_admin'/);
   assert.match(handler, /if \(!delivery\.delivered\) return res\.status\(503\)/);
   assert.doesNotMatch(handler, /temporaryPassword|password_hash|reset\.url[^;]*json|previewUrl/);
 });

@@ -8,7 +8,7 @@
 .nk-assets-filters .nk-search,.nk-assets-filters .nk-select{width:100%;min-width:0;min-height:38px}
 .nk-assets-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-3)}
 .nk-assets-kpis article{display:flex;align-items:center;gap:var(--space-3);min-height:68px;padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surf)}
-.nk-assets-kpis strong{font-family:var(--font-brand);font-size:1.4rem;line-height:1;color:var(--ink);white-space:nowrap}
+.nk-assets-kpis strong{font-family:var(--font-brand);font-size:var(--nk-text-2xl);line-height:1;color:var(--ink);white-space:nowrap}
 .nk-assets-kpis span{font-size:var(--text-sm);line-height:1.25;color:var(--mut)}
 .nk-assets-table-card{overflow:hidden}.nk-assets-table-card .nk-table-wrapper,.nk-assets-control .nk-table-wrapper{width:100%;overflow-x:auto}
 .nk-assets-table{width:100%;table-layout:fixed}.nk-assets-table th:nth-child(1){width:27%}.nk-assets-table th:nth-child(2){width:17%}.nk-assets-table th:nth-child(3){width:12%}.nk-assets-table th:nth-child(4){width:12%}.nk-assets-table th:nth-child(5){width:20%}.nk-assets-table th:nth-child(6){width:12%}
@@ -20,7 +20,7 @@
 .nk-assets-empty{text-align:center;color:var(--mut);padding:var(--space-5)!important}
 .nk-assets-control{padding:var(--space-4)}
 .nk-assets-control-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--space-3)}
-.nk-assets-control-head h2,.nk-assets-editor-head h2{margin:0;font-size:1.05rem;color:var(--ink)}
+.nk-assets-control-head h2,.nk-assets-editor-head h2{margin:0;font-size:var(--nk-text-xl);color:var(--ink)}
 .nk-assets-control-head p{margin:.25rem 0 0;color:var(--mut);font-size:var(--text-sm)}
 .nk-assets-control-head>div:last-child{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .nk-assets-orders{width:100%;table-layout:fixed}.nk-assets-orders th:nth-child(1){width:52%}.nk-assets-orders th:nth-child(2){width:20%}.nk-assets-orders th:nth-child(3){width:28%}

@@ -221,7 +221,7 @@ export default function UsuariosPermisosPage() {
     setBusy(user.id)
     setMessage('')
     try {
-      const result = await api.post(`/users/${user.id}/reset-password`, {})
+      const result = await api.post(`/users/${user.id}/reset-password`, {}, { feedback: false })
       setMessage(result?.message || `Se envió un enlace de restablecimiento a ${user.email}.`)
     } catch (error) { throw new Error(error.message || 'No fue posible restablecer el acceso.') }
     finally { setBusy('') }
@@ -277,7 +277,7 @@ export default function UsuariosPermisosPage() {
                     <td>{user.email}</td>
                     <td>
                       {admin && !protectedUser && !self ? (
-                        <select className="nk-input nk-user-role" value={user.role} disabled={busy === user.id} onChange={event => patchUser(user, { role: event.target.value })}>
+                        <select aria-label={`Permiso de ${user.full_name || 'usuario'} (${user.email})`} className="nk-input nk-user-role" value={user.role} disabled={busy === user.id} onChange={event => patchUser(user, { role: event.target.value })}>
                           {EDITABLE_ROLES.map(role => <option value={role} key={role}>{ROLE_LABEL[role]}</option>)}
                         </select>
                       ) : <span className="nk-user-role-badge">{ROLE_LABEL[user.role] || user.role}</span>}

@@ -1,0 +1,42 @@
+name: Tenant erasure QA
+on:
+  pull_request:
+    paths: ['server/**', 'database/postgres/**', '.github/workflows/tenant-erasure-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-erasure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: disposable-qa-only
+          POSTGRES_DB: nexo_erasure_qa
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qa -d nexo_erasure_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run isolated service, storage and upload tests
+        run: node --test server/test/tenant-erasure.test.js server/test/tenant-erasure-service.test.js server/test/tenant-erasure-storage.test.js server/test/tenant-erasure-upload.test.js
+      - name: Run service and lock tests on disposable PostgreSQL
+        env:
+          ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+        run: node --test server/test/tenant-erasure-service.test.js
+      - name: Run authenticated HTTP deletion checks
+        env:
+          ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+        run: node --test server/test/tenant-erasure-http-pg.test.js

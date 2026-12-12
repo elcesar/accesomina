@@ -8,6 +8,7 @@ import {
   passwordResetSmtpReadiness,
   recordPasswordResetDelivery,
   validatePasswordResetRequest,
+  verifyPasswordResetToken,
 } from '../password-reset.js';
 
 // Delivery is successful only when SMTP explicitly accepts the intended recipient.
@@ -165,4 +166,91 @@ test('operational logs use correlation data and exclude sensitive reset values',
   assert.match(entry.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
   assert.equal(typeof entry.service, 'string');
   assertNoSensitiveResetValues(entry);
+});
+
+
+test('self-service recovery retains its own subject and instructions in both formats', async () => {
+  let message;
+  const result = await deliverPasswordReset({
+    email: 'persona@example.test',
+    fullName: 'Persona QA',
+    url: 'https://example.test/reset?token=fake',
+    smtpConfig,
+    createTransport: () => ({ sendMail: async payload => { message = payload; return { accepted: ['persona@example.test'] }; } }),
+  });
+  assert.equal(result.delivered, true);
+  assert.equal(message.subject, 'Restablece tu contraseña de Nexo Klar');
+  assert.match(message.text, /Solicitaste restablecer tu contraseña/);
+  assert.match(message.html, /Solicitaste restablecer tu contraseña/);
+  assert.match(message.text, /puedes ignorar este mensaje/);
+  assert.match(message.html, /ignora este mensaje/);
+  assert.match(message.text, /30 minutos/);
+  assert.match(message.html, /30 minutos/);
+});
+
+test('administrator-initiated recovery has distinct actionable email, without implying completion', async () => {
+  let message;
+  const result = await deliverPasswordReset({
+    email: 'persona@example.test',
+    fullName: 'Persona QA',
+    url: 'https://example.test/reset?token=fake',
+    reason: 'company_admin',
+    smtpConfig,
+    createTransport: () => ({ sendMail: async payload => { message = payload; return { accepted: ['persona@example.test'] }; } }),
+  });
+  assert.equal(result.delivered, true);
+  assert.match(message.subject, /Un administrador solicitó restablecer tu acceso/);
+  for (const format of ['text', 'html']) {
+    assert.match(message[format], /Un administrador de tu empresa inició el restablecimiento/);
+    assert.match(message[format], /30 minutos/);
+    assert.match(message[format], /un solo uso|solo puede utilizarse una vez/);
+    assert.match(message[format], /contacta al administrador de tu empresa/);
+    assert.match(message[format], /https:\/\/example\.test\/reset\?token=fake/);
+    assert.doesNotMatch(message[format], /Solicitaste restablecer|Si no realizaste esta solicitud|ignora este mensaje|contraseña fue restablecida/i);
+  }
+});
+
+test('unrecognized delivery reasons cannot select administrative wording', async () => {
+  let message;
+  await deliverPasswordReset({
+    email: 'persona@example.test',
+    url: 'https://example.test/reset?token=fake',
+    reason: 'unknown',
+    smtpConfig,
+    createTransport: () => ({ sendMail: async payload => { message = payload; return { accepted: ['persona@example.test'] }; } }),
+  });
+  assert.match(message.text, /Solicitaste restablecer/);
+  assert.doesNotMatch(message.text, /Un administrador de tu empresa/);
+});
+
+test('reset token preflight checks active, unused, unexpired tokens without consuming them', async () => {
+  const calls = [];
+  const token = 'a'.repeat(43);
+  const tenantId = '12345678-1234-1234-1234-123456789abc';
+  const lookup = async (_tenantId, callback) => callback({
+    query: async (sql, values) => {
+      calls.push({ sql, values });
+      return { rows: [{ '?column?': 1 }] };
+    },
+  });
+  assert.equal(await verifyPasswordResetToken({ tenantId, token, withTenantFn: lookup }), true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /used_at IS NULL/);
+  assert.match(calls[0].sql, /expires_at>now\(\)/);
+  assert.match(calls[0].sql, /u.active/);
+  assert.doesNotMatch(calls[0].sql, /UPDATE|DELETE|INSERT/);
+  assert.notEqual(calls[0].values[1], token);
+});
+
+test('reset preflight handles malformed, missing, used and expired links identically', async () => {
+  const tenantId = '12345678-1234-1234-1234-123456789abc';
+  const token = 'b'.repeat(43);
+  let queries = 0;
+  const unavailable = async (_, callback) => callback({
+    query: async () => { queries++; return { rows: [] }; },
+  });
+  assert.equal(await verifyPasswordResetToken({ tenantId, token, withTenantFn: unavailable }), false);
+  assert.equal(await verifyPasswordResetToken({ tenantId, token: '', withTenantFn: unavailable }), false);
+  assert.equal(await verifyPasswordResetToken({ tenantId: 'not-uuid', token, withTenantFn: unavailable }), false);
+  assert.equal(queries, 1);
 });

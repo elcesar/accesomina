@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'nexo-v2/src/pages/FichaTrabajadorPage.jsx'
+      - 'nexo-v2/src/pages/UsuariosPermisosPage.jsx'
       - 'nexo-v2/src/pages/TurnosPage.jsx'
       - 'nexo-v2/src/services/api.js'
       - 'nexo-v2/src/components/ui/OperationFeedback.jsx'
