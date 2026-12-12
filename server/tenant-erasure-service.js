@@ -3,12 +3,22 @@ import { eraseTenantFiles, ERASURE_REASONS, tenantFingerprint, validErasureConfi
 
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
 const text = value => String(value ?? '').trim();
+// Temporary fail-closed barrier. Removing it requires an audited cross-tenant
+// ownership verifier, durable reconciliation and an operational cutover that
+// drains older servers and in-flight storage operations. This cannot stop an
+// older process by itself; see docs/operations/tenant-erasure-transition.md.
+const pauseErasure = () => {
+  throw Object.assign(new Error('La eliminación definitiva y la limpieza de archivos están temporalmente suspendidas mientras se completa su revisión de seguridad.'), {
+    status: 423, code: 'TENANT_ERASURE_SAFETY_HOLD',
+  });
+};
 
 // Dependencies permit database and storage failures to be exercised without
 // touching a real company or bucket. No recovery state lives in this process.
 export function createTenantErasureService({ connect = () => pool.connect(), runQuery = query, eraseFiles = eraseTenantFiles } = {}) {
   async function cleanup(erasureId) {
     if (!/^[a-f0-9]{64}$/.test(erasureId || '')) throw failure(400, 'INVALID_ERASURE_ID');
+    pauseErasure();
     const receipt = (await runQuery('SELECT 1 FROM tenant_erasure_log WHERE tenant_fingerprint=$1', [erasureId])).rows[0];
     if (!receipt) throw failure(404, 'ERASURE_NOT_FOUND');
     const rows = (await runQuery('SELECT id,storage_key,storage_provider FROM tenant_erasure_objects WHERE tenant_fingerprint=$1 ORDER BY id', [erasureId])).rows;
@@ -30,6 +40,7 @@ export function createTenantErasureService({ connect = () => pool.connect(), run
   }
 
   async function erase({ tenantId, actorId, reasonCode, confirmation }) {
+    pauseErasure();
     const client = await connect();
     let erasureId, transactionError, commitAttempted = false;
     try {

@@ -1,7 +1,7 @@
 name: Tenant erasure cross-tenant RLS QA
 on:
   pull_request:
-    paths: ['server/tenant-erasure*.js', 'server/test/tenant-erasure-cross-tenant-rls.test.js', 'database/postgres/**', '.github/workflows/tenant-erasure-cross-tenant-rls.yml']
+    paths: ['server/tenant-erasure*.js', 'server/test/tenant-erasure-cross-tenant-rls.test.js', 'server/test/tenant-erasure-hold-http.test.js', 'database/postgres/**', 'nexo-v2/src/pages/AdministracionClientesPage.jsx', '.github/workflows/tenant-erasure-cross-tenant-rls.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,3 +33,9 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify restricted RLS protects cross-company references
         run: node --test server/test/tenant-erasure-cross-tenant-rls.test.js
+      - name: Verify the hold at the HTTP boundary
+        run: node --test server/test/tenant-erasure-hold-http.test.js
+      - run: npm install --ignore-scripts
+        working-directory: nexo-v2
+      - run: npm run build
+        working-directory: nexo-v2

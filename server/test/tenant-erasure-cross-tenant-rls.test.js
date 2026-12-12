@@ -54,12 +54,11 @@ beforeEach(async () => {
 after(async () => { await database?.close(); });
 
 for (const [description, keyOwner] of [['la otra empresa', OTHER], ['la empresa eliminada', TARGET]]) {
-  test(`con rol RLS restringido, conserva archivos referenciados por otra empresa incluso bajo prefijo de ${description}`, async () => {
+  test(`la barrera temporal conserva archivos compartidos bajo prefijo de ${description} con RLS restringido`, async () => {
     const key = `tenants/${keyOwner}/objects/archivo-ficticio`;
     await database.query("INSERT INTO worker_documents(tenant_id,worker_id,document_type,document_name,s3_key) VALUES($1,$2,'qa','QA A',$5),($3,$4,'qa','QA B',$5)", [TARGET, WORKER_A, OTHER, WORKER_B, key]);
     const objects = new Map([[key, 'contenido exclusivamente ficticio']]);
     const removed = [];
-    let result;
     await database.exec('SET ROLE nexo_erasure_qa_restricted');
     try {
       await database.query("SELECT set_config('app.current_tenant_id',$1,false)", [TARGET]);
@@ -71,7 +70,10 @@ for (const [description, keyOwner] of [['la otra empresa', OTHER], ['la empresa 
         runQuery: (...args) => database.query(...args),
         eraseFiles: async files => { for (const file of files) { removed.push(file.storage_key); objects.delete(file.storage_key); } },
       });
-      result = await service.erase({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: 'ELIMINAR 13.848.379-7' });
+      await assert.rejects(
+        () => service.erase({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: 'ELIMINAR 13.848.379-7' }),
+        { code: 'TENANT_ERASURE_SAFETY_HOLD', status: 423 },
+      );
     } finally {
       await database.exec('RESET ROLE');
     }
@@ -79,6 +81,26 @@ for (const [description, keyOwner] of [['la otra empresa', OTHER], ['la empresa 
     assert.equal(neighbor.length, 1, 'la otra empresa conserva su referencia');
     assert.equal(objects.has(key), true, 'no debe eliminarse el objeto compartido en almacenamiento simulado');
     assert.deepEqual(removed, []);
-    assert.equal(result.cleanupPending, true, 'la limpieza debe quedar pendiente hasta demostrar titularidad');
+    assert.equal((await database.query('SELECT id FROM tenants WHERE id=$1', [TARGET])).rows.length, 1, 'la barrera tampoco debe eliminar la empresa');
   });
 }
+
+test('la barrera impide eliminación y reintento antes de tocar la base o el almacenamiento', async () => {
+  const calls = [];
+  const service = createTenantErasureService({
+    connect: async () => { calls.push('connect'); throw new Error('la base no debe tocarse'); },
+    runQuery: async () => { calls.push('query'); throw new Error('la base no debe tocarse'); },
+    eraseFiles: async () => { calls.push('storage'); throw new Error('el almacenamiento no debe tocarse'); },
+  });
+  await assert.rejects(() => service.erase({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: 'ELIMINAR 13.848.379-7' }), { code: 'TENANT_ERASURE_SAFETY_HOLD', status: 423 });
+  await assert.rejects(() => service.cleanup('a'.repeat(64)), { code: 'TENANT_ERASURE_SAFETY_HOLD', status: 423 });
+  assert.deepEqual(calls, []);
+});
+
+test('la consulta administrativa de pendientes permanece disponible durante la pausa', async () => {
+  const rows = [{ erasureId: 'a'.repeat(64), filesPending: 1 }];
+  const service = createTenantErasureService({ runQuery: async () => ({ rows }) });
+  assert.deepEqual(await service.listPending(), rows);
+});
+
+test.todo('permitir una eliminación completa y verificable una vez que existan titularidad, reconciliación y recuperación seguras');
