@@ -1,0 +1,84 @@
+import test, { before, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { PGlite } from '@electric-sql/pglite';
+import pg from 'pg';
+import { createTenantErasureService } from '../tenant-erasure-service.js';
+
+// Both tenants, all documents, the database and object storage are synthetic.
+const TARGET = '11111111-1111-4111-8111-111111111111';
+const OTHER = '22222222-2222-4222-8222-222222222222';
+const PLATFORM = '33333333-3333-4333-8333-333333333333';
+const ACTOR = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const WORKER_A = '44444444-4444-4444-8444-444444444444';
+const WORKER_B = '55555555-5555-4555-8555-555555555555';
+const realUrl = process.env.ERASURE_RLS_QA_DATABASE_URL;
+let database;
+
+function assertDisposable(url) {
+  const parsed = new URL(url);
+  if (process.env.CI !== 'true' || !['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname) || parsed.pathname !== '/nexo_erasure_rls_qa') {
+    throw new Error('Only the disposable CI database nexo_erasure_rls_qa on localhost may be used');
+  }
+}
+
+before(async () => {
+  if (realUrl) {
+    assertDisposable(realUrl);
+    const client = new pg.Client({ connectionString: realUrl });
+    await client.connect();
+    database = { query: (...args) => client.query(...args), exec: sql => client.query(sql), close: () => client.end() };
+  } else database = new PGlite();
+
+  for (const file of (await fs.readdir('database/postgres')).filter(name => /^\d+.*\.sql$/.test(name)).sort()) {
+    const sql = (await fs.readFile(path.join('database/postgres', file), 'utf8')).replace(/CREATE EXTENSION IF NOT EXISTS pgcrypto;/g, '');
+    await database.exec(sql);
+  }
+  await database.exec(`CREATE ROLE nexo_erasure_qa_restricted NOLOGIN NOSUPERUSER NOBYPASSRLS;
+    GRANT USAGE ON SCHEMA public TO nexo_erasure_qa_restricted;
+    GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO nexo_erasure_qa_restricted;
+    GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO nexo_erasure_qa_restricted;`);
+});
+
+beforeEach(async () => {
+  await database.exec('TRUNCATE tenants CASCADE; TRUNCATE tenant_erasure_log,tenant_erasure_objects;');
+  await database.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin) VALUES
+    ($1,'qa-target','Empresa ficticia objetivo','13.848.379-7','qa-target@example.test','suspended',false),
+    ($2,'qa-other','Empresa ficticia de control','76.100.001-2','qa-other@example.test','active',false),
+    ($3,'qa-platform','Plataforma ficticia','76.123.456-7','qa-platform@example.test','active',true)`, [TARGET, OTHER, PLATFORM]);
+  await database.query("INSERT INTO app_users(id,tenant_id,email,full_name,role) VALUES($1,$2,'qa-global@example.test','QA global','domian_admin')", [ACTOR, PLATFORM]);
+  await database.query("INSERT INTO workers(id,tenant_id,full_name,rut) VALUES($1,$2,'QA A','11.111.111-1'),($3,$4,'QA B','22.222.222-2')", [WORKER_A, TARGET, WORKER_B, OTHER]);
+});
+
+after(async () => { await database?.close(); });
+
+for (const [description, keyOwner] of [['la otra empresa', OTHER], ['la empresa eliminada', TARGET]]) {
+  test(`con rol RLS restringido, conserva archivos referenciados por otra empresa incluso bajo prefijo de ${description}`, async () => {
+    const key = `tenants/${keyOwner}/objects/archivo-ficticio`;
+    await database.query("INSERT INTO worker_documents(tenant_id,worker_id,document_type,document_name,s3_key) VALUES($1,$2,'qa','QA A',$5),($3,$4,'qa','QA B',$5)", [TARGET, WORKER_A, OTHER, WORKER_B, key]);
+    const objects = new Map([[key, 'contenido exclusivamente ficticio']]);
+    const removed = [];
+    let result;
+    await database.exec('SET ROLE nexo_erasure_qa_restricted');
+    try {
+      await database.query("SELECT set_config('app.current_tenant_id',$1,false)", [TARGET]);
+      const visible = (await database.query('SELECT tenant_id FROM worker_documents WHERE s3_key=$1', [key])).rows;
+      assert.equal(visible.length, 1, 'el rol restringido solo debe observar su propia referencia');
+      assert.equal(visible[0].tenant_id, TARGET);
+      const service = createTenantErasureService({
+        connect: async () => ({ query: (...args) => database.query(...args), release() {} }),
+        runQuery: (...args) => database.query(...args),
+        eraseFiles: async files => { for (const file of files) { removed.push(file.storage_key); objects.delete(file.storage_key); } },
+      });
+      result = await service.erase({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: 'ELIMINAR 13.848.379-7' });
+    } finally {
+      await database.exec('RESET ROLE');
+    }
+    const neighbor = (await database.query('SELECT tenant_id FROM worker_documents WHERE tenant_id=$1 AND s3_key=$2', [OTHER, key])).rows;
+    assert.equal(neighbor.length, 1, 'la otra empresa conserva su referencia');
+    assert.equal(objects.has(key), true, 'no debe eliminarse el objeto compartido en almacenamiento simulado');
+    assert.deepEqual(removed, []);
+    assert.equal(result.cleanupPending, true, 'la limpieza debe quedar pendiente hasta demostrar titularidad');
+  });
+}
