@@ -1,3 +1,4 @@
+import { formatRut } from '../services/rut.js'
 import { COMPLIANCE_FILTERS, expiryComplianceStatus } from '../services/semantic-status.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
@@ -28,7 +29,7 @@ function initials(nombre) {
 }
 
 function PersonCell({ name, rut, onClick }) {
-  const content = <><span className="nk-epp-person-avatar" aria-hidden="true">{initials(name)}</span><span className="nk-epp-person-copy"><span className="nk-epp-person-name">{name || 'Sin nombre'}</span><span className="nk-epp-person-rut">{rut || 'Sin RUT'}</span></span></>
+  const content = <><span className="nk-epp-person-avatar" aria-hidden="true">{initials(name)}</span><span className="nk-epp-person-copy"><span className="nk-epp-person-name">{name || 'Sin nombre'}</span><span className="nk-epp-person-rut">{rut ? formatRut(rut) : 'Sin RUT'}</span></span></>
   return onClick ? <button className="nk-epp-person" type="button" onClick={onClick} aria-label={`Abrir ficha de ${name || 'persona'}`}>{content}</button> : <div className="nk-epp-person">{content}</div>
 }
 
@@ -127,7 +128,7 @@ function DeliveryDialog({ workers, inventory, warehouses, orders, state, onClose
     <form className="nk-dialog" role="dialog" aria-modal="true" aria-labelledby="epp-dialog-title" onSubmit={save} onMouseDown={event => event.stopPropagation()}>
       <header className="nk-dialog-header"><div><h2 className="nk-dialog-title" id="epp-dialog-title">Registrar entrega de EPP</h2><p className="nk-epp-subtle">La entrega quedará asociada a la Persona y visible en su ficha.</p></div><button className="nk-icon-button" type="button" onClick={onClose} aria-label="Cerrar"><IconX size={18}/></button></header>
       <div className="nk-dialog-body"><div className="nk-epp-dialog-grid">
-        <div className="nk-field nk-epp-dialog-wide"><label className="nk-label" htmlFor="nk-proteccionepp-1">Persona</label><select id="nk-proteccionepp-1" className="nk-select" required value={form.workerId} onChange={event => chooseWorker(event.target.value)}><option value="">Seleccionar persona</option>{workers.map(worker => <option key={worker.id} value={worker.id}>{worker.nombre} · {worker.rut || 'Sin RUT'}</option>)}</select></div>
+        <div className="nk-field nk-epp-dialog-wide"><label className="nk-label" htmlFor="nk-proteccionepp-1">Persona</label><select id="nk-proteccionepp-1" className="nk-select" required value={form.workerId} onChange={event => chooseWorker(event.target.value)}><option value="">Seleccionar persona</option>{workers.map(worker => <option key={worker.id} value={worker.id}>{worker.nombre} · {worker.rut ? formatRut(worker.rut) : 'Sin RUT'}</option>)}</select></div>
         <div className="nk-field nk-epp-dialog-wide"><label className="nk-label" htmlFor="nk-proteccionepp-2">EPP del inventario</label><select id="nk-proteccionepp-2" className="nk-select" value={form.inventoryId} onChange={event => chooseInventory(event.target.value)}><option value="">Registrar manualmente / sin ítem asociado</option>{inventory.map(item => <option key={item.id} value={item.id}>{item.nombre || item.name || item.itemName || item.codigo || 'Equipo EPP'}</option>)}</select></div>
         <div className="nk-field"><label className="nk-label" htmlFor="nk-proteccionepp-3">Equipo de protección</label><input aria-label="Ej.: Casco de seguridad" id="nk-proteccionepp-3" className="nk-input" required value={form.itemName} onChange={event => setForm(current => ({ ...current, itemName: event.target.value, size: workerSize(selectedWorker, event.target.value) || current.size }))} placeholder="Ej.: Casco de seguridad" /></div>
         <div className="nk-field"><label className="nk-label" htmlFor="nk-proteccionepp-4">Cantidad</label><input id="nk-proteccionepp-4" className="nk-input" type="number" min="1" required value={form.quantity} onChange={event => setForm(current => ({ ...current, quantity: event.target.value }))} /></div>
