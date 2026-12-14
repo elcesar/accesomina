@@ -154,3 +154,24 @@ test('las secciones públicas mantienen el contenido dentro de la ventana', asyn
     }
   }
 })
+
+for (const width of [320, 375, 1440]) {
+  test(`registro: consentimiento alineado y usable a ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/api/**', route => route.fulfill({ json: {} }))
+    await page.goto('/crear-empresa')
+    const checkbox = page.locator('#registration-acceptedTerms')
+    const label = page.locator('label.nk-plan-consent').filter({ has: checkbox })
+    const text = label.locator('span')
+    await expect(checkbox).toBeVisible()
+    const inputBox = await checkbox.boundingBox()
+    const textBox = await text.boundingBox()
+    const labelBox = await label.boundingBox()
+    expect(inputBox.width).toBeLessThanOrEqual(24)
+    expect(inputBox.x + inputBox.width).toBeLessThanOrEqual(textBox.x)
+    expect(Math.abs(inputBox.y - textBox.y)).toBeLessThan(16)
+    expect(labelBox.height).toBeGreaterThanOrEqual(44)
+    await text.click()
+    await expect(checkbox).toBeChecked()
+  })
+}
