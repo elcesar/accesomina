@@ -166,3 +166,24 @@ test('un administrador de empresa no accede al editor comercial global', async (
   await expect(page.getByRole('heading', { name: 'Acceso reservado a Nexo Klar' })).toBeVisible()
   await expect(page.getByText('Contrataciones independientes', { exact: true })).toHaveCount(0)
 })
+
+
+test('distingue módulo de empresa deshabilitado de falta de acceso personal', async ({ page }) => {
+  await setup(page, { role: 'consulta', bookStatus: 403 })
+  await page.route('**/api/auth/me', route => route.fulfill({ json: {
+    user: { id: 'qa-user', role: 'consulta', permissions: { modules: { libroObra: false } } },
+    tenant: { id: 'qa-tenant', name: 'Empresa ficticia QA' },
+  } }))
+  await page.goto('/app/libro-obra')
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('Este módulo no está habilitado para tu empresa.')
+  await expect(alert).toContainText('solicita ayuda al administrador de tu empresa')
+
+  await page.route('**/api/settings', route => route.fulfill({ json: {
+    settings: { branding: {}, modules: { libroObra: true } },
+  } }))
+  await page.reload()
+  await expect(alert).toContainText('Este módulo no está asignado a tu cuenta o tu perfil no permite el acceso.')
+  await expect(alert).toContainText('solicita ayuda al administrador de tu empresa')
+  await expect(alert).not.toContainText('no está habilitado para tu empresa')
+})
