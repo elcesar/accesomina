@@ -19,7 +19,7 @@ import '../../styles/layout/app-layout.css'
 
 function ModuleOutlet() {
   const { pathname } = useLocation()
-  const { loading, isEnabled, readOnly } = useModuleAccess()
+  const { loading, modules, isEnabled, readOnly } = useModuleAccess()
   const { session } = useAuth()
   const { summary, loading: subscriptionLoading, error: subscriptionError, refresh, administration, administrationLoading, administrationError, refreshAdministration } = useSubscription()
   const moduleKey = moduleForPath(pathname)
@@ -54,7 +54,11 @@ function ModuleOutlet() {
     return <ErrorPage as="section" code="Error 403" title="No tienes permiso para acceder" description="Esta vista está disponible sólo para administradores de la empresa. Solicita acceso a tu administrador." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app">Ir al panel</Link>} />
   }
   if (moduleKey && !isEnabled(moduleKey)) {
-    return <section className="nk-module-page"><div className="nk-module-empty" role="alert"><b>Módulo no habilitado</b><span>Este módulo no está disponible para tu cuenta. Si necesitas acceso, solicita ayuda al administrador de tu empresa.</span></div></section>
+    const companyDisabled = !isNexoAdmin && modules?.[moduleKey] === false
+    const reason = companyDisabled
+      ? 'Este módulo no está habilitado para tu empresa.'
+      : 'Este módulo no está asignado a tu cuenta o tu perfil no permite el acceso.'
+    return <section className="nk-module-page"><div className="nk-module-empty" role="alert"><b>Módulo no habilitado</b><span>{reason} Si necesitas acceso, solicita ayuda al administrador de tu empresa.</span></div></section>
   }
   if ((['configuracion', 'usuarios', 'bitacora', 'privacidad'].includes(moduleKey) || pathname === '/app/transferencia') && !isCompanyAdmin) {
     return <ErrorPage as="section" code="Error 403" title="No tienes permiso para acceder" description="Esta vista está disponible sólo para administradores de la empresa. Solicita acceso a tu administrador." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app">Ir al panel</Link>} />
