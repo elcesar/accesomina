@@ -22,6 +22,7 @@ jobs:
           node-version: 22
       - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir nexo-v2 install --frozen-lockfile --ignore-scripts
       - run: pnpm --dir nexo-v2 exec playwright install --with-deps chromium
       - run: node --test server/test/module-access.test.js
       - run: pnpm --dir nexo-v2 build
