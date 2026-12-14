@@ -81,8 +81,13 @@ function Field({ label, hint, htmlFor, children }) {
   const list=Children.toArray(children)
   const index=list.findIndex(child=>isValidElement(child)&&(['input','select','textarea'].includes(child.type)||[PhoneInput,EmailInput,BirthDateInput].includes(child.type)))
   const inputId=htmlFor||list[index]?.props?.id||generatedId
-  const controls=list.map((child,i)=>i===index?cloneElement(child,{id:inputId}):child)
-  return <div className="nk-field"><label className="nk-label" htmlFor={inputId}>{label}</label>{controls}{hint && <p className="nk-person-field-hint">{hint}</p>}</div>
+  const hintId=`${generatedId}-hint`
+  const controls=list.map((child,i)=>{
+    if(i!==index) return child
+    const describedBy=[child.props['aria-describedby'],hint && hintId].filter(Boolean).join(' ') || undefined
+    return cloneElement(child,{id:inputId,'aria-describedby':describedBy})
+  })
+  return <div className="nk-field"><label className="nk-label" htmlFor={inputId}>{label}</label>{controls}{hint && <p id={hintId} className="nk-person-field-hint">{hint}</p>}</div>
 }
 
 function CardSection({ title, subtitle, action, children }) {
@@ -161,7 +166,7 @@ function DataTab({ worker, emailError, clientes, proyectos, contratos, asignacio
       <Field label="Cargo contractual" hint="Puesto indicado en el contrato de trabajo."><input className="nk-input" value={worker.cargo || ''} onChange={e => onChange('cargo', e.target.value)} /></Field>
       <Field label="Rol operacional" hint="Función o responsabilidad opcional desempeñada en la operación."><input className="nk-input" value={worker.rol || ''} onChange={e => onChange('rol', e.target.value)} /></Field>
       <Field label="Especialidad" hint="Se utiliza para dotación, requisitos y cobertura."><select data-readonly-edit aria-label="Seleccionar — Ficha Trabajador" className="nk-select" value={worker.especialidad || ''} onChange={e => onChange('especialidad', e.target.value)}><option value="">Seleccionar</option>{worker.especialidad && !WORKER_SPECIALTIES.some(item => item.value === worker.especialidad) && <option value={worker.especialidad}>{worker.especialidad}</option>}{WORKER_SPECIALTIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></Field>
-      <Field label="Evaluación de desempeño" hint="Escala única MESA-03. Se registra después del alta de la persona; los valores históricos no se convierten automáticamente."><select aria-label="Evaluación de desempeño — Ficha Trabajador" className="nk-select" value={worker.calificacion || ''} onChange={e => onChange('calificacion', e.target.value)}>{WORKER_PERFORMANCE_RATINGS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}{worker.calificacion && !isCanonicalWorkerRating(worker.calificacion) && <option value={worker.calificacion}>Valor histórico sin equivalencia: {worker.calificacion}</option>}</select></Field>
+      <Field label="Evaluación de desempeño" hint="Selecciona la evaluación de desempeño. Los valores históricos se conservan sin cambios hasta que selecciones una nueva evaluación."><select aria-label="Evaluación de desempeño — Ficha Trabajador" className="nk-select" value={worker.calificacion || ''} onChange={e => onChange('calificacion', e.target.value)}>{WORKER_PERFORMANCE_RATINGS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}{worker.calificacion && !isCanonicalWorkerRating(worker.calificacion) && <option value={worker.calificacion}>Valor histórico sin equivalencia: {worker.calificacion}</option>}</select></Field>
       <Field label="Jornada habitual"><select className="nk-select" value={worker.regimen || '5x2'} onChange={e => onChange('regimen', e.target.value)}>{worker.regimen && !isCanonicalWorkerRegimen(worker.regimen) && <option value={worker.regimen}>{workerRegimenLabel(worker.regimen)} (valor histórico)</option>}{WORKER_REGIMENS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></Field>
       <div className="nk-person-grid-wide"><Field label="Clientes habilitados"><div className="nk-person-chip-list">{clientes.length === 0 ? <div className="nk-person-text-sub"><EmptyState title="Todavía no hay clientes configurados." /></div> : clientes.map(c => { const active = (worker.mineras || []).includes(c.id); return <label key={c.id} className={`nk-person-choice ${active ? 'active' : ''}`}><input type="checkbox" checked={active} onChange={e => { const current = worker.mineras || []; onChange('mineras', e.target.checked ? [...current, c.id] : current.filter(id => id !== c.id)) }} />{c.nombre}</label> })}</div></Field></div>
     </div><div className="nk-person-save-bar"><SaveButton saving={saving} onClick={onSave} /></div></CardSection>
