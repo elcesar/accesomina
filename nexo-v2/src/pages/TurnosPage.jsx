@@ -1,4 +1,4 @@
-import { formatRut } from '../services/rut.js'
+import { formatRutForDisplay } from '../services/rut.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { formatChileDate } from '../services/chile-format.js'
@@ -440,7 +440,7 @@ export default function TurnosPage() {
                                 <span className="nk-turnos-person-avatar" aria-hidden="true">{initials(persona?.nombre)}</span>
                                 <span className="nk-turnos-person-copy">
                                   <span className="nk-turnos-person-name">{persona?.nombre || 'Sin nombre'}</span>
-                                  <span className="nk-turnos-person-rut">{persona?.rut ? formatRut(persona.rut) : 'Sin RUT'}</span>
+                                  <span className="nk-turnos-person-rut">{persona?.rut ? formatRutForDisplay(persona.rut) : 'Sin RUT'}</span>
                                 </span>
                               </button>
                             )
