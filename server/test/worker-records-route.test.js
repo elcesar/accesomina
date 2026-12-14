@@ -45,6 +45,17 @@ test('UUID worker identifiers remain queryable in the audit entity id',async()=>
  const audit=(await db.query('SELECT entity_id,new_value FROM audit_log')).rows[0]
  assert.equal(audit.entity_id,uuid);assert.equal(audit.new_value.workerId,uuid)
 })
+test('invalid new email is rejected without changing another historical email',async()=>{
+ const historical={id:'legacy',nombre:'Histórico',rut:'incorrecto',email:'correo-invalido'}
+ const editable={...worker,email:'persona@example.test'}
+ await db.query("UPDATE tenant_module_state SET data=$1::jsonb WHERE tenant_id='a' AND module_key='trabajadores'",[JSON.stringify([editable,historical])])
+ const saved=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{especialidad:'Mecánico'},revision:recordRevision(editable)}})
+ assert.equal(saved.statusCode,200)
+ const invalid=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{email:'nuevo-invalido'},revision:saved.body.revision}})
+ assert.equal(invalid.statusCode,409);assert.equal(invalid.body.error,'INVALID_WORKER_EMAIL')
+ const records=(await db.query("SELECT data FROM tenant_module_state WHERE tenant_id='a' AND module_key='trabajadores'")).rows[0].data
+ assert.equal(records[0].email,'persona@example.test');assert.equal(records[0].especialidad,'Mecánico');assert.deepEqual(records[1],historical)
+})
 test('profile saves linked clients, rating and schedule and rejects another tenant client',async()=>{
  const patch={mineras:['qa-client'],calificacion:'cumple',regimen:'7x7'}
  const saved=await invoke('/records/trabajadores/:workerId','patch',{body:{patch,revision:recordRevision(worker)}})

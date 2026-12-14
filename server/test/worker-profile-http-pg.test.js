@@ -24,7 +24,7 @@ test('authenticated profile update persists with actual UUID audit schema and en
   await pool.query("INSERT INTO user_sessions(id,tenant_id,user_id,token_hash,csrf_token,expires_at,mfa_verified) VALUES($1,$2,$3,$4,$5,now()+interval '1 hour',true)",[crypto.randomUUID(),tenant,user,crypto.createHash('sha256').update(token).digest('hex'),csrf]);
   headers[role]={cookie:`${cookieName()}=${token}`,'x-csrf-token':csrf,'content-type':'application/json'};
  }
- const worker={id:'t_synthetic_540',nombre:'Persona QA',rut:'11.111.111-1'};
+ const worker={id:'t_synthetic_540',nombre:'Persona QA',rut:'11.111.111-1',email:'persona@example.test'};
  const legacy={id:'legacy',nombre:'Registro antiguo QA',rut:'incorrecto',email:'correo-antiguo'};
  const foreign={id:'t_synthetic_540',nombre:'Otra empresa QA',rut:'11.111.111-1'};
  for(const [id,records] of [[tenant,[worker,legacy]],[other,[foreign]]])await pool.query("INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by) VALUES($1,'trabajadores',$2::jsonb,1,$3)",[id,JSON.stringify(records),id===tenant?admin:null]);
@@ -35,9 +35,11 @@ test('authenticated profile update persists with actual UUID audit schema and en
   const denied=await request('consulta',{especialidad:'Denegada'},recordRevision(worker));assert.equal(denied.status,403);
   const saved=await request('client_admin',{especialidad:'Mecánico'},recordRevision(worker));assert.equal(saved.status,200,JSON.stringify(await saved.clone().json()));
   const response=await saved.json();assert.equal(response.record.especialidad,'Mecánico');
+  const invalidEmail=await request('client_admin',{email:'correo-invalido-nuevo'},response.revision);assert.equal(invalidEmail.status,409);assert.equal((await invalidEmail.json()).error,'INVALID_WORKER_EMAIL');
   const stale=await request('client_admin',{especialidad:'Obsoleta'},recordRevision(worker));assert.equal(stale.status,409);
   const rows=await pool.query("SELECT tenant_id,data FROM tenant_module_state WHERE tenant_id=ANY($1::uuid[]) AND module_key='trabajadores'",[[tenant,other]]);
   assert.equal(rows.rows.find(r=>r.tenant_id===tenant).data[0].especialidad,'Mecánico');
+  assert.equal(rows.rows.find(r=>r.tenant_id===tenant).data[0].email,'persona@example.test');
   assert.deepEqual(rows.rows.find(r=>r.tenant_id===tenant).data[1],legacy);
   assert.deepEqual(rows.rows.find(r=>r.tenant_id===other).data[0],foreign);
   const audit=await pool.query("SELECT entity_id,new_value FROM audit_log WHERE tenant_id=$1 AND action='worker.profile_updated'",[tenant]);
