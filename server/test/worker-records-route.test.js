@@ -7,7 +7,7 @@ import {recordRevision}from'../worker-records.js'
 let db,rejectAudit=false
 const worker={id:'qa-a',nombre:'Persona QA',rut:'11.111.111-1'}
 before(async()=>{
- db=new PGlite();await db.exec('CREATE TABLE tenant_module_state(tenant_id text,module_key text,data jsonb,version int DEFAULT 1,updated_by text,updated_at timestamptz DEFAULT now(),PRIMARY KEY(tenant_id,module_key));CREATE TABLE audit_log(tenant_id text,user_id text,entity_type text,entity_id text,action text,old_value jsonb,new_value jsonb);')
+ db=new PGlite();await db.exec('CREATE TABLE tenant_module_state(tenant_id text,module_key text,data jsonb,version int DEFAULT 1,updated_by text,updated_at timestamptz DEFAULT now(),PRIMARY KEY(tenant_id,module_key));CREATE TABLE audit_log(tenant_id text,user_id text,entity_type text,entity_id uuid,action text,old_value jsonb,new_value jsonb);')
  mock.method(pool,'connect',async()=>({query:(sql,params)=>{if(rejectAudit&&sql.includes('INSERT INTO audit_log'))throw new Error('audit unavailable');return db.query(sql,params)},release(){}}))
 })
 after(async()=>{mock.restoreAll();await db.close()})
@@ -27,14 +27,23 @@ test('scoped and paginated reads return only authorized requested information',a
  assert.equal((await invoke('/records/trabajadores/:workerId','get',{tenant:'b'})).statusCode,404)
 })
 test('profile patch updates one person despite invalid legacy peers, with audit and tenant isolation',async()=>{
- const result=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{nombre:'Nombre QA actualizado'},revision:recordRevision(worker)}})
+ const result=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{nombre:'Nombre QA actualizado',especialidad:'Mecánico'},revision:recordRevision(worker)}})
  assert.equal(result.statusCode,200);assert.equal(result.body.record.nombre,'Nombre QA actualizado')
  const rows=(await db.query("SELECT data FROM tenant_module_state WHERE tenant_id='a' AND module_key='trabajadores'")).rows[0].data
  assert.equal(rows[1].rut,'incorrecto')
  assert.equal((await db.query("SELECT data FROM tenant_module_state WHERE tenant_id='b' AND module_key='trabajadores'")).rows[0].data[0].nombre,'Otra empresa QA')
- assert.equal((await db.query('SELECT * FROM audit_log')).rows.length,1)
+ const audit=(await db.query('SELECT * FROM audit_log')).rows
+ assert.equal(audit.length,1);assert.equal(audit[0].entity_id,null);assert.equal(audit[0].new_value.workerId,'qa-a');assert.equal(rows[0].especialidad,'Mecánico')
  const stale=await invoke('/records/trabajadores/:workerId','patch',{body:{patch:{nombre:'Edición obsoleta'},revision:recordRevision(worker)}})
  assert.equal(stale.statusCode,409);assert.equal(stale.body.error,'RECORD_VERSION_CONFLICT')
+})
+test('UUID worker identifiers remain queryable in the audit entity id',async()=>{
+ const uuid='ba823396-73af-4f12-a894-5d312cd3b087',uuidWorker={...worker,id:uuid}
+ await db.query("UPDATE tenant_module_state SET data=$1::jsonb WHERE tenant_id='a' AND module_key='trabajadores'",[JSON.stringify([uuidWorker])])
+ const result=await invoke('/records/trabajadores/:workerId','patch',{id:uuid,body:{patch:{nombre:'Actualizada'},revision:recordRevision(uuidWorker)}})
+ assert.equal(result.statusCode,200)
+ const audit=(await db.query('SELECT entity_id,new_value FROM audit_log')).rows[0]
+ assert.equal(audit.entity_id,uuid);assert.equal(audit.new_value.workerId,uuid)
 })
 test('profile saves linked clients, rating and schedule and rejects another tenant client',async()=>{
  const patch={mineras:['qa-client'],calificacion:'cumple',regimen:'7x7'}
