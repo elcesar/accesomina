@@ -4,7 +4,7 @@ async function mockPortal(page) {
   const state = {
     empresa: { nombre: 'Empresa ficticia QA' },
     minas: [{ id: 'c1', nombre: 'Cliente ficticio QA' }],
-    trabajadores: [{ id: 'w1', nombre: 'Persona ficticia QA', rut: '11.111.111-1', mineras: ['c1'] }],
+    trabajadores: [{ id: 'w1', nombre: 'Persona ficticia QA', rut: '11.111.111-1', mineras: ['c1'], epp: { casco: 'Talla única' } }],
     mantenciones: [{ id: 'os1', codigo: 'QA-OS-01', minaId: 'c1', nombre: 'Orden ficticia QA' }],
     acreditacionesMandante: [{ id: 'acc_empresa_empresa_c1', tipo: 'empresa', refId: 'empresa', minaId: 'c1', estado: 'pendiente', responsable: 'Responsable QA', fileId: 'qa-file', evidenceName: 'evidencia-qa.pdf' }],
     inventoryItems: [{ id: 'item1', name: 'Herramienta ficticia QA', type: 'Herramienta', stock: 2, warehouseId: 'warehouse1', code: 'QA-HERR' }],
@@ -59,6 +59,9 @@ for (const width of [375, 768, 1024, 1440]) {
         const workerRow = table.locator('tbody tr').filter({ hasText: 'Persona ficticia QA' })
         const helmetCell = workerRow.locator('td').nth(4)
         await expect(helmetCell).toContainText('Casco pendiente de definir')
+        const historicalDetail = helmetCell.locator('small')
+        await expect(historicalDetail).toHaveText('Dato histórico: talla Talla única.')
+        expect(await historicalDetail.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(13)
         const helmetFit = await helmetCell.evaluate(td => {
           const cell = td.getBoundingClientRect()
           return [...td.querySelectorAll('.nk-badge,small')].every(item => {
