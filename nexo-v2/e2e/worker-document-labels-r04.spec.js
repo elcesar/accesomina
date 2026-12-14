@@ -60,7 +60,7 @@ test('la confirmación de eliminación documental permanece al menos cinco segun
   await page.getByRole('button', { name: 'Documentos y aptitudes', exact: true }).click()
   const documents = page.getByRole('group', { name: 'Documentos cargados' })
   await documents.getByRole('button', { name: 'Eliminar', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Eliminar documento' }).getByRole('button', { name: 'Eliminar documento' }).click()
+  await page.getByRole('alertdialog', { name: 'Eliminar documento' }).getByRole('button', { name: 'Eliminar documento' }).click()
   const message = page.getByText('Documento eliminado', { exact: true })
   await expect(message).toBeVisible()
   await page.clock.fastForward(5000)
