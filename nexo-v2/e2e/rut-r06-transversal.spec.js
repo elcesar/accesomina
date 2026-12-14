@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
-async function mockPortal(page) {
-  const worker = { id: 'worker-qa', nombre: 'Persona ficticia QA', rut: '111111111', disponibilidad: 'disponible' }
+async function mockPortal(page, rut = '111111111') {
+  const worker = { id: 'worker-qa', nombre: 'Persona ficticia QA', rut, disponibilidad: 'disponible' }
   const order = { id: 'order-qa', nombre: 'Orden ficticia QA', estado: 'abierta', personalReq: 1 }
   const state = {
     trabajadores: [worker], mantenciones: [order], asignaciones: [], restricted: [],
@@ -31,6 +31,13 @@ for (const width of [375, 1440]) {
       await mockPortal(page)
       await page.goto(path)
       await expect(page.locator(selector).filter({ hasText: '11.111.111-1' }).first()).toBeVisible()
+    })
+
+    test(`RUT histórico sin modificar en ${path} a ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await mockPortal(page, 'SIN RUT HISTÓRICO')
+      await page.goto(path)
+      await expect(page.locator(selector).filter({ hasText: 'SIN RUT HISTÓRICO' }).first()).toBeVisible()
     })
   }
 }
