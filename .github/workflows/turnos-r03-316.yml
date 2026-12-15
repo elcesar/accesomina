@@ -5,6 +5,7 @@ on:
     paths:
       - 'nexo-v2/src/pages/TurnosPage.jsx'
       - 'nexo-v2/e2e/turnos-r03-316.spec.js'
+      - 'nexo-v2/e2e/rut-r06-transversal.spec.js'
       - '.github/workflows/turnos-r03-316.yml'
   workflow_dispatch:
 
@@ -28,7 +29,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run build
       - name: Turnos — motivos, confirmación y recuperación de conflictos
-        run: pnpm exec playwright test e2e/turnos-r03-316.spec.js --workers=1
+        run: pnpm exec playwright test e2e/turnos-r03-316.spec.js e2e/rut-r06-transversal.spec.js --workers=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
