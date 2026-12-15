@@ -82,7 +82,11 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   const commercial=commercialDocumentsRequest(req,'requests.documents');
   if(commercial&&entityType!=='subscription_document')return res.status(400).json({error:'SUBSCRIPTION_DOCUMENT_TYPE_REQUIRED'});
   if(!commercial){assertEntityTypeAccess(req.auth,entityType);assertSubscriptionFileAccess(req.auth,entityType,{write:true});}
-  const id=crypto.randomUUID(),sha=crypto.createHash('sha256').update(req.file.buffer).digest('hex'),storageKey=`tenants/${req.auth.tenantId}/objects/${commercial?'commercial/':''}${sha}`;
+  // Worker evidence belongs to a specific person and may be removed separately.
+  // Sharing one file record for identical bytes also shares its owner, filename,
+  // permissions and deletion state. Keep a distinct object for every new upload;
+  // existing historical records are deliberately left untouched.
+  const id=crypto.randomUUID(),sha=crypto.createHash('sha256').update(req.file.buffer).digest('hex'),storageKey=`tenants/${req.auth.tenantId}/objects/${commercial?'commercial/':''}${sha}${entityType==='worker_document'?`-${id}`:''}`;
   const row=await withTenant(req.auth.tenantId,async client=>{
     await lockFileWrite(client,req,entityType);
     // Serialize new physical uploads with suspension and definitive tenant erasure.
