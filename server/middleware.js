@@ -63,5 +63,5 @@ export function errorHandler(error, req, res, next) {
   if(status>=500&&req.auth?.tenantId)withTenant(req.auth.tenantId,client=>client.query(`INSERT INTO operational_events(tenant_id,source,severity,event_type,message,context) VALUES($1,'api','error',$2,$3,$4::jsonb)`,[req.auth.tenantId,'request.failed',String(error.message||'Unexpected server error').slice(0,1000),JSON.stringify({method:req.method,path:req.path,code:error.code||null,userId:req.auth.userId})])).catch(()=>{});
   const details = status < 500 && /^SUBSCRIPTION_/.test(error.code || '') && error.details && typeof error.details === 'object'
     ? Object.fromEntries(Object.entries(error.details).filter(([key]) => ['used','limit','available','requested','planCode','state'].includes(key))) : {};
-  res.status(status).json({ error: error.code || 'SERVER_ERROR', message: status < 500 ? error.message : 'Unexpected server error', ...details });
+  res.status(status).json({ error: status >= 500 ? 'SERVER_ERROR' : (error.code || 'SERVER_ERROR'), message: status < 500 ? error.message : 'Unexpected server error', ...details });
 }

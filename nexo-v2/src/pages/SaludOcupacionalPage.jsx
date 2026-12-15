@@ -441,7 +441,7 @@ export default function SaludOcupacionalPage() {
           </label>
           <div className="nk-field">
             <label className="nk-label" htmlFor="nk-saludocupacional-7">Estado</label>
-            <select id="nk-saludocupacional-7" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+            <select data-readonly-consultation id="nk-saludocupacional-7" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
               <option value="todos">Todos</option>
               {COMPLIANCE_FILTERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>

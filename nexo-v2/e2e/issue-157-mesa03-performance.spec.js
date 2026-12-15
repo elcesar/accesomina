@@ -17,6 +17,7 @@ test('MESA-03: ficha muestra la escala aprobada y conserva la calificación hist
  await page.goto('/app/trabajadores/qa-mesa03')
  const select=page.getByLabel('Evaluación de desempeño — Ficha Trabajador')
  await expect(select).toBeVisible()
+ await expect(select).toHaveAccessibleDescription('Selecciona la evaluación de desempeño. Los valores históricos se conservan sin cambios hasta que selecciones una nueva evaluación.')
  const options=select.locator('option')
  await expect(options).toHaveText([
   'Sin evaluación','Insuficiente','Suficiente','Cumple','Destacado','Excepcional',
