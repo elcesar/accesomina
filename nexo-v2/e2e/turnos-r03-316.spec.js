@@ -302,3 +302,31 @@ test('el reintento global no desbloquea un conflicto sin versión válida de tur
   expect(fixture.writes).toHaveLength(2)
   expect(fixture.writes[1].changes.turnos.version).toBe(2)
 })
+
+
+test('el diálogo mantiene el foco con teclado y lo devuelve al cerrar', async ({ page }) => {
+  const fixture = await mockTurnos(page)
+  await openModal(page, { selectRequired: false })
+
+  const dialog = page.getByRole('dialog', { name: 'Programar jornada' })
+  const close = dialog.getByRole('button', { name: 'Cerrar' })
+  const cancel = dialog.getByRole('button', { name: 'Cancelar', exact: true })
+  const opener = page.getByRole('button', { name: 'Programar turno', exact: true })
+
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  expect(fixture.writes).toHaveLength(0)
+
+  await opener.click()
+  await expect(close).toBeFocused()
+  await cancel.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  expect(fixture.writes).toHaveLength(0)
+})
