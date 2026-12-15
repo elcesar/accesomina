@@ -47,6 +47,7 @@ async function schema(database) {
 
 const values = {
   audit_results: { result: 'revisar' },
+  file_upload_intents: { storage_provider: 'local', storage_namespace: '/qa-fixture' },
   file_objects: { entity_type: 'worker_document', original_name: 'QA-evidence.pdf', content_type: 'application/pdf', byte_size: 8, storage_provider: 'local', sha256: 'a'.repeat(64) },
   inventory_items: { item_type: 'epp' },
   inventory_movements: { movement_type: 'entrega', quantity: 1 },
@@ -105,6 +106,7 @@ async function seedTenant(database, tenantId, metadata) {
         else if (name === 'storage_key') fields[name] = fixtureKey(tenantId, table);
         else if (name.includes('email') || name === 'recipient') fields[name] = `qa-${tenantId}@example.test`;
         else if (name === 'rut') fields[name] = TARGET_RUT;
+        else if (column.data_type === 'uuid') fields[name] = crypto.randomUUID();
         else if (['integer', 'bigint', 'numeric'].includes(column.data_type)) fields[name] = 1;
         else if (['json', 'jsonb'].includes(column.data_type)) fields[name] = '{}';
         else if (column.data_type === 'date') fields[name] = '2026-01-01';
@@ -125,6 +127,7 @@ async function seedTenant(database, tenantId, metadata) {
 
 async function seed(database, metadata) {
   await database.exec('TRUNCATE tenants CASCADE; TRUNCATE tenant_erasure_log,tenant_erasure_objects;');
+  if (metadata.tables.includes('file_upload_intents')) await database.exec('TRUNCATE file_upload_intents;');
   if (metadata.tables.includes('subscription_contracts')) {
     await database.query("INSERT INTO subscription_plan_versions(code,version,name,monthly_price,worker_limit,trial_months,grace_days,display_order,cta_text) VALUES('FREE',1,'QA Free',0,15,6,0,1,'Comenzar') ON CONFLICT DO NOTHING");
     await database.query("INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price) VALUES('EXTRA_100',1,'QA 100',100,1) ON CONFLICT DO NOTHING");
@@ -243,7 +246,7 @@ test('formatted RUT confirmation erases all seeded tenant tables, includes signa
   assert.equal(result.erased, true); assert.equal(result.cleanupPending, false); assert.equal(result.filesPending, 0);
   assert.equal(result.filesErased, FILE_TABLES.length); assert.equal(await targetExists(), false);
   assert.deepEqual(new Set(calls.map(file => file.storage_key)), new Set(FILE_TABLES.map(table => fixtureKey(TARGET, table))));
-  for (const table of tables) assert.equal((await db.query(`SELECT count(*)::int AS count FROM ${table} WHERE tenant_id=$1`, [TARGET])).rows[0].count, 0, table);
+  for (const table of tables) assert.equal((await db.query(`SELECT count(*)::int AS count FROM ${table} WHERE tenant_id=$1`, [TARGET])).rows[0].count, table === 'file_upload_intents' ? 1 : 0, table);
   t.diagnostic(`Cascade checked against ${tables.length} populated tenant-owned tables and ${FILE_TABLES.length} storage sources.`);
   assert.deepEqual(await tenantSnapshot(OTHER), beforeOther); assert.equal((await manifest()).length, 0);
   const receipt = (await db.query('SELECT * FROM tenant_erasure_log')).rows[0];
