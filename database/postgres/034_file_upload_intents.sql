@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS file_upload_intents (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_file_upload_intents_tenant_pending
   ON file_upload_intents (tenant_id, storage_provider, storage_namespace, storage_key)
   WHERE state = 'pending';
+CREATE INDEX IF NOT EXISTS idx_file_upload_intents_review_pending
+  ON file_upload_intents (tenant_id, created_at DESC, id DESC)
+  WHERE state = 'pending';
 
 ALTER TABLE file_upload_intents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE file_upload_intents FORCE ROW LEVEL SECURITY;

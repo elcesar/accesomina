@@ -35,6 +35,45 @@ file_objects, tenant_state y otras tablas usan FORCE ROW LEVEL SECURITY. Ni el r
 
 En main previo a esta propuesta, files.js escribe el objeto antes de insertar file_objects dentro de la transacción: una caída o rollback puede dejar un objeto sin fila. El bloqueo del tenant y la deduplicación existentes no son un diario durable. Cualquier propuesta parcial de diario debe verificarse frente a todos los escritores y al inventario histórico; por sí sola no permite habilitar el borrado.
 
+## Herramientas de revisión parciales
+
+El borrador incorpora una consulta de solo lectura para la administración global
+que lista los intentos pendientes registrados de una empresa. La respuesta omite
+claves y ubicaciones físicas, y el perfil de la empresa advierte que una lista
+vacía no certifica ausencia de huérfanos. La consulta no modifica, resuelve ni
+elimina archivos; conserva la pausa y no sustituye un proceso auditable de
+reconciliación, que todavía debe implementarse.
+
+La ficha administrativa descarta respuestas de otras empresas o solicitudes ya
+superadas y pone en cuarentena local la empresa ante cualquier error de una
+mutación. Esta contención conservadora puede bloquear incluso un rechazo de
+validación y solo dura mientras la pantalla permanezca montada: no coordina
+otras pestañas ni confirma qué ocurrió tras una recarga. Deben implementarse
+idempotencia y control de concurrencia durables en el servidor antes de
+considerar resueltos esos resultados inciertos.
+
+La revisión del perfil depende de seleccionar una empresa todavía presente en
+el catálogo. Los intentos pueden sobrevivir a la eliminación definitiva, pero
+esa empresa ya no aparecería para abrir su perfil; el comprobante existente no
+provee a esta vista una asociación recuperable y validada con esos intentos. El
+endpoint por UUID no resuelve por sí solo su descubrimiento. Por tanto, el
+listado actual no acredita que soporte pueda revisar todos los pendientes de
+una empresa después de borrarla.
+
+Antes de habilitar el borrado se necesita diseñar, implementar y probar una
+asociación durable y protegida entre comprobante y evidencia pendiente, creada
+antes de eliminar la empresa. La asociación debe tener autorización y auditoría
+específicas y una política aprobada de privacidad, minimización y retención. No
+deducirla de prefijos de almacenamiento ni agregar consultas transversales o
+liberar la pausa mientras esas garantías no estén definidas y verificadas.
+
+El analizador `server/tenant-erasure-reference-inventory.js` compara metadatos
+del catálogo con una referencia anterior. Sus resultados son diagnósticos y no
+están conectados a la decisión de eliminar; siempre indican que no autorizan la
+eliminación. Cambios de esquema, privilegios insuficientes, contenido JSON,
+funciones, disparadores, escritores externos y almacenamiento requieren revisión
+independiente. No evalúa contenido de clientes ni corrige referencias.
+
 ## Transición y reversión por demostrar
 
 Infraestructura debe identificar todos los puntos de entrada, incluidos borrado, reintento, tareas, privilegios efectivos de hard_delete_tenant y acceso directo a almacenamiento. Aplicar una barrera externa a versiones antiguas, drenar solicitudes y procesos ya iniciados y tratar operaciones remotas de resultado incierto. Revocar permisos después de aceptar una solicitud no demuestra que terminó.
