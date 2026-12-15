@@ -1,5 +1,5 @@
 import { ActionButton } from '../components/ui/ActionButton.jsx'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconCheck, IconDeviceFloppy, IconRefresh, IconUsers } from '@tabler/icons-react'
 import { api } from '../services/api.js'
 import { applyTenantBranding } from '../services/theme.js'
@@ -22,6 +22,10 @@ export default function ConfiguracionPage() {
   const [saving, setSaving] = useState('')
   const [message, setMessage] = useState('')
   const [messageType, setMessageType] = useState('')
+  const messageRef = useRef(null)
+  useEffect(() => {
+    if (messageType === 'success' && message === 'Configuración guardada correctamente.') messageRef.current?.focus()
+  }, [message, messageType])
   const [logoPreview, setLogoPreview] = useState('')
   useEffect(() => () => { if (logoPreview) URL.revokeObjectURL(logoPreview) }, [logoPreview])
   const [smtpValidationRequested, setSmtpValidationRequested] = useState(false)
@@ -214,7 +218,7 @@ export default function ConfiguracionPage() {
         </div>
       </header>
 
-      {message && <p className={`nk-form-message${messageType === 'error' ? ' nk-form-message-error' : ''}`} role={messageType === 'error' ? 'alert' : 'status'}>{message}</p>}
+      {message && <p ref={messageRef} tabIndex={-1} className={`nk-form-message${messageType === 'error' ? ' nk-form-message-error' : ''}`} role={messageType === 'error' ? 'alert' : 'status'}>{message}</p>}
 
       <div className="nk-config-grid">
         <section className="nk-module-card nk-config-card">

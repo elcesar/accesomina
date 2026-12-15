@@ -414,6 +414,11 @@ export default function FichaTrabajadorPage() {
   const [emailError, setEmailError] = useState(null)
   const [emailFocusRequest, setEmailFocusRequest] = useState(0)
   const [ok, setOk] = useState(null)
+  useEffect(() => {
+    if (!ok) return undefined
+    const timer = setTimeout(() => setOk(null), 8000)
+    return () => clearTimeout(timer)
+  }, [ok])
   const [restricting, setRestricting] = useState(false)
   const [restrictionReason, setRestrictionReason] = useState('')
 
@@ -486,7 +491,6 @@ export default function FichaTrabajadorPage() {
       const nextWorker = { ...worker, ...(typeof worker.email === 'string' ? { email: normalizeEmail(worker.email) } : {}) }
       await persistWorker(nextWorker, `Actualización ficha ${worker.nombre}`)
       setOk('Cambios guardados correctamente')
-      setTimeout(() => setOk(null), 2500)
     } catch (e) {
       if (e.code === 'INVALID_WORKER_EMAIL') showEmailError(EMAIL_ERROR)
       else setError(e.message || 'Error al guardar')
@@ -501,7 +505,6 @@ export default function FichaTrabajadorPage() {
       const result = await api.post(`/state/workers/${encodeURIComponent(id)}/documents`, { item, reason })
       setWorker(current => ({ ...current, workerItems: [...(current.workerItems || []), result.item || item] }))
       setOk('Documentación actualizada')
-      setTimeout(() => setOk(null), 2500)
     } catch (e) {
       setError(e.message || 'Error al guardar documentación')
       throw e
@@ -514,7 +517,6 @@ export default function FichaTrabajadorPage() {
       await api.delete(`/state/workers/${encodeURIComponent(id)}/documents/${encodeURIComponent(item.id)}`)
       setWorker(current => ({ ...current, workerItems: (current.workerItems || []).filter(document => document.id !== item.id) }))
       setOk('Documento eliminado')
-      setTimeout(() => setOk(null), 2500)
     } catch (e) {
       setError(e.message || 'Error al eliminar documentación')
       throw e
@@ -575,7 +577,6 @@ export default function FichaTrabajadorPage() {
       setAssignments(nextAssignments)
       setStateData(current => ({ ...current, restricted: nextRestrictions }))
       setOk('Estado de la persona actualizado')
-      setTimeout(() => setOk(null), 2500)
     } catch (cause) { setError(cause.message || 'No fue posible actualizar el estado') } finally { setSaving(false) }
   }
 

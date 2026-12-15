@@ -96,6 +96,7 @@ test('Configuración muestra una sola confirmación local y conserva sólo el er
   await expect(localFeedback(page)).toHaveCount(1)
   await expect(localFeedback(page)).toHaveAttribute('role', 'status')
   await expect(localFeedback(page)).toContainText('Configuración guardada correctamente.')
+  await expect(localFeedback(page)).toBeFocused()
   await expect(globalFeedback(page)).toHaveCount(0)
   expect(api.calls.filter(call => call.path === '/api/settings')).toHaveLength(1)
 
