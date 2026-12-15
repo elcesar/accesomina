@@ -1,5 +1,5 @@
 import { separateServiceEnabled, separateServiceForModule, separateServiceForEntity } from './subscription-entitlements.js';
-import { isAdministrator, moduleAccessKey, userCanReadModule } from '../shared/role-access.js';
+import { hasServiceContractReference, isAdministrator, moduleAccessKey, requiresExplicitModuleGrant, userCanReadModule } from '../shared/role-access.js';
 
 const ENTITY_MODULES = new Map([
   ['worker', 'trabajadores'], ['person', 'trabajadores'], ['persona', 'trabajadores'],
@@ -33,7 +33,10 @@ export function canAccessModule(auth, moduleKey) {
   const key = moduleAccessKey(moduleKey)
   if (!companyModuleIsEnabled(auth, key)) return false
   const service=separateServiceForModule(key);
-  if(auth?.subscriptionManaged&&service&&!separateServiceEnabled(auth.subscriptionServices,service))return false;
+  // Newly assignable operational roles must have a verified independent
+  // service even on older, unmanaged company contracts. Do not infer a licence.
+  if((auth?.subscriptionManaged || requiresExplicitModuleGrant(auth?.role,key)) && service && !separateServiceEnabled(auth.subscriptionServices,service))return false;
+  if (requiresExplicitModuleGrant(auth?.role,key) && !hasServiceContractReference(auth?.subscriptionServices?.[service])) return false;
   return userCanReadModule({ role: auth?.role, modules: auth?.permissions?.modules }, key)
 }
 
