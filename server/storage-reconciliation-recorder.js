@@ -60,7 +60,8 @@ export function createStorageReconciliationRecorder({ tenantQuery = withTenant }
         ORDER BY created_at,id LIMIT $2`, [tenantId, LIMIT + 1])).rows;
       if (intents.length > LIMIT) throw fail(409, 'RECONCILIATION_INTENT_LIMIT');
       const registered = (await client.query(`SELECT storage_provider,storage_key
-        FROM file_objects WHERE tenant_id=$1 AND storage_key IS NOT NULL`, [tenantId])).rows;
+        FROM file_objects WHERE tenant_id=$1 AND storage_key IS NOT NULL LIMIT $2`, [tenantId, LIMIT + 1])).rows;
+      if (registered.length > LIMIT) throw fail(409, 'RECONCILIATION_REGISTERED_LIMIT');
       const fileRefs = new Set(registered.map(row =>
         JSON.stringify([row.storage_provider, row.storage_key])));
       const observations = [
