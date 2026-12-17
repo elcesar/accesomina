@@ -86,7 +86,7 @@ test('Panel, centro operativo y ficha de cliente excluyen órdenes finalizadas o
   })
 
   await page.goto('/app')
-  await expect(metric(page, 'OS activas')).toContainText('3')
+  await expect(metric(page, /OS activas|Órdenes de servicio activas/)).toContainText('3')
   await expect(page.getByText('3 órdenes de servicio activas')).toBeVisible()
 
   await page.goto('/app/operaciones')
