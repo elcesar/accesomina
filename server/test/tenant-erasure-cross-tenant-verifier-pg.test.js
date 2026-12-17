@@ -62,7 +62,9 @@ test('global RLS verifier observes foreign references that ordinary role cannot 
   } finally {
     await owner.query('DELETE FROM worker_documents WHERE s3_key=$1', [key]).catch(() => {});
     if (ready) {
+      await owner.query(`DROP OWNED BY ${privileged}`).catch(() => {});
       await owner.query(`DROP ROLE IF EXISTS ${privileged}`).catch(() => {});
+      await owner.query(`DROP OWNED BY ${restricted}`).catch(() => {});
       await owner.query(`DROP ROLE IF EXISTS ${restricted}`).catch(() => {});
     }
     await owner.end();
