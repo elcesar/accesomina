@@ -16,6 +16,9 @@ const PLATFORM = '33333333-3333-4333-8333-333333333333';
 const ACTOR = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const TARGET_RUT = '13.848.379-7';
 const FILE_TABLES = ['file_objects', 'worker_documents', 'occupational_exams', 'courses', 'worker_items', 'digital_signatures'];
+// #521 forensic evidence intentionally survives tenant deletion; legacy cascade
+// fixtures must not fabricate cleanup of these append-only records.
+const PERSISTENT_REVIEW_TABLES = new Set(['storage_reconciliation_runs', 'storage_reconciliation_observations']);
 const fixtureKey = (tenant, table) => `tenants/${tenant}/QA-private-${table}.pdf`;
 const eraseInput = patch => ({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: `ELIMINAR ${TARGET_RUT}`, ...patch });
 let db, tables, columns, foreignKeys;
@@ -43,7 +46,7 @@ async function schema(database) {
     JOIN LATERAL unnest(c.conkey,c.confkey) AS k(local_key,foreign_key) ON true
     JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.local_key
     JOIN pg_attribute b ON b.attrelid=r.oid AND b.attnum=k.foreign_key WHERE c.contype='f'`)).rows;
-  return { tables: [...new Set(cols.map(column => column.table_name))], columns: cols, foreignKeys: fks };
+  return { tables: [...new Set(cols.map(column => column.table_name))].filter(table => !PERSISTENT_REVIEW_TABLES.has(table)), columns: cols, foreignKeys: fks };
 }
 
 const values = {
