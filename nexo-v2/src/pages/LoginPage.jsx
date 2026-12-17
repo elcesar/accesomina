@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { publicAsset } from '../services/public-asset.js'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../services/auth.jsx'
@@ -32,6 +32,10 @@ export default function LoginPage() {
   const [emailValidationRequested, setEmailValidationRequested] = useState(false)
   const [mfaRequired, setMfaRequired] = useState(false)
   const [mfaCode, setMfaCode] = useState('')
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false)
+  // Keep the feedback child stable while editing: VisibleFeedback focuses only
+  // when the actual error changes, rather than after every keystroke.
+  const errorContent = useMemo(() => <p>{error}</p>, [error])
   const passwordReset = location.state?.passwordReset === true
 
   const handleChange = (e) => {
@@ -212,24 +216,29 @@ export default function LoginPage() {
                 </div>
               </>
             ) : (
-              <Field label="Código de autenticación" htmlFor="login-mfa" required>
+              <>
+              <Field label={useRecoveryCode ? 'Código de recuperación' : 'Código de autenticación'} htmlFor="login-mfa" required>
                 <input
                   id="login-mfa"
                   className="nk-input nk-login-mfa-input"
                   value={mfaCode}
                   onChange={e => setMfaCode(e.target.value)}
-                  placeholder="000000"
-                  maxLength={6}
+                  placeholder={useRecoveryCode ? 'ABCD-1234' : '000000'}
+                  maxLength={useRecoveryCode ? 9 : 6}
                   autoFocus
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
+                  inputMode={useRecoveryCode ? 'text' : 'numeric'}
+                  autoComplete={useRecoveryCode ? 'off' : 'one-time-code'}
                 />
               </Field>
+              <button type="button" className="nk-login-back" onClick={() => { setUseRecoveryCode(current => !current); setMfaCode(''); setError(null); document.getElementById('login-mfa')?.focus() }}>
+                {useRecoveryCode ? 'Usar código de autenticación' : 'Usar código de recuperación'}
+              </button>
+              </>
             )}
 
             {error && (
               <VisibleFeedback className="nk-login-error">
-                <p>{error}</p>
+                {errorContent}
               </VisibleFeedback>
             )}
 
@@ -246,7 +255,7 @@ export default function LoginPage() {
               <button
                 className="nk-login-back"
                 type="button"
-                onClick={() => { setMfaRequired(false); setMfaCode(''); setError(null) }}
+                onClick={() => { setMfaRequired(false); setMfaCode(''); setUseRecoveryCode(false); setError(null) }}
               >
                 ← Volver al formulario
               </button>
