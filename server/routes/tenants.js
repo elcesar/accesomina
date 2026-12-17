@@ -5,11 +5,13 @@ import { appendAudit } from '../audit.js';
 import { allowRoles } from '../middleware.js';
 import { hashPassword, isValidRut, normalizeEmail, normalizeRut, randomToken, sha256 } from '../security.js';
 import { tenantErasureService } from '../tenant-erasure-service.js';
+import { createUploadIntentReviewRouter } from './upload-intent-review.js';
 import { deliverAccountApproval } from '../account-approval-email.js';
 import { activateInitialSubscription, createSubscriptionRequest, lockSubscriptionTenant } from '../subscriptions.js';
 
 export const tenantsRouter=Router();
 tenantsRouter.use(allowRoles('domian_admin'));
+tenantsRouter.use('/:tenantId/upload-intents', createUploadIntentReviewRouter());
 
 const plans={esencial:{users:3,workers:30,storage:1024},gestion:{users:8,workers:100,storage:5120},operaciones:{users:15,workers:250,storage:10240},integral:{users:30,workers:1000,storage:51200}};
 const text=value=>String(value??'').trim();

@@ -6,8 +6,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
+import { pool } from '../db.js';
 import { tenantsRouter } from '../routes/tenants.js';
-import { createTenantErasureService, tenantErasureService } from '../tenant-erasure-service.js';
+import { createTenantErasureService, createUnsafeErasureServiceForIsolatedTestsOnly, tenantErasureService } from '../tenant-erasure-service.js';
 
 const TARGET = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -47,6 +48,7 @@ async function schema(database) {
 
 const values = {
   audit_results: { result: 'revisar' },
+  file_upload_intents: { storage_provider: 'local', storage_namespace: '/qa-fixture' },
   file_objects: { entity_type: 'worker_document', original_name: 'QA-evidence.pdf', content_type: 'application/pdf', byte_size: 8, storage_provider: 'local', sha256: 'a'.repeat(64) },
   inventory_items: { item_type: 'epp' },
   inventory_movements: { movement_type: 'entrega', quantity: 1 },
@@ -105,6 +107,7 @@ async function seedTenant(database, tenantId, metadata) {
         else if (name === 'storage_key') fields[name] = fixtureKey(tenantId, table);
         else if (name.includes('email') || name === 'recipient') fields[name] = `qa-${tenantId}@example.test`;
         else if (name === 'rut') fields[name] = TARGET_RUT;
+        else if (column.data_type === 'uuid') fields[name] = crypto.randomUUID();
         else if (['integer', 'bigint', 'numeric'].includes(column.data_type)) fields[name] = 1;
         else if (['json', 'jsonb'].includes(column.data_type)) fields[name] = '{}';
         else if (column.data_type === 'date') fields[name] = '2026-01-01';
@@ -125,6 +128,7 @@ async function seedTenant(database, tenantId, metadata) {
 
 async function seed(database, metadata) {
   await database.exec('TRUNCATE tenants CASCADE; TRUNCATE tenant_erasure_log,tenant_erasure_objects;');
+  if (metadata.tables.includes('file_upload_intents')) await database.exec('TRUNCATE file_upload_intents;');
   if (metadata.tables.includes('subscription_contracts')) {
     await database.query("INSERT INTO subscription_plan_versions(code,version,name,monthly_price,worker_limit,trial_months,grace_days,display_order,cta_text) VALUES('FREE',1,'QA Free',0,15,6,0,1,'Comenzar') ON CONFLICT DO NOTHING");
     await database.query("INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price) VALUES('EXTRA_100',1,'QA 100',100,1) ON CONFLICT DO NOTHING");
@@ -152,7 +156,7 @@ after(async () => { await db?.close(); });
 beforeEach(async () => { await seed(db, { tables, columns, foreignKeys }); });
 
 function fixtureService({ database = db, beforeSql = async () => {}, afterSql = async () => {}, onRelease = () => {}, runQuery, eraseFiles = async () => {} } = {}) {
-  return createTenantErasureService({
+  return createUnsafeErasureServiceForIsolatedTestsOnly({
     connect: async () => ({
       query: async (sql, params) => { await beforeSql(sql, params); const result = await database.query(sql, params); await afterSql(sql, params, result); return result; },
       release: onRelease,
@@ -190,6 +194,50 @@ test('the three administrative erasure endpoints reject every company role and u
   assert.equal(await targetExists(), true); assert.equal((await manifest()).length, 0);
 });
 
+for (const [owner, label] of [[TARGET, 'target'], [OTHER, 'other company']]) {
+  test(`public service hold preserves a shared object under the ${label} prefix and an orphan`, async () => {
+    // The database and objects here are fictional fixtures. Both companies
+    // refer to the same key; its prefix does not establish exclusive ownership.
+    const shared = `tenants/${owner}/objects/shared-qa.pdf`;
+    const orphan = `tenants/${TARGET}/objects/orphan-qa.pdf`;
+    const references = await db.query('UPDATE worker_documents SET s3_key=$1 WHERE tenant_id IN ($2,$3) RETURNING tenant_id', [shared, TARGET, OTHER]);
+    assert.deepEqual(new Set(references.rows.map(row => row.tenant_id)), new Set([TARGET, OTHER]));
+    const beforeTarget = await tenantSnapshot(TARGET), beforeOther = await tenantSnapshot(OTHER);
+    const objects = new Map([[shared, 'fictional shared object'], [orphan, 'fictional orphan']]);
+    const calls = [];
+    const service = createTenantErasureService({
+      connect: async () => { calls.push('connect'); throw new Error('Unexpected database connection'); },
+      runQuery: async () => { calls.push('query'); throw new Error('Unexpected database query'); },
+      eraseFiles: async files => { calls.push('eraseFiles'); for (const file of files) objects.delete(file.storage_key); },
+    });
+    await assert.rejects(() => service.erase(eraseInput()), { status: 423, code: 'TENANT_ERASURE_SAFETY_HOLD' });
+    await assert.rejects(() => service.cleanup('a'.repeat(64)), { status: 423, code: 'TENANT_ERASURE_SAFETY_HOLD' });
+    assert.deepEqual(calls, [], 'the public service must stop before opening the database or touching storage');
+    assert.deepEqual(await tenantSnapshot(TARGET), beforeTarget);
+    assert.deepEqual(await tenantSnapshot(OTHER), beforeOther);
+    assert.equal(objects.get(shared), 'fictional shared object');
+    assert.equal(objects.get(orphan), 'fictional orphan');
+  });
+}
+
+test('erasure routes reject company roles and the production singleton holds global admin before database access', async t => {
+  let connections = 0, queries = 0;
+  t.mock.method(pool, 'connect', async () => { connections++; throw new Error('Unexpected database connection'); });
+  t.mock.method(pool, 'query', async () => { queries++; throw new Error('Unexpected database query'); });
+  for (const [method, endpoint] of [['delete', '/:id/data'], ['post', '/erasure-cleanup/:fingerprint']]) {
+    const params = { id: TARGET, fingerprint: 'a'.repeat(64) };
+    for (const role of ['client_admin', 'rrhh', 'prevencion', 'acreditacion', 'consulta', undefined]) {
+      const denied = await callRoute(method, endpoint, { role, params, body: eraseInput() });
+      assert.equal(denied.statusCode, 403);
+      assert.equal(denied.body.error, 'PERMISSION_DENIED');
+    }
+    await assert.rejects(() => callRoute(method, endpoint, { role: 'domian_admin', params, body: eraseInput() }),
+      { status: 423, code: 'TENANT_ERASURE_SAFETY_HOLD' });
+  }
+  assert.equal(connections, 0);
+  assert.equal(queries, 0);
+});
+
 test('active or platform companies and invalid reason or literal confirmation cannot erase data', async () => {
   const calls = [], service = fixtureService({ eraseFiles: async files => calls.push(...files) });
   const invalid = [
@@ -213,7 +261,7 @@ test('PostgreSQL serializes deletion against an in-flight upload lock', { skip: 
   try {
     await uploader.query('BEGIN');
     await uploader.query('SELECT id FROM tenants WHERE id=$1 FOR SHARE', [TARGET]);
-    const service = createTenantErasureService({
+    const service = createUnsafeErasureServiceForIsolatedTestsOnly({
       connect: async () => ({ query: async (sql, params) => {
         const result = await worker.query(sql, params);
         if (sql === 'BEGIN') await worker.query("SET LOCAL lock_timeout = '300ms'");
@@ -243,7 +291,7 @@ test('formatted RUT confirmation erases all seeded tenant tables, includes signa
   assert.equal(result.erased, true); assert.equal(result.cleanupPending, false); assert.equal(result.filesPending, 0);
   assert.equal(result.filesErased, FILE_TABLES.length); assert.equal(await targetExists(), false);
   assert.deepEqual(new Set(calls.map(file => file.storage_key)), new Set(FILE_TABLES.map(table => fixtureKey(TARGET, table))));
-  for (const table of tables) assert.equal((await db.query(`SELECT count(*)::int AS count FROM ${table} WHERE tenant_id=$1`, [TARGET])).rows[0].count, 0, table);
+  for (const table of tables) assert.equal((await db.query(`SELECT count(*)::int AS count FROM ${table} WHERE tenant_id=$1`, [TARGET])).rows[0].count, table === 'file_upload_intents' ? 1 : 0, table);
   t.diagnostic(`Cascade checked against ${tables.length} populated tenant-owned tables and ${FILE_TABLES.length} storage sources.`);
   assert.deepEqual(await tenantSnapshot(OTHER), beforeOther); assert.equal((await manifest()).length, 0);
   const receipt = (await db.query('SELECT * FROM tenant_erasure_log')).rows[0];
