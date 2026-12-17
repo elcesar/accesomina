@@ -1,14 +1,14 @@
 name: Tenant erasure cross-tenant RLS QA
 on:
   pull_request:
-    paths: ['server/tenant-erasure*.js', 'server/test/tenant-erasure-cross-tenant-rls.test.js', 'server/test/tenant-erasure-hold-http.test.js', 'database/postgres/**', 'nexo-v2/src/pages/AdministracionClientesPage.jsx', '.github/workflows/tenant-erasure-cross-tenant-rls.yml']
+    paths: ['server/**', 'database/postgres/**', 'nexo-v2/src/pages/AdministracionClientesPage.jsx', 'nexo-v2/src/components/admin/**', 'nexo-v2/e2e/admin-control-race.spec.js', 'nexo-v2/e2e/upload-intent-review.spec.js', '.github/workflows/tenant-erasure-cross-tenant-rls.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   restricted-postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -35,7 +35,29 @@ jobs:
         run: node --test server/test/tenant-erasure-cross-tenant-rls.test.js
       - name: Verify the hold at the HTTP boundary
         run: node --test server/test/tenant-erasure-hold-http.test.js
+      - name: Verify upload-intent and diagnostic logic
+        run: |
+          node --test server/test/tenant-erasure-reference-inventory.test.js
+          node --test server/test/upload-intent-review.test.js
+          node --test server/test/tenant-erasure-ownership-safety.test.js
+          node --test server/test/tenant-erasure-upload.test.js
+      - name: Provision disposable second PostgreSQL database
+        run: |
+          node --input-type=module -e "import pg from 'pg'; const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect(); try { await client.query('CREATE DATABASE nexo_erasure_qa'); } finally { await client.end(); }"
+      - name: Test concurrent upload intents under restricted PostgreSQL RLS
+        env:
+          ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+          NEXO_DISPOSABLE_UPLOAD_INTENT_QA: '1'
+        run: node --test server/test/file-upload-intent-concurrency-pg.test.js
       - run: npm install --ignore-scripts
         working-directory: nexo-v2
       - run: npm run build
+        working-directory: nexo-v2
+      - name: Verify review UI data validation
+        run: node --test nexo-v2/test/upload-intent-review-model.test.js
+      - name: Install Chromium for isolated UI tests
+        run: npx playwright install --with-deps chromium
+        working-directory: nexo-v2
+      - name: Verify administrative race safety and upload review
+        run: npx playwright test e2e/admin-control-race.spec.js e2e/upload-intent-review.spec.js --project=chromium
         working-directory: nexo-v2
