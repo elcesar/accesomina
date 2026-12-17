@@ -23,6 +23,7 @@ async function setup(){
     CREATE POLICY file_owner ON file_objects
       USING(tenant_id::text=current_setting('app.current_tenant_id',true))
       WITH CHECK(tenant_id::text=current_setting('app.current_tenant_id',true));`);
+  await db.query("SELECT set_config('app.current_tenant_id',$1,false)",[A]);
   const tenantQuery=async(tenantId,fn)=>{
     await db.exec('BEGIN');
     try{
