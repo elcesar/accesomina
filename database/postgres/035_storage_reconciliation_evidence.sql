@@ -44,3 +44,20 @@ CREATE POLICY storage_reconciliation_observations_tenant ON storage_reconciliati
 
 -- No UPDATE / DELETE privileges should be granted to operational review roles.
 -- This table does not implement any physical deletion or automated clearance.
+
+-- Review evidence is append-only even for a table owner; retention and
+-- controlled purging require a separately reviewed future migration.
+CREATE OR REPLACE FUNCTION prevent_storage_reconciliation_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+  RAISE EXCEPTION 'storage reconciliation evidence is append-only';
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_immutable_storage_reconciliation_runs ON storage_reconciliation_runs;
+CREATE TRIGGER trg_immutable_storage_reconciliation_runs
+  BEFORE UPDATE OR DELETE ON storage_reconciliation_runs
+  FOR EACH ROW EXECUTE FUNCTION prevent_storage_reconciliation_mutation();
+DROP TRIGGER IF EXISTS trg_immutable_storage_reconciliation_observations ON storage_reconciliation_observations;
+CREATE TRIGGER trg_immutable_storage_reconciliation_observations
+  BEFORE UPDATE OR DELETE ON storage_reconciliation_observations
+  FOR EACH ROW EXECUTE FUNCTION prevent_storage_reconciliation_mutation();
