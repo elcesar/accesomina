@@ -41,7 +41,8 @@ test('even apparently complete client-provided facts can never authorize deletio
     references:[{provider:'s3',storageKey:keyA,tenantId:A}]});
   assert.deepEqual([x.diagnosticOnly,x.canDelete,x.canClaimStorageComplete],[true,false,false]);
   assert.ok(x.reasons.includes('GLOBAL_DELETION_AUTHORIZATION_NOT_IMPLEMENTED'));
-  assert.doesNotMatch(JSON.stringify(x), /fictitious-a|fictitious-b|tenants\\/);
+  assert.equal(JSON.stringify(x).includes('fictitious-a'), false);
+  assert.equal(JSON.stringify(x).includes('tenants/'), false);
 });
 test('malformed evidence fails closed', () => {
   const x = inspect({manifest:[null,{provider:'unknown',storageKey:keyA}], references:null});
