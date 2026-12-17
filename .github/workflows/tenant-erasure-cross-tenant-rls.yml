@@ -33,6 +33,8 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Verify restricted RLS protects cross-company references
         run: node --test server/test/tenant-erasure-cross-tenant-rls.test.js
+      - name: Verify consolidated storage evidence remains fail-closed
+        run: node --test server/test/tenant-erasure-storage-review.test.js
       - name: Verify the hold at the HTTP boundary
         run: node --test server/test/tenant-erasure-hold-http.test.js
       - name: Verify upload-intent and diagnostic logic
