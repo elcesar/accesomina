@@ -46,6 +46,8 @@ test('persists an orphan observation without deleting storage or declaring compl
     const saved=(await db.query('SELECT observation_type,storage_key FROM storage_reconciliation_observations')).rows;
     assert.deepEqual(saved,[{observation_type:'external_object_unattributed',storage_key:aKey}]);
     assert.equal((await db.query('SELECT status FROM storage_reconciliation_runs')).rows[0].status,'review_required');
+    await assert.rejects(db.query("UPDATE storage_reconciliation_runs SET status='review_required' WHERE id=$1",[r.runId]),/append-only/);
+    await assert.rejects(db.query('DELETE FROM storage_reconciliation_observations WHERE run_id=$1',[r.runId]),/append-only/);
   }finally{await db.close();}
 });
 test('persists uncertain upload attempts across recorder instances and repeat runs',async()=>{
