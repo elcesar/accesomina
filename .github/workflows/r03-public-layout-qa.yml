@@ -3,6 +3,9 @@ name: R03 public layout QA
 on:
   pull_request:
     paths:
+      - 'nexo-v2/vite.config.js'
+      - 'nexo-v2/src/config/public-pages.js'
+      - 'nexo-v2/test/public-sitemap.test.js'
       - 'nexo-v2/src/styles/layout/public-layout.css'
       - 'nexo-v2/src/styles/subscriptions.css'
       - 'nexo-v2/e2e/public-typography.spec.js'
@@ -29,6 +32,8 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run build
+      - name: Validate built public sitemap
+        run: node --test test/public-sitemap.test.js
       - name: R03 public navigation, typography and plan gutters
         run: pnpm exec playwright test e2e/public-typography.spec.js --workers=1
       - uses: actions/upload-artifact@v4

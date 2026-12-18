@@ -69,6 +69,35 @@ async function storeFile(storageKey, file) {
     await s3.send(new PutObjectCommand({ Bucket:config.aws.bucket,Key:storageKey,Body:file.buffer,ContentType:file.mimetype,ServerSideEncryption:'AES256',Metadata:{originalname:safeName(file.originalname)} }));
   } else { const target=path.join(config.uploadDir,storageKey);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,file.buffer,{mode:0o600}); }
 }
+// #520: Local-only compensation for an upload known to have created a new
+// path. A previously present object, committed row or uncertain S3 write must
+// remain under durable reconciliation (#521). Never call S3 DeleteObject.
+async function compensateNewLocalFile(tenantId,intentId,storageKey) {
+  if(config.fileStorage!=='local')return false;
+  return withTenant(tenantId,async client=>{
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[storageKey]);
+    const intent=(await client.query(`SELECT state FROM file_upload_intents
+      WHERE id=$1 AND tenant_id=$2 AND storage_key=$3 FOR UPDATE`,
+      [intentId,tenantId,storageKey])).rows[0];
+    if(!intent||intent.state!=='pending')return false;
+    const existing=(await client.query(`SELECT id FROM file_objects
+      WHERE tenant_id=$1 AND storage_key=$2`,[tenantId,storageKey])).rows[0];
+    if(existing)return false; // Includes soft-deleted rows.
+    const localPath=path.join(config.uploadDir,storageKey);
+    // Never clear an intent solely because fs.rm({force:true}) did not fail:
+    // if a write returned uncertain status, the bytes must be positively
+    // observed before an attempted cleanup can count as completed.
+    try { await fs.stat(localPath); }
+    catch(error){if(error.code==='ENOENT')return false;throw error;}
+    await fs.rm(localPath,{force:true});
+    try { await fs.stat(localPath); throw new Error('LOCAL_UPLOAD_COMPENSATION_NOT_REMOVED'); }
+    catch(error){if(error.code!=='ENOENT')throw error;}
+    await client.query(`UPDATE file_upload_intents
+      SET state='not_stored',updated_at=now()
+      WHERE id=$1 AND tenant_id=$2 AND state='pending'`,[intentId,tenantId]);
+    return true;
+  });
+}
 export async function readStoredFile(file){if(file.storage_provider==='s3'){const object=await s3.send(new GetObjectCommand({Bucket:config.aws.bucket,Key:file.storage_key}));return Buffer.from(await object.Body.transformToByteArray());}return fs.readFile(path.join(config.uploadDir,file.storage_key));}
 
 filesRouter.get('/status', allowRoles('domian_admin','client_admin','rrhh','prevencion','acreditacion'), (req,res) => {
@@ -83,22 +112,51 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   if(commercial&&entityType!=='subscription_document')return res.status(400).json({error:'SUBSCRIPTION_DOCUMENT_TYPE_REQUIRED'});
   if(!commercial){assertEntityTypeAccess(req.auth,entityType);assertSubscriptionFileAccess(req.auth,entityType,{write:true});}
   const id=crypto.randomUUID(),sha=crypto.createHash('sha256').update(req.file.buffer).digest('hex'),storageKey=`tenants/${req.auth.tenantId}/objects/${commercial?'commercial/':''}${sha}`;
-  const row=await withTenant(req.auth.tenantId,async client=>{
+  const intentId=crypto.randomUUID(),storageNamespace=config.fileStorage==='s3'?config.aws.bucket:config.uploadDir;
+  // The intent must commit before any physical write. An unresolved attempt is
+  // retained even across process failure or deletion of the company.
+  await withTenant(req.auth.tenantId,async client=>{
+    await lockFileWrite(client,req,entityType);
+    const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
+    if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    const intent=(await client.query(`INSERT INTO file_upload_intents (id,tenant_id,storage_provider,storage_namespace,storage_key)
+      VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (tenant_id,storage_provider,storage_namespace,storage_key) WHERE state='pending'
+      DO NOTHING RETURNING id`,[intentId,req.auth.tenantId,config.fileStorage,storageNamespace,storageKey])).rows[0];
+    if(!intent)throw Object.assign(new Error('Este archivo tiene una carga en curso o pendiente de revisión.'),{status:409,code:'FILE_UPLOAD_RECONCILIATION_REQUIRED'});
+  });
+  let physicalWriteStarted=false;
+  let localPathKnownAbsent=false;
+  let row;
+  try { row=await withTenant(req.auth.tenantId,async client=>{
     await lockFileWrite(client,req,entityType);
     // Serialize new physical uploads with suspension and definitive tenant erasure.
     const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
     if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
     // Serialize uploads of identical content, including restoration of soft-deleted objects.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[storageKey]);
+    const markLinked=async()=>{
+      const result=await client.query(`UPDATE file_upload_intents SET state='linked',updated_at=now()
+        WHERE id=$1 AND tenant_id=$2 AND state='pending' RETURNING id`,[intentId,req.auth.tenantId]);
+      if(!result.rows[0])throw Object.assign(new Error('No fue posible registrar la carga.'),{status:503,code:'FILE_UPLOAD_INTENT_UNAVAILABLE'});
+    };
     const existing=(await client.query(`SELECT id,original_name,content_type,byte_size,malware_status,created_at,deleted_at
       FROM file_objects WHERE tenant_id=$1 AND storage_key=$2 FOR UPDATE`,[req.auth.tenantId,storageKey])).rows[0];
     if(existing && !existing.deleted_at){
       await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:existing.id,action:'file.reused',newValue:{requestedEntityType:entityType,requestedEntityId:entityId,sha256:sha}});
+      await markLinked();
       const {deleted_at,...active}=existing;
       return {...active,deduplicated:true};
     }
     const malwareStatus=await scanFile(req.file);
     if(malwareStatus==='blocked')throw Object.assign(new Error('Malware detected'),{status:422,code:'MALWARE_DETECTED'});
+    if(config.fileStorage==='local'){
+      // Never remove a pre-existing local object: this request may only be
+      // a restoration or an overwrite of an unattributed historical key.
+      try{await fs.stat(path.join(config.uploadDir,storageKey));}
+      catch(error){if(error.code==='ENOENT')localPathKnownAbsent=true;else throw error;}
+    }
+    physicalWriteStarted=true;
     await storeFile(storageKey,req.file);
     if(existing){
       // Keep the original ID: other historical references may still point to it.
@@ -110,6 +168,7 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
         RETURNING id,original_name,content_type,byte_size,malware_status,created_at`,
         [existing.id,req.auth.tenantId,req.auth.userId,entityType,entityId,safeName(req.file.originalname),req.file.mimetype,req.file.size,config.fileStorage,sha,malwareStatus])).rows[0];
       await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:existing.id,action:'file.restored',newValue:{entityType,entityId,sha256:sha}});
+      await markLinked();
       return restored;
     }
     const result=(await client.query(`INSERT INTO file_objects (id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status)
@@ -117,8 +176,21 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
       RETURNING id,original_name,content_type,byte_size,malware_status,created_at`,
       [id,req.auth.tenantId,req.auth.userId,entityType,entityId,safeName(req.file.originalname),req.file.mimetype,req.file.size,config.fileStorage,storageKey,sha,malwareStatus])).rows[0];
     await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:id,action:'file.uploaded',newValue:{entityType,entityId,name:safeName(req.file.originalname),sha256:sha,malwareStatus}});
+    await markLinked();
     return result;
-  });
+  }); } catch(error) {
+    // A failure before invoking storage is certain; after invocation the
+    // result may be unknown even when the local process observes an error.
+    if(!physicalWriteStarted)await withTenant(req.auth.tenantId,client=>client.query(`UPDATE file_upload_intents SET state='not_stored',updated_at=now()
+      WHERE id=$1 AND tenant_id=$2 AND state='pending'`,[intentId,req.auth.tenantId])).catch(()=>{});
+    else if(localPathKnownAbsent && config.fileStorage==='local') {
+      // Cleanup is best effort, under a fresh transaction and key lock. If
+      // any part fails, the immutable intent remains pending for review.
+      try { await compensateNewLocalFile(req.auth.tenantId,intentId,storageKey); }
+      catch { console.error('FILE_UPLOAD_LOCAL_COMPENSATION_DEFERRED'); }
+    }
+    throw error;
+  }
   res.status(row.deduplicated?200:201).json(row);
 });
 

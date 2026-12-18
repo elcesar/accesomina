@@ -165,7 +165,10 @@ stateRouter.patch('/records/trabajadores/:workerId',editors,async(req,res)=>{
   enforceStateScope(req.auth.role,{trabajadores:workers},{trabajadores:result.records});
   if(subscriptionTenant)await assertSubscriptionWorkerCapacity(client,req.auth.tenantId,workers,result.records);
   await client.query("UPDATE tenant_module_state SET data=$2::jsonb,version=version+1,updated_by=$3,updated_at=now() WHERE tenant_id=$1 AND module_key='trabajadores'",[req.auth.tenantId,JSON.stringify(result.records),req.auth.userId]);
-  await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'worker',entityId:req.params.workerId,action:'worker.profile_updated',oldValue:{revision:req.body.revision},newValue:{revision:result.revision,fields:Object.keys(req.body.patch),reason:String(req.body.reason||'Perfil actualizado').slice(0,240)}});
+  // Worker IDs may be legacy strings; audit_log.entity_id only accepts UUIDs.
+  const workerId=String(req.params.workerId);
+  const auditEntityId=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workerId)?workerId:null;
+  await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'worker',entityId:auditEntityId,action:'worker.profile_updated',oldValue:{revision:req.body.revision},newValue:{workerId,revision:result.revision,fields:Object.keys(req.body.patch),reason:String(req.body.reason||'Perfil actualizado').slice(0,240)}});
   return {record:result.record,revision:result.revision};
  });res.json(result);
  }catch(error){if(error.status<500)return res.status(error.status).json({error:error.code||'INVALID_RECORD_PATCH',field:error.field,minimumAge:error.minimumAge});throw error}
