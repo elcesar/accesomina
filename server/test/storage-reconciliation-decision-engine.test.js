@@ -269,3 +269,25 @@ test('S3 HEAD access failure blocks previously verified physical identity',async
     {status:409,code:'RECONCILIATION_S3_IDENTITY_STALE'});
  }finally{await f.db.close();}
 });
+
+test('4E: cross-tenant generation conflict rejects a decision without an event',async()=>{
+ const f=await setup();
+ try {
+  const observed=Number((await f.db.query(
+    'SELECT observed_global_storage_generation($1,$2,$3) n',
+    [A,'s3',KEY])).rows[0].n);
+  await f.db.query(`INSERT INTO storage_reconciliation_generation_snapshots
+    (tenant_id,run_id,storage_provider,storage_namespace,storage_key,
+     observation_type,observed_generation,observed_global_generation)
+    VALUES($1,$2,$3,$4,$5,$6,0,$7)`,[
+    A,f.observation.runId,f.observation.provider,f.observation.namespace,
+    f.observation.key,f.observation.type,observed]);
+  await f.db.query(`INSERT INTO file_upload_intents
+    (id,tenant_id,storage_provider,storage_namespace,storage_key)
+    VALUES($1,$2,'s3',$3,$4)`,[randomUUID(),B,f.observation.namespace,KEY]);
+  const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+  await assert.rejects(engine.decide(args(f.observation,{decision:'retain'})),
+    {status:409,code:'RECONCILIATION_GLOBAL_EVIDENCE_STALE'});
+  assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
+ }finally{await f.db.close();}
+});
