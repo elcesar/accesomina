@@ -1,6 +1,6 @@
 import { documentEvidenceMessage, documentRule, hasRequiredEvidence } from './worker-document-rules.js'
+import { calendarDaysUntil } from '../../../shared/operational-date.js'
 
-const DAY_MS = 24 * 60 * 60 * 1000
 
 // Central policy: every screen that reports accreditation uses this same
 // requirement catalog, evidence rule, expiry rule and rounding.
@@ -26,27 +26,8 @@ export const WORKER_COMPLIANCE_REQUIREMENTS_BY_SPECIALTY = {
   'Maestro Andamios': [{ type: 'curso', name: 'Trabajo en altura física' }],
 }
 
-function startOfLocalDay(value) {
-  const date = new Date(value)
-  date.setHours(0, 0, 0, 0)
-  return date
-}
-
-function expiryDay(value) {
-  if (!value) return null
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value))
-  if (!match) return null
-  const [, year, month, day] = match
-  const date = new Date(Number(year), Number(month) - 1, Number(day))
-  if (date.getFullYear() !== Number(year) || date.getMonth() !== Number(month) - 1 || date.getDate() !== Number(day)) return null
-  date.setHours(0, 0, 0, 0)
-  return date
-}
-
 export function daysUntilExpiry(expiry, today = new Date()) {
-  const due = expiryDay(expiry)
-  if (!due) return null
-  return Math.round((due.getTime() - startOfLocalDay(today).getTime()) / DAY_MS)
+  return calendarDaysUntil(expiry, today)
 }
 
 export function documentStatus(item, today = new Date()) {
