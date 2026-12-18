@@ -67,7 +67,20 @@ async function storeFile(storageKey, file) {
   if (config.fileStorage === 's3') {
     if (!config.aws.bucket) throw Object.assign(new Error('AWS_S3_BUCKET is required'), { status: 503, code:'STORAGE_NOT_CONFIGURED' });
     await s3.send(new PutObjectCommand({ Bucket:config.aws.bucket,Key:storageKey,Body:file.buffer,ContentType:file.mimetype,ServerSideEncryption:'AES256',Metadata:{originalname:safeName(file.originalname)} }));
-  } else { const target=path.join(config.uploadDir,storageKey);await fs.mkdir(path.dirname(target),{recursive:true});await fs.writeFile(target,file.buffer,{mode:0o600}); }
+  } else {
+    const target=path.join(config.uploadDir,storageKey);
+    await fs.mkdir(path.dirname(target),{recursive:true});
+    // An interrupted write must never truncate a previously stored object.
+    const temporary=`${target}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary,file.buffer,{mode:0o600,flag:'wx'});
+      await fs.rename(temporary,target);
+    } catch(error) {
+      try { await fs.rm(temporary,{force:true}); }
+      catch { console.error('FILE_UPLOAD_TEMP_CLEANUP_FAILED'); }
+      throw error;
+    }
+  }
 }
 // #520: Local-only compensation for an upload known to have created a new
 // path. A previously present object, committed row or uncertain S3 write must
