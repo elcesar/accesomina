@@ -18,3 +18,10 @@ export function publicPageKey(pathname) {
   const normalized = pathname.replace(/\/$/, '') || '/'
   return Object.keys(PUBLIC_PAGES).find(key => PUBLIC_PAGES[key].path === normalized)
 }
+
+/** Only published, indexable routes belong in the generated sitemap. */
+export function publicSitemapPages(plansApproved = PUBLIC_PLANS_APPROVED) {
+  return Object.values(PUBLIC_PAGES).filter(page =>
+    page.path !== '/crear-empresa' && (plansApproved || page.path !== '/planes')
+  )
+}

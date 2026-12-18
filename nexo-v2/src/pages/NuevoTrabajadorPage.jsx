@@ -10,7 +10,7 @@ import {
 import { api } from '../services/api.js'
 import { PhoneInput } from '../components/ui/PhoneInput.jsx'
 import { EmailInput } from '../components/ui/EmailInput.jsx'
-import { validateEmail } from '../services/email-validation.js'
+import { EMAIL_ERROR, validateEmail } from '../services/email-validation.js'
 import { BirthDateInput, birthDateError } from '../components/ui/BirthDateInput.jsx'
 import { isValidChilePhone } from '../services/chile-phone.js'
 import { formatChileDate, formatChilePhone } from '../services/chile-format.js'
@@ -94,15 +94,17 @@ function validationError(message, suggestion) {
   return { title: 'Revisa la información', message, suggestion }
 }
 
-function Field({ label, required, hint, error, fieldId, children, full = false, reserveRutError = false }) {
+function Field({ label, required, hint, error, fieldId, children, full = false, reserveRutError = false, controlOwnsFeedback = false }) {
   const generatedId = useId()
   const resolvedId = fieldId || generatedId
   const errorId = error && resolvedId ? `${resolvedId}-error` : undefined
   const feedbackId = reserveRutError && resolvedId ? `${resolvedId}-feedback` : errorId
   const control = children.type === 'label' ? children : cloneElement(children, {
         id: resolvedId,
-        'aria-invalid': error ? true : undefined,
-        'aria-describedby': feedbackId,
+        ...(controlOwnsFeedback ? {} : {
+          'aria-invalid': error ? true : undefined,
+          'aria-describedby': feedbackId,
+        }),
         ...(children.type === BirthDateInput ? { error, showError: !error } : {}),
       })
 
@@ -114,7 +116,7 @@ function Field({ label, required, hint, error, fieldId, children, full = false, 
       {control}
       {reserveRutError
         ? <p id={feedbackId} className={`nk-person-rut-feedback ${error ? "nk-field-error" : "nk-field-help"}`} role={error ? "alert" : undefined}>{error || "Formato: números, guion y dígito verificador (X.XXX.XXX-X)."}</p>
-        : <>{error && <p id={errorId} className="nk-field-error" role="alert">{error}</p>}{!error && hint && <p className="nk-field-help">{hint}</p>}</>}
+        : <>{error && !controlOwnsFeedback && <p id={errorId} className="nk-field-error" role="alert">{error}</p>}{!error && hint && <p className="nk-field-help">{hint}</p>}</>}
     </div>
   )
 }
@@ -165,8 +167,8 @@ function StepIdentidad({ data, onChange, onRutBlur, errors }) {
       <Field label="Teléfono" fieldId="worker-phone" error={errors.tel}>
         <PhoneInput value={data.tel} onChange={value => onChange('tel', value)} />
       </Field>
-      <Field label="Correo electrónico" fieldId="worker-email" error={errors.email}>
-        <EmailInput autoComplete="email" value={data.email} onChange={value => onChange('email', value)} placeholder="correo@email.com" />
+      <Field label="Correo electrónico" fieldId="worker-email" error={errors.email} controlOwnsFeedback>
+        <EmailInput autoComplete="email" value={data.email} error={errors.email} onChange={value => onChange('email', value)} placeholder="correo@email.com" />
       </Field>
       <Field label="Región">
         <FSelect value={data.region} onChange={updateRegion}>
@@ -498,6 +500,12 @@ export default function NuevoTrabajadorPage() {
       allowNavigation.current = true
       navigate(`/app/trabajadores/${newId}`)
     } catch (cause) {
+      if (cause.code === 'INVALID_WORKER_EMAIL') {
+        setStep(0)
+        setFieldErrors({ email: EMAIL_ERROR })
+        requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById('worker-email')?.focus()))
+        return
+      }
       setError(personError(cause.code, cause.message))
     } finally {
       setLoading(false)
