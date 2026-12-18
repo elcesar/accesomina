@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import fs from 'node:fs/promises';
+import { createReconciliationDecisionEngine } from '../storage-reconciliation-decision-engine.js';
+
+const A='11111111-1111-4111-8111-111111111111';
+const B='22222222-2222-4222-8222-222222222222';
+const ADMIN='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ACTOR={role:'domian_admin',userId:ADMIN};
+const KEY='tenants/11111111-1111-4111-8111-111111111111/objects/fake';
+const REASON='Investigación documental ficticia: pendiente de resolver.';
+async function setup(type='external_object_unattributed') {
+  const db=new PGlite();
+  for(const file of ['034_file_upload_intents.sql','035_storage_reconciliation_evidence.sql','036_storage_reconciliation_events.sql']) {
+    await db.exec(await fs.readFile('database/postgres/'+file,'utf8'));
+  }
+  const runId=randomUUID();
+  const observation={runId,provider:'s3',namespace:'disposable-qa-bucket',key:KEY,type};
+  // Synthetic tenant scope: all tests run in-memory with fictitious identifiers.
+  await db.query("SELECT set_config('app.current_tenant_id',$1,false)",[A]);
+  await db.query("INSERT INTO storage_reconciliation_runs(id,tenant_id,requested_by,scan_scope) VALUES($1,$2,$3,'external_inventory_review')",
+    [runId,A,ADMIN]);
+  await db.query(`INSERT INTO storage_reconciliation_observations
+    (run_id,tenant_id,storage_provider,storage_namespace,storage_key,observation_type)
+    VALUES($1,$2,$3,$4,$5,$6)`,[runId,A,observation.provider,observation.namespace,observation.key,type]);
+  const tenantQuery=async(tenant,callback)=>{
+    await db.exec('BEGIN');
+    try {
+      await db.query("SELECT set_config('app.current_tenant_id',$1,true)",[tenant]);
+      const result=await callback({query:(...args)=>db.query(...args)});
+      await db.exec('COMMIT');
+      return result;
+    } catch(error) { await db.exec('ROLLBACK');throw error; }
+  };
+  return {db,observation,tenantQuery};
+}
+const args=(observation,extra={})=>({actor:ACTOR,tenantId:A,observation,reason:REASON,...extra});
+const linked=async()=>({diagnosticOnly:true,canDelete:false,canAuthorizeErasure:false,
+  candidates:[{status:'shared',retain:true,reasons:['CROSS_TENANT_REFERENCE_EXISTS']}]});
+
+test('positive #535 evidence classifies shared, without deletion authority or leaked keys',async()=>{
+  const f=await setup();
+  try {
+    let inspected=0;
+    const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery,
+      globalConnect:async()=>{}, inspectGlobal:async options=>{
+        inspected++;assert.equal(options.targetTenantId,A);
+        assert.equal(options.candidates[0].storageKey,KEY);
+        return linked();
+      }});
+    const result=await engine.classify(args(f.observation));
+    assert.equal(inspected,1);assert.equal(result.classification,'shared');
+    assert.equal(result.evidenceCode,'GLOBAL_REFERENCE_PRESENT');
+    assert.equal(result.canDelete,false);assert.equal(result.reviewRequired,true);
+    assert.equal(JSON.stringify(result).includes(KEY),false);
+    const count=(await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n;
+    assert.equal(count,1);
+  }finally {await f.db.close();}
+});
+
+test('missing privilege or incomplete global result never becomes exclusive ownership',async()=>{
+  const f=await setup();
+  try {
+    const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery,
+      inspectGlobal:async()=>{throw Error('PRIVATE BUCKET KEY')},globalConnect:async()=>{}});
+    const r=await engine.classify(args(f.observation));
+    assert.equal(r.classification,'unverified');assert.equal(r.canAuthorizeErasure,false);
+    assert.equal(JSON.stringify(r).includes('PRIVATE'),false);
+    const noGlobal=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+    const again=await noGlobal.classify(args(f.observation));
+    assert.equal(again.classification,'unverified');assert.equal(again.canDelete,false);
+  }finally {await f.db.close();}
+});
+
+test('known registered object is not a verified exclusive-owner result',async()=>{
+  const f=await setup('registered_file_observed');
+  try {
+    const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+    const result=await engine.classify(args(f.observation));
+    assert.equal(result.classification,'known_reference');
+    assert.equal(result.evidenceCode,'REGISTERED_REFERENCE_OBSERVED');
+    assert.equal(result.canDelete,false);
+  }finally {await f.db.close();}
+});
+
+test('retention and review decisions are append-only and cannot mark resolved',async()=>{
+  const f=await setup();
+  try {
+    const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+    const retain=await engine.decide(args(f.observation,{decision:'retain'}));
+    const review=await engine.decide(args(f.observation,{decision:'review_required'}));
+    assert.equal(retain.decision,'retain');assert.equal(review.decision,'review_required');
+    await assert.rejects(engine.decide(args(f.observation,{decision:'eligible_for_deletion'})),
+      {code:'RECONCILIATION_DECISION_NOT_ALLOWED'});
+    await assert.rejects(engine.decide(args(f.observation,{decision:'resolved'})),
+      {code:'RECONCILIATION_DECISION_NOT_ALLOWED'});
+    await assert.rejects(f.db.query("UPDATE storage_reconciliation_events SET reason='Otro motivo'"),/append-only/);
+    await assert.rejects(f.db.query('DELETE FROM storage_reconciliation_events'),/append-only/);
+    assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,2);
+    assert.equal((await f.db.query('SELECT status FROM storage_reconciliation_runs')).rows[0].status,'review_required');
+  }finally {await f.db.close();}
+});
+
+test('idempotency replays matching event and rejects changed payload',async()=>{
+  const f=await setup();
+  try{
+    const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+    const eventId=randomUUID(),input=args(f.observation,{decision:'retain',eventId});
+    const first=await engine.decide(input);
+    const replay=await engine.decide(input);
+    assert.equal(replay.replayed,true);assert.equal(first.eventId,replay.eventId);
+    await assert.rejects(engine.decide({...input,decision:'review_required'}),
+      {code:'RECONCILIATION_EVENT_ID_CONFLICT'});
+    await assert.rejects(engine.decide({...input,reason:'A different documented justification'}),
+      {code:'RECONCILIATION_EVENT_ID_CONFLICT'});
+    assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,1);
+  }finally{await f.db.close();}
+});
+
+test('only global admin may record decisions; no observation from neighboring tenant',async()=>{
+  const f=await setup();
+  try{
+    const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+    await assert.rejects(engine.classify(args(f.observation,{actor:{role:'client_admin',userId:ADMIN}})),
+      {status:403});
+    await assert.rejects(engine.decide(args(f.observation,{tenantId:B,decision:'retain'})),
+      {status:404});
+    await assert.rejects(engine.decide(args({...f.observation,key:'not-owned'}, {decision:'retain'})),
+      {status:404});
+    assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
+  }finally{await f.db.close();}
+});
+
+test('database enforces tenant-bound FK and rejects falsified evidence shapes',async()=>{
+  const f=await setup();
+  try{
+    const x=[randomUUID(),B,f.observation.runId,f.observation.provider,
+      f.observation.namespace,f.observation.key,f.observation.type,ADMIN,REASON];
+    await assert.rejects(f.db.query(`INSERT INTO storage_reconciliation_events
+      (id,tenant_id,run_id,storage_provider,storage_namespace,storage_key,
+      observation_type,event_type,classification,evidence_code,actor_id,reason)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'classification','unverified',
+        'REFERENCE_COVERAGE_INCOMPLETE',$8,$9)`,x));
+    assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
+  }finally{await f.db.close();}
+});
