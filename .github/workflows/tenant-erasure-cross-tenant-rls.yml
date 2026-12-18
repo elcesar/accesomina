@@ -58,6 +58,11 @@ jobs:
       - name: Provision disposable second PostgreSQL database
         run: |
           node --input-type=module -e "import pg from 'pg'; const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect(); try { await client.query('CREATE DATABASE nexo_erasure_qa'); } finally { await client.end(); }"
+      - name: Test cross-tenant global fencing with independent PostgreSQL connections
+        env:
+          ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+          NEXO_DISPOSABLE_GLOBAL_FENCE_QA: '1'
+        run: node --test server/test/storage-global-fence-concurrency-pg.test.js
       - name: Test concurrent upload intents under restricted PostgreSQL RLS
         env:
           ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa

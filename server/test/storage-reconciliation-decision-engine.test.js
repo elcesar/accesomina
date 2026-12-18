@@ -21,6 +21,7 @@ async function setup(type='external_object_unattributed') {
     storage_provider TEXT NOT NULL,storage_key TEXT NOT NULL);`);
   await db.exec(await fs.readFile('database/postgres/037_storage_object_generations.sql','utf8'));
   await db.exec(await fs.readFile('database/postgres/038_reconciliation_s3_identity.sql','utf8'));
+  await db.exec(await fs.readFile('database/postgres/040_global_storage_generation_fence.sql','utf8'));
   const runId=randomUUID();
   const observation={runId,provider:'s3',namespace:'disposable-qa-bucket',key:KEY,type};
   // Synthetic tenant scope: all tests run in-memory with fictitious identifiers.
@@ -266,5 +267,27 @@ test('S3 HEAD access failure blocks previously verified physical identity',async
     probeObject:async()=>{throw Error('private storage error')}});
   await assert.rejects(engine.classify(args(f.observation)),
     {status:409,code:'RECONCILIATION_S3_IDENTITY_STALE'});
+ }finally{await f.db.close();}
+});
+
+test('4E: cross-tenant generation conflict rejects a decision without an event',async()=>{
+ const f=await setup();
+ try {
+  const observed=Number((await f.db.query(
+    'SELECT observed_global_storage_generation($1,$2,$3) n',
+    [A,'s3',KEY])).rows[0].n);
+  await f.db.query(`INSERT INTO storage_reconciliation_generation_snapshots
+    (tenant_id,run_id,storage_provider,storage_namespace,storage_key,
+     observation_type,observed_generation,observed_global_generation)
+    VALUES($1,$2,$3,$4,$5,$6,0,$7)`,[
+    A,f.observation.runId,f.observation.provider,f.observation.namespace,
+    f.observation.key,f.observation.type,observed]);
+  await f.db.query(`INSERT INTO file_upload_intents
+    (id,tenant_id,storage_provider,storage_namespace,storage_key)
+    VALUES($1,$2,'s3',$3,$4)`,[randomUUID(),B,f.observation.namespace,KEY]);
+  const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+  await assert.rejects(engine.decide(args(f.observation,{decision:'retain'})),
+    {status:409,code:'RECONCILIATION_GLOBAL_EVIDENCE_STALE'});
+  assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
  }finally{await f.db.close();}
 });

@@ -94,12 +94,14 @@ export function createStorageReconciliationRecorder({ tenantQuery = withTenant, 
         await client.query(`INSERT INTO storage_reconciliation_generation_snapshots
           (tenant_id,run_id,storage_provider,storage_namespace,storage_key,
            observation_type,observed_generation,s3_identity_status,s3_version_id,
-           s3_etag,s3_content_length,s3_last_modified,s3_checked_at)
+           s3_etag,s3_content_length,s3_last_modified,s3_checked_at,
+           observed_global_generation)
           VALUES ($1,$2,$3,$4,$5,$6,
             COALESCE((SELECT generation FROM storage_object_generations
               WHERE tenant_id=$1 AND storage_provider=$3 AND storage_key=$5),0),
             $7,$8,$9,$10,$11,
-            CASE WHEN $7='unverified' THEN NULL ELSE now() END)
+            CASE WHEN $7='unverified' THEN NULL ELSE now() END,
+            observed_global_storage_generation($1,$3,$5))
           ON CONFLICT DO NOTHING`,
         [tenantId,runId,item.provider,item.namespace,item.key,item.type,
           identity?.status ?? 'unverified',identity?.versionId ?? null,
