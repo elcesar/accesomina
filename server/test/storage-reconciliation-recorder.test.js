@@ -24,6 +24,7 @@ async function setup(){
       USING(tenant_id::text=current_setting('app.current_tenant_id',true))
       WITH CHECK(tenant_id::text=current_setting('app.current_tenant_id',true));`);
   await db.exec(await fs.readFile('database/postgres/037_storage_object_generations.sql','utf8'));
+  await db.exec(await fs.readFile('database/postgres/038_reconciliation_s3_identity.sql','utf8'));
   await db.query("SELECT set_config('app.current_tenant_id',$1,false)",[A]);
   const tenantQuery=async(tenantId,fn)=>{
     await db.exec('BEGIN');
