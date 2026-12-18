@@ -175,6 +175,7 @@ test('duplicate UUID race becomes a sanitized 409 conflict',async()=>{
     if(sql.includes('pg_advisory_xact_lock'))return {rows:[{}]};
     if(sql.includes('FROM storage_reconciliation_observations'))return {rows:[{run_id:observation.runId}]};
     if(sql.includes('FROM storage_reconciliation_events'))return {rows:[]};
+    if(sql.includes('FROM storage_reconciliation_generation_snapshots'))return {rows:[]};
     if(sql.includes('INSERT INTO storage_reconciliation_events'))throw Object.assign(
       new Error('private SQL detail'),{code:'23505',constraint:'storage_reconciliation_events_pkey'});
     throw Error('unexpected SQL');
