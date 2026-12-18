@@ -27,6 +27,9 @@ CREATE OR REPLACE FUNCTION bump_storage_object_generation(
 ) RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
  IF p_key IS NULL OR p_key = '' THEN RETURN; END IF;
+ -- Cooperate with the established upload/reconciliation advisory lock.
+ -- Legacy writers may acquire row locks first; monitor deadlock retries.
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_key,0));
  INSERT INTO storage_object_generations
   (tenant_id,storage_provider,storage_key,generation,changed_at)
  VALUES (p_tenant,p_provider,p_key,1,now())
@@ -86,3 +89,9 @@ CREATE POLICY reconciliation_generation_snapshot_tenant ON storage_reconciliatio
  USING (tenant_id::text = current_setting('app.current_tenant_id',true))
  WITH CHECK (tenant_id::text = current_setting('app.current_tenant_id',true));
 -- No DELETE, storage API, or change to erasure holds.
+
+DROP TRIGGER IF EXISTS trg_immutable_reconciliation_generation_snapshots
+ ON storage_reconciliation_generation_snapshots;
+CREATE TRIGGER trg_immutable_reconciliation_generation_snapshots
+ BEFORE UPDATE OR DELETE ON storage_reconciliation_generation_snapshots
+ FOR EACH ROW EXECUTE FUNCTION prevent_storage_reconciliation_mutation();
