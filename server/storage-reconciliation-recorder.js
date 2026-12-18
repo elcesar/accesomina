@@ -77,6 +77,15 @@ export function createStorageReconciliationRecorder({ tenantQuery = withTenant }
           (run_id,tenant_id,storage_provider,storage_namespace,storage_key,observation_type)
           VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
         [runId, tenantId, item.provider, item.namespace, item.key, item.type]);
+        // Capture a conservative tenant-local generation in the same transaction.
+        // A missing row is generation zero; historical runs are never backfilled.
+        await client.query(`INSERT INTO storage_reconciliation_generation_snapshots
+          (tenant_id,run_id,storage_provider,storage_namespace,storage_key,observation_type,observed_generation)
+          VALUES ($1,$2,$3,$4,$5,$6,
+            COALESCE((SELECT generation FROM storage_object_generations
+              WHERE tenant_id=$1 AND storage_provider=$3 AND storage_key=$5),0))
+          ON CONFLICT DO NOTHING`,
+        [tenantId,runId,item.provider,item.namespace,item.key,item.type]);
       }
       return { pending: intents.length,
         unattributed: distinct.filter(item => !fileRefs.has(JSON.stringify([item.provider,item.key]))).length,

@@ -18,7 +18,7 @@ const TARGET_RUT = '13.848.379-7';
 const FILE_TABLES = ['file_objects', 'worker_documents', 'occupational_exams', 'courses', 'worker_items', 'digital_signatures'];
 // #521 forensic evidence intentionally survives tenant deletion; legacy cascade
 // fixtures must not fabricate cleanup of these append-only records.
-const PERSISTENT_REVIEW_TABLES = new Set(['storage_reconciliation_runs', 'storage_reconciliation_observations', 'storage_reconciliation_events']);
+const PERSISTENT_REVIEW_TABLES = new Set(['storage_reconciliation_runs', 'storage_reconciliation_observations', 'storage_reconciliation_events', 'storage_reconciliation_generation_snapshots', 'storage_object_generations']);
 const fixtureKey = (tenant, table) => `tenants/${tenant}/QA-private-${table}.pdf`;
 const eraseInput = patch => ({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: `ELIMINAR ${TARGET_RUT}`, ...patch });
 let db, tables, columns, foreignKeys;

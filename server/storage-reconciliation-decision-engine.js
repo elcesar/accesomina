@@ -82,6 +82,24 @@ export function createReconciliationDecisionEngine({
         return {...base(previous), replayed: true};
       }
 
+      // A historical observation without a generation snapshot is never evidence
+      // of a stable object. It remains diagnostic-only, as before this change.
+      const fence = (await client.query(`SELECT
+          snap.observed_generation,
+          COALESCE(gen.generation,0) AS current_generation
+        FROM storage_reconciliation_generation_snapshots snap
+        LEFT JOIN storage_object_generations gen
+          ON gen.tenant_id=snap.tenant_id
+         AND gen.storage_provider=snap.storage_provider
+         AND gen.storage_key=snap.storage_key
+        WHERE snap.tenant_id=$1 AND snap.run_id=$2
+          AND snap.storage_provider=$3 AND snap.storage_namespace=$4
+          AND snap.storage_key=$5 AND snap.observation_type=$6`,
+        [tenantId,observation.runId,observation.provider,
+          observation.namespace,observation.key,observation.type])).rows[0];
+      if (fence && String(fence.observed_generation) !== String(fence.current_generation)) {
+        throw fail(409,'RECONCILIATION_EVIDENCE_STALE');
+      }
       let classification = null, evidenceCode;
       if (eventType === 'classification') {
         classification = 'unverified';

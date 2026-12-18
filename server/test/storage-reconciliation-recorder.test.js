@@ -23,6 +23,7 @@ async function setup(){
     CREATE POLICY file_owner ON file_objects
       USING(tenant_id::text=current_setting('app.current_tenant_id',true))
       WITH CHECK(tenant_id::text=current_setting('app.current_tenant_id',true));`);
+  await db.exec(await fs.readFile('database/postgres/037_storage_object_generations.sql','utf8'));
   await db.query("SELECT set_config('app.current_tenant_id',$1,false)",[A]);
   const tenantQuery=async(tenantId,fn)=>{
     await db.exec('BEGIN');
@@ -102,5 +103,18 @@ test('rejects unauthorized roles, invalid inventory and cross-tenant replay',asy
     await record({actor,tenantId:A,runId});
     await assert.rejects(record({actor,tenantId:B,runId}),{status:409});
     assert.equal((await db.query('SELECT count(*)::int n FROM storage_reconciliation_runs')).rows[0].n,1);
+  }finally{await db.close();}
+});
+
+test('generation snapshot rejects changes following observation without authorizing deletion',async()=>{
+  const {db,record}=await setup();
+  try {
+    const r=await record({actor,tenantId:A,scope:'external_inventory_review',inventory});
+    const old=(await db.query('SELECT observed_generation FROM storage_reconciliation_generation_snapshots WHERE run_id=$1',[r.runId])).rows[0];
+    assert.equal(Number(old.observed_generation),0);
+    await db.query('INSERT INTO file_objects VALUES($1,$2,$3,$4)',[randomUUID(),A,'s3',aKey]);
+    const current=(await db.query('SELECT generation FROM storage_object_generations WHERE tenant_id=$1 AND storage_provider=$2 AND storage_key=$3',[A,'s3',aKey])).rows[0];
+    assert.ok(Number(current.generation)>Number(old.observed_generation));
+    assert.equal((await db.query('SELECT observed_generation FROM storage_reconciliation_generation_snapshots WHERE run_id=$1',[r.runId])).rows[0].observed_generation,old.observed_generation);
   }finally{await db.close();}
 });
