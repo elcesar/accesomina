@@ -2,7 +2,7 @@
 -- Diagnostic fences only: they do not prove global ownership or S3 stability.
 CREATE TABLE IF NOT EXISTS storage_object_generations (
  tenant_id UUID NOT NULL,
- storage_provider TEXT NOT NULL CHECK (storage_provider IN ('local','s3')),
+ storage_provider TEXT NOT NULL CHECK (length(storage_provider) BETWEEN 1 AND 128),
  storage_key TEXT NOT NULL,
  generation BIGINT NOT NULL DEFAULT 1 CHECK (generation > 0),
  changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -67,6 +67,12 @@ DROP TRIGGER IF EXISTS trg_file_upload_intents_generation ON file_upload_intents
 CREATE TRIGGER trg_file_upload_intents_generation
  AFTER INSERT OR UPDATE OR DELETE ON file_upload_intents
  FOR EACH ROW EXECUTE FUNCTION track_storage_object_generation();
+
+-- Mirror migration 036's FK target uniqueness for focused 035+037 QA setups.
+-- In full deployments 036 already created the same index.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_storage_reconciliation_observation_owner
+ ON storage_reconciliation_observations
+ (run_id,tenant_id,storage_provider,storage_namespace,storage_key,observation_type);
 
 -- Existing observations have no certified snapshot and remain unverified.
 CREATE TABLE IF NOT EXISTS storage_reconciliation_generation_snapshots (
