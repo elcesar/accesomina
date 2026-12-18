@@ -7,6 +7,13 @@ import pg from 'pg';
 // Test only the disposable QA database; no AWS or real customer object access.
 const url=process.env.ERASURE_QA_DATABASE_URL;
 const enabled=process.env.NEXO_DISPOSABLE_GLOBAL_FENCE_QA==='1';
+async function migrationSql(number) {
+ const prefix=String(number).padStart(3,'0')+'_';
+ const matches=(await fs.readdir('database/postgres')).filter(name=>
+   name.startsWith(prefix) && name.endsWith('.sql'));
+ assert.equal(matches.length,1,`Expected exactly one migration for ${prefix}`);
+ return fs.readFile('database/postgres/'+matches[0],'utf8');
+}
 function assertDisposable(value) {
  if(!value)throw Error('Disposable QA PostgreSQL URL required');
  const u=new URL(value);
@@ -27,8 +34,7 @@ test('4E: independent PostgreSQL writers serialize shared key and invalidate cro
   await a.query("SET statement_timeout='20s'");
   await b.query("SET statement_timeout='20s'");
   for(const number of [34,35,36]){
-   const filename=(await fs.readdir('database/postgres')).find(x=>x.startsWith(number+'_'));
-   await a.query(await fs.readFile('database/postgres/'+filename,'utf8'));
+   await a.query(await migrationSql(number));
   }
   await a.query(`CREATE TABLE IF NOT EXISTS file_objects(
     id UUID PRIMARY KEY,tenant_id UUID NOT NULL,
@@ -38,8 +44,7 @@ test('4E: independent PostgreSQL writers serialize shared key and invalidate cro
     id UUID PRIMARY KEY,tenant_id UUID NOT NULL,s3_key TEXT,description TEXT)`);
   }
   for(const number of [37,38,39,40]){
-   const filename=(await fs.readdir('database/postgres')).find(x=>x.startsWith(number+'_'));
-   await a.query(await fs.readFile('database/postgres/'+filename,'utf8'));
+   await a.query(await migrationSql(number));
   }
   await a.query('BEGIN');
   await a.query("SELECT set_config('app.current_tenant_id',$1,true)",[tenantA]);
