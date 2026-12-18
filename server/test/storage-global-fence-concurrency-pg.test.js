@@ -80,6 +80,16 @@ test('4E: independent PostgreSQL writers serialize shared key and invalidate cro
   const current=Number((await a.query('SELECT observed_global_storage_generation($1,$2,$3) n',
    [tenantA,'s3',key])).rows[0].n);
   assert.ok(current>observed);
+  // Rollback of a writer must also roll back the global generation change.
+  await b.query('BEGIN');
+  await b.query("SELECT set_config('app.current_tenant_id',$1,true)",[tenantB]);
+  await b.query('INSERT INTO worker_items(id,tenant_id,s3_key) VALUES($1,$2,$3)',
+    [randomUUID(),tenantB,key]);
+  await b.query('ROLLBACK');
+  const afterRollback=Number((await a.query(
+   'SELECT observed_global_storage_generation($1,$2,$3) n',
+   [tenantA,'s3',key])).rows[0].n);
+  assert.equal(afterRollback,current);
   const local=(await a.query(`SELECT generation FROM storage_object_generations
    WHERE tenant_id=$1 AND storage_provider='s3' AND storage_key=$2`,[tenantA,key])).rows;
   assert.equal(local.length,0); // A has not written the shared object.
