@@ -83,7 +83,15 @@ async function compensateNewLocalFile(tenantId,intentId,storageKey) {
     const existing=(await client.query(`SELECT id FROM file_objects
       WHERE tenant_id=$1 AND storage_key=$2`,[tenantId,storageKey])).rows[0];
     if(existing)return false; // Includes soft-deleted rows.
-    await fs.rm(path.join(config.uploadDir,storageKey),{force:true});
+    const localPath=path.join(config.uploadDir,storageKey);
+    // Never clear an intent solely because fs.rm({force:true}) did not fail:
+    // if a write returned uncertain status, the bytes must be positively
+    // observed before an attempted cleanup can count as completed.
+    try { await fs.stat(localPath); }
+    catch(error){if(error.code==='ENOENT')return false;throw error;}
+    await fs.rm(localPath,{force:true});
+    try { await fs.stat(localPath); throw new Error('LOCAL_UPLOAD_COMPENSATION_NOT_REMOVED'); }
+    catch(error){if(error.code!=='ENOENT')throw error;}
     await client.query(`UPDATE file_upload_intents
       SET state='not_stored',updated_at=now()
       WHERE id=$1 AND tenant_id=$2 AND state='pending'`,[intentId,tenantId]);
