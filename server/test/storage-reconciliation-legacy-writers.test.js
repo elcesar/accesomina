@@ -92,3 +92,30 @@ test('historical observation generation becomes stale when legacy writer adds re
    assert.notEqual(before,await generation(db,TENANT,storageKey));
  }finally{await db.close();}
 });
+
+test('4E: second tenant changing a shared S3 key advances global fence, not local A',async()=>{
+ const db=await setup();
+ try{
+  const shared='shared/qa-cross-tenant.pdf';
+  const runId=randomUUID();
+  await db.query(`INSERT INTO storage_reconciliation_runs(id,tenant_id,requested_by,scan_scope)
+    VALUES($1,$2,$3,'external_inventory_review')`,[runId,TENANT,randomUUID()]);
+  await db.query(`INSERT INTO storage_reconciliation_observations
+    (run_id,tenant_id,storage_provider,storage_namespace,storage_key,observation_type)
+    VALUES($1,$2,'s3','synthetic-bucket',$3,'external_object_unattributed')`,
+    [runId,TENANT,shared]);
+  const observed=Number((await db.query(
+    'SELECT observed_global_storage_generation($1,$2,$3) n',
+    [TENANT,'s3',shared])).rows[0].n);
+  assert.equal(observed,0);
+  await db.query('INSERT INTO courses(id,tenant_id,s3_key) VALUES($1,$2,$3)',
+    [randomUUID(),SECOND,shared]);
+  const now=Number((await db.query('SELECT observed_global_storage_generation($1,$2,$3) n',
+    [TENANT,'s3',shared])).rows[0].n);
+  assert.equal(await generation(db,TENANT,shared),0);
+  assert.ok(now>observed);
+  assert.equal(await generation(db,SECOND,shared),1);
+  await assert.rejects(db.query('SELECT observed_global_storage_generation($1,$2,$3)',
+    [SECOND,'s3',shared]),/RECONCILIATION_OBSERVATION_SCOPE_REQUIRED/);
+ }finally{await db.close();}
+});
