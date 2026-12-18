@@ -23,7 +23,7 @@ async function setup() {
       id UUID PRIMARY KEY,tenant_id UUID NOT NULL,
       s3_key TEXT,description TEXT);`);
   }
-  for(const number of [37,38,39]) {
+  for(const number of [37,38,39,40]) {
     const names=(await fs.readdir('database/postgres')).filter(x=>x.startsWith(String(number).padStart(3,'0')+'_'));
     assert.equal(names.length,1);
     await db.exec(await fs.readFile('database/postgres/'+names[0],'utf8'));
