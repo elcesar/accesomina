@@ -101,7 +101,7 @@ export function createStorageReconciliationRecorder({ tenantQuery = withTenant, 
               WHERE tenant_id=$1 AND storage_provider=$3 AND storage_key=$5),0),
             $7,$8,$9,$10,$11,
             CASE WHEN $7='unverified' THEN NULL ELSE now() END,
-            observed_global_storage_generation($2,$3,$5))
+            observed_global_storage_generation($1,$3,$5))
           ON CONFLICT DO NOTHING`,
         [tenantId,runId,item.provider,item.namespace,item.key,item.type,
           identity?.status ?? 'unverified',identity?.versionId ?? null,
