@@ -23,10 +23,7 @@ export async function withTenant(tenantId, fn) {
     return result;
   } catch (error) {
     try { await client.query('ROLLBACK'); }
-    catch (rollbackError) {
-      releaseError = rollbackError;
-      console.error('DATABASE_ROLLBACK_FAILED');
-    }
+    catch (rollbackError) { releaseError=rollbackError; console.error('DATABASE_ROLLBACK_FAILED'); }
     throw error;
   } finally { client.release(releaseError); }
 }

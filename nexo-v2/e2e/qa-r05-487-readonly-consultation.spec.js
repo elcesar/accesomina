@@ -55,3 +55,18 @@ test('R05 #487: acciones de escritura permanecen bloqueadas sin bloquear navegac
   await expect(page.getByRole('textbox', { name: 'Buscar orden de servicio' })).toBeEnabled()
   await expect(page.getByRole('combobox', { name: 'Filtrar por estado' })).toBeEnabled()
 })
+
+for (const width of [390, 1440]) {
+  test(`#416: módulo deshabilitado orienta a Consulta a su administrador (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await readOnlySession(page)
+    await page.route('**/api/settings', route => route.fulfill({
+      json: { settings: { branding: {}, modules: { libroObra: false } } },
+    }))
+    await page.goto('/app/libro-obra')
+    const alert = page.getByRole('alert')
+    await expect(alert).toContainText('Módulo no habilitado')
+    await expect(alert).toContainText('solicita ayuda al administrador de tu empresa')
+    await expect(alert).not.toContainText('desde Configuración')
+  })
+}

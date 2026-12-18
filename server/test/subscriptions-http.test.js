@@ -138,9 +138,27 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   assert.equal((await api(path,{method:'PATCH',body:{services:{libroObra:{enabled:true,reference:'Contrato QA'}},reason:'Licencia QA'}})).status,403);
   assert.equal((await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:true}},reason:'Licencia QA'}})).status,400);
   const enabled=await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:true,reference:'Contrato QA'}},reason:'Licencia QA'}});assert.equal(enabled.status,200);
-  const summary=await api('/subscription');assert.equal(summary.body.separateServices.libroObra.enabled,true);
+  for(const account of ['admin','reader']) {
+   const summary=await api('/subscription',{account});assert.equal(summary.body.separateServices.libroObra.enabled,true);
+   assert.equal(summary.body.separateServices.libroObra.hasContractReference,true);
+   assert.equal(JSON.stringify(summary.body).includes('Contrato QA'),false,'la referencia no se entrega al usuario de empresa');
+  }
+  const globalSummary=await api(`/subscriptions/admin/companies/${QA_IDS.tenant}`,{account:'global'});
+  assert.equal(globalSummary.body.separateServices.libroObra.reference,'Contrato QA','administración global puede gestionar la contratación');
   assert.equal((await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:false}},reason:'Fin de licencia QA'}})).status,200);
   assert.equal((await fixture.db.query("SELECT count(*)::int n FROM audit_log WHERE action='subscription.services.changed'")).rows[0].n,2);
+ });
+ test('HTTP global administrator can record an audited independent contract for a legacy company without assigning a plan',async()=>{
+  const path=`/subscriptions/admin/companies/${QA_IDS.legacy}/services`;
+  const body={services:{libroObra:{enabled:true,reference:'Contrato independiente QA'}},reason:'Registrar contratación QA'};
+  assert.equal((await api(path,{account:'legacy',method:'PATCH',body})).status,403);
+  assert.equal((await api(path,{account:'global',method:'PATCH',body:{...body,services:{libroObra:{enabled:true,reference:''}}}})).status,400);
+  assert.equal((await api(path,{account:'global',method:'PATCH',body})).status,200);
+  const tenant=(await fixture.db.query('SELECT subscription_managed,subscription_services FROM tenants WHERE id=$1',[QA_IDS.legacy])).rows[0];
+  assert.equal(tenant.subscription_managed,false);
+  assert.equal(tenant.subscription_services.libroObra.reference,'Contrato independiente QA');
+  assert.equal(tenant.subscription_services.libroObra.enabled,true);
+  assert.equal((await fixture.db.query("SELECT count(*)::int n FROM audit_log WHERE tenant_id=$1 AND action='subscription.services.changed'",[QA_IDS.legacy])).rows[0].n,1);
  });
  test('HTTP operating users receive gating summary without commercial documents or requests',async()=>{
   const s=await api('/subscription',{account:'reader'});assert.equal(s.status,200);assert.equal(s.body.canOperate,true);assert.deepEqual(s.body.requests,[]);assert.equal(s.body.permissions.canManage,false);

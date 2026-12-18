@@ -1,24 +1,33 @@
-import test, { mock } from 'node:test';
+import test, {mock} from 'node:test';
 import assert from 'node:assert/strict';
-import { pool, withTenant } from '../db.js';
+process.env.NODE_ENV='test';
+process.env.DATABASE_URL='postgres://qa:qa@127.0.0.1:1/qa';
+const {pool,withTenant}=await import('../db.js');
 
-async function run(failRollback, operation, commitError=null) {
-  const calls=[]; const releases=[]; const rollbackError=new Error('synthetic rollback failure');
-  const client={query:async(sql)=>{calls.push(sql);if(sql==='ROLLBACK'&&failRollback)throw rollbackError;if(sql==='COMMIT'&&commitError)throw commitError;return {rows:[]}},release:(error)=>releases.push(error)};
-  const connection=mock.method(pool,'connect',async()=>client);
-  try { const result=await withTenant('qa-tenant',operation).then(value=>({value}),error=>({error}));return {result,calls,releases,rollbackError}; }
-  finally { connection.mock.restore(); }
+async function scenario({operationError=null,commitError=null,rollbackError=null}) {
+ const queries=[],releases=[];
+ const client={
+  async query(sql){queries.push(sql);if(sql==='COMMIT'&&commitError)throw commitError;if(sql==='ROLLBACK'&&rollbackError)throw rollbackError;return {rows:[]}},
+  release(error){releases.push(error)}
+ };
+ const stub=mock.method(pool,'connect',async()=>client);
+ try {
+  const result=await withTenant('test-tenant',async()=>{if(operationError)throw operationError;return 42}).then(value=>({value}),error=>({error}));
+  return {result,queries,releases};
+ } finally {stub.mock.restore()}
 }
 
-test('successful transaction commits and returns healthy connection',async()=>{
-  const r=await run(false,async()=>42);assert.equal(r.result.value,42);assert.equal(r.calls.at(-1),'COMMIT');assert.deepEqual(r.releases,[undefined]);
+test('commits successful operation and returns pool client',async()=>{
+ const r=await scenario({});assert.equal(r.result.value,42);assert.equal(r.queries.at(-1),'COMMIT');assert.deepEqual(r.releases,[undefined]);
 });
-test('operation failure preserves error and returns connection after successful rollback',async()=>{
-  const original=new Error('synthetic operation failure');const r=await run(false,async()=>{throw original});assert.equal(r.result.error,original);assert.equal(r.calls.at(-1),'ROLLBACK');assert.deepEqual(r.releases,[undefined]);
+test('preserves operational error on successful rollback',async()=>{
+ const original=new Error('operation failure');const r=await scenario({operationError:original});assert.equal(r.result.error,original);assert.equal(r.queries.at(-1),'ROLLBACK');assert.deepEqual(r.releases,[undefined]);
 });
-test('failed rollback preserves original error and discards unhealthy connection',async()=>{
-  const original=new Error('synthetic operation failure');const r=await run(true,async()=>{throw original});assert.equal(r.result.error,original);assert.equal(r.calls.at(-1),'ROLLBACK');assert.equal(r.releases[0],r.rollbackError);
+test('preserves original error and discards connection on rollback failure',async()=>{
+ const original=new Error('operation failure'),rollback=new Error('rollback failed');
+ const r=await scenario({operationError:original,rollbackError:rollback});assert.equal(r.result.error,original);assert.deepEqual(r.releases,[rollback]);
 });
-test('uncertain commit followed by failed rollback retains commit error and discards connection',async()=>{
-  const commitError=new Error('synthetic commit failure');const r=await run(true,async()=>42,commitError);assert.equal(r.result.error,commitError);assert.equal(r.calls.at(-1),'ROLLBACK');assert.equal(r.releases[0],r.rollbackError);
+test('commit uncertainty and failed rollback discards unhealthy client',async()=>{
+ const commit=new Error('commit uncertain'),rollback=new Error('rollback failed');
+ const r=await scenario({commitError:commit,rollbackError:rollback});assert.equal(r.result.error,commit);assert.deepEqual(r.releases,[rollback]);
 });

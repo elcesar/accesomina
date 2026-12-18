@@ -4,12 +4,19 @@ import nodemailer from 'nodemailer';
 import { config } from '../config.js';
 import { withTenant } from '../db.js';
 import { allowRoles } from '../middleware.js';
+import { assertModuleAccess } from '../module-access.js';
 import { appendAudit } from '../audit.js';
 import { sanitizeJson } from '../validation.js';
 import { canTransitionWorkBookEntry, workBookFolio } from '../work-book.js';
 import { tenantIntegration, tenantOperationalTimeZone } from './settings.js';
 
 export const workBooksRouter = Router();
+// Apply company, role and per-user permissions to every route, including
+// legacy tenants that intentionally bypass the subscription middleware.
+workBooksRouter.use((req, _res, next) => {
+  assertModuleAccess(req.auth, 'libroObra');
+  next();
+});
 const editors = allowRoles('domian_admin', 'client_admin', 'rrhh', 'prevencion', 'acreditacion');
 const text = (min, max) => z.string().trim().min(min).max(max);
 const entryStates = ['borrador', 'pendiente_firma', 'observado', 'firmado', 'cerrado'];
