@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { withTenant } from './db.js';
+import { probeS3Object } from './storage-reconciliation-s3-identity.js';
 
 // #521: durable, append-only *observation* of unverified storage objects.
 // No deletion, finalization, status transition or authorization to erase exists
@@ -22,7 +23,7 @@ function signature(item) { return JSON.stringify([item.provider, item.namespace,
  * tenantQuery must start a tenant-scoped transaction; caller must separately
  * prove the scope and origin of any inventory supplied by an external scanner.
  */
-export function createStorageReconciliationRecorder({ tenantQuery = withTenant } = {}) {
+export function createStorageReconciliationRecorder({ tenantQuery = withTenant, probeObject = probeS3Object } = {}) {
   return async function record({
     actor, tenantId, runId = randomUUID(), scope = 'intent_review', inventory = [],
   } = {}) {
@@ -77,15 +78,33 @@ export function createStorageReconciliationRecorder({ tenantQuery = withTenant }
           (run_id,tenant_id,storage_provider,storage_namespace,storage_key,observation_type)
           VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
         [runId, tenantId, item.provider, item.namespace, item.key, item.type]);
-        // Capture a conservative tenant-local generation in the same transaction.
-        // A missing row is generation zero; historical runs are never backfilled.
+        // Probe current physical identity while the observation is created.
+        // Failure means "unverified", never "object absent" or "safe".
+        const physical = item.provider === 's3'
+          ? await probeObject(item).catch(() => null) : null;
+        const identity = physical && ['versioned','unversioned'].includes(physical.status) &&
+          typeof physical.etag === 'string' && physical.etag.length > 0 &&
+          Number.isSafeInteger(physical.contentLength) && physical.contentLength >= 0 &&
+          typeof physical.lastModified === 'string' &&
+          Number.isFinite(Date.parse(physical.lastModified)) &&
+          (physical.status !== 'versioned' ||
+            (typeof physical.versionId === 'string' && physical.versionId.length > 0))
+          ? physical : null;
+        // A missing generation row is zero; old runs are never backfilled.
         await client.query(`INSERT INTO storage_reconciliation_generation_snapshots
-          (tenant_id,run_id,storage_provider,storage_namespace,storage_key,observation_type,observed_generation)
+          (tenant_id,run_id,storage_provider,storage_namespace,storage_key,
+           observation_type,observed_generation,s3_identity_status,s3_version_id,
+           s3_etag,s3_content_length,s3_last_modified,s3_checked_at)
           VALUES ($1,$2,$3,$4,$5,$6,
             COALESCE((SELECT generation FROM storage_object_generations
-              WHERE tenant_id=$1 AND storage_provider=$3 AND storage_key=$5),0))
+              WHERE tenant_id=$1 AND storage_provider=$3 AND storage_key=$5),0),
+            $7,$8,$9,$10,$11,
+            CASE WHEN $7='unverified' THEN NULL ELSE now() END)
           ON CONFLICT DO NOTHING`,
-        [tenantId,runId,item.provider,item.namespace,item.key,item.type]);
+        [tenantId,runId,item.provider,item.namespace,item.key,item.type,
+          identity?.status ?? 'unverified',identity?.versionId ?? null,
+          identity?.etag ?? null,identity?.contentLength ?? null,
+          identity?.lastModified ?? null]);
       }
       return { pending: intents.length,
         unattributed: distinct.filter(item => !fileRefs.has(JSON.stringify([item.provider,item.key]))).length,
