@@ -17,9 +17,15 @@ test.beforeEach(async ({ page }) => {
 
 test('cada módulo usa su nombre de navegación como título de pestaña', async ({ page }) => {
   await page.goto('/app')
-  await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible()
-  const closedGroups = page.locator('.nk-side-group-title[aria-expanded="false"]')
+  const navigation = page.getByRole('navigation', { name: 'Navegación principal' })
+  await expect(navigation).toBeVisible()
+  // The navigation shell renders before the asynchronous company-module settings.
+  // Wait for the full administrator menu (including the initially collapsed groups).
+  await expect(navigation.getByRole('button', { name: 'Gestión y Administración', exact: true })).toBeVisible()
+  await expect(navigation.locator('.nk-side-group-title')).toHaveCount(11)
+  const closedGroups = navigation.locator('.nk-side-group-title[aria-expanded="false"]')
   while (await closedGroups.count()) await closedGroups.first().click()
+  await expect(closedGroups).toHaveCount(0)
   const links = await page.locator('.nk-sidebar a.nk-side-link').evaluateAll(elements =>
     elements.map(el => ({ href: el.getAttribute('href'), label: el.querySelector('.nk-side-link-label')?.textContent?.trim() }))
   )
