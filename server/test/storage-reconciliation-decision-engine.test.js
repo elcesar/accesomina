@@ -16,6 +16,10 @@ async function setup(type='external_object_unattributed') {
   for(const file of ['034_file_upload_intents.sql','035_storage_reconciliation_evidence.sql','036_storage_reconciliation_events.sql']) {
     await db.exec(await fs.readFile('database/postgres/'+file,'utf8'));
   }
+  await db.exec(`CREATE TABLE file_objects (
+    id UUID PRIMARY KEY,tenant_id UUID NOT NULL,
+    storage_provider TEXT NOT NULL,storage_key TEXT NOT NULL);`);
+  await db.exec(await fs.readFile('database/postgres/037_storage_object_generations.sql','utf8'));
   const runId=randomUUID();
   const observation={runId,provider:'s3',namespace:'disposable-qa-bucket',key:KEY,type};
   // Synthetic tenant scope: all tests run in-memory with fictitious identifiers.
@@ -178,4 +182,25 @@ test('duplicate UUID race becomes a sanitized 409 conflict',async()=>{
   const engine=createReconciliationDecisionEngine({tenantQuery});
   await assert.rejects(engine.decide(args(observation,{decision:'retain'})),
     {status:409,code:'RECONCILIATION_EVENT_ID_CONFLICT'});
+});
+
+test('stale recorded generation rejects a new decision without writing an audit event',async()=>{
+  const f=await setup();
+  try {
+    await f.db.query(`INSERT INTO storage_reconciliation_generation_snapshots
+      (tenant_id,run_id,storage_provider,storage_namespace,storage_key,observation_type,observed_generation)
+      VALUES($1,$2,$3,$4,$5,$6,0)`,[
+      A,f.observation.runId,f.observation.provider,f.observation.namespace,
+      f.observation.key,f.observation.type
+    ]);
+    await f.db.query(`INSERT INTO file_upload_intents
+      (id,tenant_id,storage_provider,storage_namespace,storage_key)
+      VALUES($1,$2,$3,$4,$5)`,[
+      randomUUID(),A,f.observation.provider,f.observation.namespace,f.observation.key
+    ]);
+    const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery});
+    await assert.rejects(engine.decide(args(f.observation,{decision:'retain'})),
+      {status:409,code:'RECONCILIATION_EVIDENCE_STALE'});
+    assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
+  }finally {await f.db.close();}
 });
