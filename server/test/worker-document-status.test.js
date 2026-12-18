@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 import { documentStatus, daysUntilExpiry, requirementStatus, requirementSummary, workerComplianceIssues, workerComplianceRequirements, workerComplianceSummary, workerRequirementStatus } from '../../nexo-v2/src/services/worker-document-status.js'
 
-const today = new Date(2026, 0, 15, 12)
+const today = new Date('2026-01-15T15:00:00Z')
 const regularFile = { type: 'contrato', documentType: 'EMPLOYMENT_CONTRACT', fileId: 'file-1' }
 const identityFiles = [{ side: 'front', fileId: 'front-1' }, { side: 'back', fileId: 'back-1' }]
 
@@ -85,4 +86,42 @@ test('worker compliance shares specialty-aware requirements and evidence policy 
   const incomplete = workerComplianceSummary(worker, today)
   assert.deepEqual({ total: incomplete.total, fulfilled: incomplete.fulfilled, percentage: incomplete.percentage }, { total: 11, fulfilled: 10, percentage: 91 })
   assert.deepEqual(workerComplianceIssues(worker, today).map(issue => issue.message), ['Falta: Anexo asociado al servicio'])
+})
+
+
+test('expiry uses the Santiago civil day on both sides of UTC midnight', () => {
+  const lateChile = new Date('2026-01-16T02:30:00Z') // Jan 15, 23:30 Santiago
+  const nextChileDay = new Date('2026-01-16T03:01:00Z') // Jan 16, 00:01 Santiago
+  assert.equal(daysUntilExpiry('2026-01-15', lateChile), 0)
+  assert.equal(documentStatus({ ...regularFile, vence:'2026-01-15' }, lateChile).ok, true)
+  assert.equal(daysUntilExpiry('2026-01-15', nextChileDay), -1)
+  assert.equal(documentStatus({ ...regularFile, vence:'2026-01-15' }, nextChileDay).ok, false)
+  assert.equal(daysUntilExpiry('2026-02-30', lateChile), null)
+})
+
+test('calendar distance remains stable across Santiago DST transition', () => {
+  assert.equal(daysUntilExpiry('2026-04-05', new Date('2026-04-04T15:00:00Z')), 1)
+  assert.equal(daysUntilExpiry('2026-04-05', new Date('2026-04-05T15:00:00Z')), 0)
+  assert.equal(daysUntilExpiry('2026-04-05', new Date('2026-04-06T15:00:00Z')), -1)
+})
+
+
+test('expiry uses the same Santiago day across runtime time zones', () => {
+  const script = `
+    import { daysUntilExpiry, documentStatus } from './nexo-v2/src/services/worker-document-status.js'
+    const file = { type: 'contrato', documentType: 'EMPLOYMENT_CONTRACT', fileId: 'qa-file', vence: '2026-01-15' }
+    const late = new Date('2026-01-16T02:30:00Z')
+    const next = new Date('2026-01-16T03:01:00Z')
+    process.stdout.write(JSON.stringify([
+      daysUntilExpiry(file.vence, late), documentStatus(file, late).ok,
+      daysUntilExpiry(file.vence, next), documentStatus(file, next).ok,
+      daysUntilExpiry('2026-02-30', late),
+    ]))
+  `
+  for (const timezone of ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']) {
+    const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: process.cwd(), env: { ...process.env, TZ: timezone }, encoding: 'utf8',
+    })
+    assert.deepEqual(JSON.parse(output), [0, true, -1, false, null], timezone)
+  }
 })
