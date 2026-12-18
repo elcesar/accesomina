@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { withTenant } from './db.js';
 import { inspectCrossTenantOwnership } from './tenant-erasure-cross-tenant-verifier.js';
+import { probeS3Object, sameS3Identity } from './storage-reconciliation-s3-identity.js';
 
 // No automatic cleanup, no transitions to "resolved", no deletion authority.
 // Events record the evidence known at that instant; they are not certificates
@@ -50,6 +51,7 @@ export function createReconciliationDecisionEngine({
   tenantQuery = withTenant,
   inspectGlobal = inspectCrossTenantOwnership,
   globalConnect,
+  probeObject = probeS3Object,
 } = {}) {
   async function append({ actor, tenantId, observation, eventId = randomUUID(),
     reason, eventType, decision }) {
@@ -86,6 +88,8 @@ export function createReconciliationDecisionEngine({
       // of a stable object. It remains diagnostic-only, as before this change.
       const fence = (await client.query(`SELECT
           snap.observed_generation,
+          snap.s3_identity_status, snap.s3_version_id, snap.s3_etag,
+          snap.s3_content_length, snap.s3_last_modified,
           COALESCE(gen.generation,0) AS current_generation
         FROM storage_reconciliation_generation_snapshots snap
         LEFT JOIN storage_object_generations gen
@@ -99,6 +103,28 @@ export function createReconciliationDecisionEngine({
           observation.namespace,observation.key,observation.type])).rows[0];
       if (fence && String(fence.observed_generation) !== String(fence.current_generation)) {
         throw fail(409,'RECONCILIATION_EVIDENCE_STALE');
+      }
+      // A stored HEAD is not a lock on S3. Check again immediately before the
+      // new audit event. Missing permission, missing object, or changed identity
+      // invalidates the old evidence. Unverified historic observations remain
+      // diagnostic and never gain deletion authority.
+      if (observation.provider === 's3' &&
+          ['versioned','unversioned'].includes(fence?.s3_identity_status)) {
+        let actual;
+        try {
+          actual = await probeObject({
+            provider:observation.provider, namespace:observation.namespace,
+            key:observation.key,
+          });
+        } catch { actual = null; }
+        const expected = {
+          status:fence.s3_identity_status, versionId:fence.s3_version_id,
+          etag:fence.s3_etag, contentLength:Number(fence.s3_content_length),
+          lastModified:new Date(fence.s3_last_modified).toISOString(),
+        };
+        if (!sameS3Identity(expected,actual)) {
+          throw fail(409,'RECONCILIATION_S3_IDENTITY_STALE');
+        }
       }
       let classification = null, evidenceCode;
       if (eventType === 'classification') {
