@@ -206,3 +206,65 @@ test('stale recorded generation rejects a new decision without writing an audit 
     assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
   }finally {await f.db.close();}
 });
+
+test('changed S3 VersionId blocks new audit decision even without DB generation change',async()=>{
+ const f=await setup();
+ try {
+  await f.db.query(`INSERT INTO storage_reconciliation_generation_snapshots
+    (tenant_id,run_id,storage_provider,storage_namespace,storage_key,observation_type,
+     observed_generation,s3_identity_status,s3_version_id,s3_etag,s3_content_length,
+     s3_last_modified,s3_checked_at)
+    VALUES($1,$2,$3,$4,$5,$6,0,'versioned','v1','"etag1"',15,
+      '2026-12-01T00:00:00Z',now())`,[
+      A,f.observation.runId,f.observation.provider,f.observation.namespace,
+      f.observation.key,f.observation.type
+    ]);
+  const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery,
+    probeObject:async()=>({status:'versioned',versionId:'v2',etag:'"etag1"',
+      contentLength:15,lastModified:'2026-12-01T00:00:00.000Z'})});
+  await assert.rejects(engine.decide(args(f.observation,{decision:'retain'})),
+    {status:409,code:'RECONCILIATION_S3_IDENTITY_STALE'});
+  assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
+ }finally{await f.db.close();}
+});
+
+test('current identical S3 identity permits only non-destructive audited decisions',async()=>{
+ const f=await setup();
+ try {
+  await f.db.query(`INSERT INTO storage_reconciliation_generation_snapshots
+    (tenant_id,run_id,storage_provider,storage_namespace,storage_key,observation_type,
+     observed_generation,s3_identity_status,s3_version_id,s3_etag,s3_content_length,
+     s3_last_modified,s3_checked_at)
+    VALUES($1,$2,$3,$4,$5,$6,0,'versioned','v1','"etag1"',15,
+      '2026-12-01T00:00:00Z',now())`,[
+      A,f.observation.runId,f.observation.provider,f.observation.namespace,
+      f.observation.key,f.observation.type
+    ]);
+  const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery,
+    probeObject:async()=>({status:'versioned',versionId:'v1',etag:'"etag1"',
+      contentLength:15,lastModified:'2026-12-01T00:00:00.000Z'})});
+  const result=await engine.decide(args(f.observation,{decision:'retain'}));
+  assert.equal(result.decision,'retain');
+  assert.equal(result.canDelete,false);
+  assert.equal(result.canAuthorizeErasure,false);
+ }finally{await f.db.close();}
+});
+
+test('S3 HEAD access failure blocks previously verified physical identity',async()=>{
+ const f=await setup();
+ try {
+  await f.db.query(`INSERT INTO storage_reconciliation_generation_snapshots
+    (tenant_id,run_id,storage_provider,storage_namespace,storage_key,observation_type,
+     observed_generation,s3_identity_status,s3_version_id,s3_etag,s3_content_length,
+     s3_last_modified,s3_checked_at)
+    VALUES($1,$2,$3,$4,$5,$6,0,'unversioned',NULL,'"etag1"',15,
+      '2026-12-01T00:00:00Z',now())`,[
+      A,f.observation.runId,f.observation.provider,f.observation.namespace,
+      f.observation.key,f.observation.type
+    ]);
+  const engine=createReconciliationDecisionEngine({tenantQuery:f.tenantQuery,
+    probeObject:async()=>{throw Error('private storage error')}});
+  await assert.rejects(engine.classify(args(f.observation)),
+    {status:409,code:'RECONCILIATION_S3_IDENTITY_STALE'});
+ }finally{await f.db.close();}
+});
