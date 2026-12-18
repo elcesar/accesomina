@@ -1,12 +1,14 @@
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
+let nextFileId = 1
+const qaId = () => `11111111-1111-4111-8111-${String(nextFileId++).padStart(12, '0')}`
 const identityFiles = [
-  { side: 'front', fileId: 'qa-identity-front' },
-  { side: 'back', fileId: 'qa-identity-back' },
+  { side: 'front', fileId: qaId() },
+  { side: 'back', fileId: qaId() },
 ]
 
-const file = (type, documentType, name) => ({ type, documentType, name, fileId: `qa-${documentType.toLowerCase()}` })
+const file = (type, documentType, name) => ({ type, documentType, name, fileId: qaId() })
 
 const worker = {
   id: 'qa-worker-compliance',
@@ -48,6 +50,7 @@ test.beforeEach(async ({ page }) => {
     if (path === '/api/settings') return json({ settings: { branding: { theme: 'light' } } })
     if (path === `/api/state/records/trabajadores/${worker.id}`) return json({ record: worker, revision: 'qa-revision' })
     if (path === '/api/state') return json({ state, moduleVersions: { trabajadores: 1 } })
+    if (path === '/api/files/evidence-availability') return json({files:Object.fromEntries(new URL(route.request().url()).searchParams.get('ids').split(',').map(id=>[id,'available']))})
     return json({})
   })
 })

@@ -1,3 +1,4 @@
+import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { useEffect, useMemo, useState } from 'react'
@@ -80,7 +81,8 @@ export default function AlertasPage() {
 
   const state = response?.state || response || {}
   const people = rows(state.trabajadores)
-  const allAlerts = useMemo(() => operationalAlerts(state), [state])
+  const evidence = useEvidenceAvailability(people)
+  const allAlerts = useMemo(() => operationalAlerts(state,evidence.files), [state,evidence.files])
 
   const groups = useMemo(() => Object.values(allAlerts.reduce((out, item, index) => {
     const id = relatedId(item) || `unrelated-${index}`
@@ -130,7 +132,8 @@ export default function AlertasPage() {
   }
 
   return <section className="nk-alerts-page">
-<header className="nk-module-header"><div><h1>Alertas</h1><p>Prioriza vencimientos, no habilitaciones y pendientes derivados de la información operacional y abre el contexto donde deben resolverse.</p></div><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={16}/>Actualizar</ActionButton></header>
+    {evidence.canVerify === false && <p role="status">La disponibilidad documental no es verificable con tus permisos.</p>}
+<header className="nk-module-header"><div><h1>Alertas</h1><p>Prioriza vencimientos, no habilitaciones y pendientes derivados de la información operacional y abre el contexto donde deben resolverse.</p></div><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={() => { evidence.retry(); load() }} disabled={loading}><IconRefresh size={16}/>Actualizar</ActionButton></header>
 
     <div className="nk-alert-summary">{Object.entries(CATEGORY).map(([key, [label, copy]]) => <button key={key} type="button" aria-pressed={filter === key} className={filter === key ? 'active' : ''} onClick={() => selectFilter(key)}><b>{loading ? '…' : counts[key]}</b><span>{label}</span><small>{copy}</small></button>)}</div>
     {status && <div className="nk-control-feedback"><span>{status}</span><button className="nk-button nk-button-quiet" type="button" onClick={() => setStatus('')}>Cerrar</button></div>}

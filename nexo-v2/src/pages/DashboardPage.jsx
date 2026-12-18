@@ -1,3 +1,4 @@
+import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { SubscriptionCard } from '../components/ui/SubscriptionComponents.jsx'
@@ -89,10 +90,11 @@ export default function DashboardPage() {
   }, [])
   const state = response?.state || response || {}
   const hasRetainedData = response !== null
+  const evidence = useEvidenceAvailability(rows(state.trabajadores))
 
   const derived = useMemo(() => {
     const people = rows(state.trabajadores)
-    const alerts = operationalAlerts(state)
+    const alerts = operationalAlerts(state,evidence.files)
     const restrictions = rows(state.restricted).filter(activeRestriction)
     const deliveries = mergeCollections(state, 'eppDeliveries', 'eppEntregas')
     const assignments = rows(state.asignaciones)
@@ -125,9 +127,12 @@ export default function DashboardPage() {
       orders: orders.length,
       eppDue,
     }
-  }, [state])
+  }, [state,evidence.files])
 
+  const verificationAlert = derived.alerts.find(item => item.advisory && /Verificación pendiente|No se pudo verificar|No verificable con tus permisos/.test(item.msg || ''))
   const priorities = [
+    evidence.canVerify === false && {label:'La documentación no es verificable con tus permisos',to:'/app/alertas'},
+    verificationAlert && {label:'Hay documentos pendientes de verificación',to:'/app/alertas'},
     derived.alertCounts.critical > 0 && { label: `${derived.alertCounts.critical} alerta${derived.alertCounts.critical === 1 ? '' : 's'} crítica${derived.alertCounts.critical === 1 ? '' : 's'} o vencida${derived.alertCounts.critical === 1 ? '' : 's'}`, to: '/app/alertas?categoria=critical' },
     derived.restricted > 0 && { label: `${derived.restricted} persona${derived.restricted === 1 ? '' : 's'} no habilitada${derived.restricted === 1 ? '' : 's'}`, to: '/app/bloqueados' },
     derived.alertCounts.upcoming > 0 && { label: `${derived.alertCounts.upcoming} alerta${derived.alertCounts.upcoming === 1 ? '' : 's'} próxima${derived.alertCounts.upcoming === 1 ? '' : 's'} a vencer`, to: '/app/alertas?categoria=upcoming' },
@@ -146,8 +151,9 @@ export default function DashboardPage() {
   }[role] || { title: 'Control de la empresa', copy: 'Revisa brechas y prioridades operativas.', action: 'Ver centro operativo', to: '/app/operaciones' }
 
   return <section className="nk-dashboard" aria-busy={loading}>
+    {evidence.canVerify === false && <p role="status">La disponibilidad documental no es verificable con tus permisos.</p>}
     <SubscriptionCard compact />
-    <header className="nk-module-header"><div><h1>Estado de la operación</h1><p>Identifica rápidamente la capacidad operativa, las restricciones y las alertas que requieren atención.</p>{updatedAt && <small className="nk-dashboard-updated">Actualizado a las {updatedAt.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</small>}{loading && hasRetainedData && <small className="nk-dashboard-updating" role="status">Actualizando indicadores…</small>}</div><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={() => load()} disabled={loading}><IconRefresh size={16}/>Actualizar</ActionButton></header>
+    <header className="nk-module-header"><div><h1>Estado de la operación</h1><p>Identifica rápidamente la capacidad operativa, las restricciones y las alertas que requieren atención.</p>{updatedAt && <small className="nk-dashboard-updated">Actualizado a las {updatedAt.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</small>}{loading && hasRetainedData && <small className="nk-dashboard-updating" role="status">Actualizando indicadores…</small>}</div><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={() => { evidence.retry(); load() }} disabled={loading}><IconRefresh size={16}/>Actualizar</ActionButton></header>
     {error && <div className="nk-control-feedback" role="alert" aria-live="assertive"><span>{error}</span><button className="nk-button nk-button-quiet" type="button" onClick={load}>Reintentar</button></div>}
     <div className="nk-dashboard-grid"><Metric icon={IconUsers} label="Personas registradas" value={hasRetainedData ? derived.people.length : '…'} onClick={() => navigate('/app/trabajadores')}/><Metric icon={IconShield} label="Personas no habilitadas" value={hasRetainedData ? derived.restricted : '…'} tone="error" onClick={() => navigate('/app/bloqueados')}/><Metric icon={IconClipboardCheck} label="Órdenes de servicio activas" value={hasRetainedData ? derived.orders : '…'} tone="teal" onClick={() => navigate('/app/operaciones')}/><Metric icon={IconAlertTriangle} label="Alertas pendientes" value={hasRetainedData ? derived.alerts.length : '…'} tone="amber" onClick={() => navigate('/app/alertas')}/></div>
     <section className="nk-role-focus"><div><p className="nk-module-kicker">Tu prioridad hoy</p><h2>{roleFocus.title}</h2><span>{roleFocus.copy}</span></div><button className="nk-button nk-button-primary" type="button" onClick={() => navigate(roleFocus.to)}>{roleFocus.action}<IconArrowRight size={16}/></button></section>
