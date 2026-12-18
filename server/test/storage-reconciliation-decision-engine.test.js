@@ -146,3 +146,36 @@ test('database enforces tenant-bound FK and rejects falsified evidence shapes',a
     assert.equal((await f.db.query('SELECT count(*)::int n FROM storage_reconciliation_events')).rows[0].n,0);
   }finally{await f.db.close();}
 });
+
+test('classification joins the same transaction-scoped storage-key lock as file uploads',async()=>{
+  const f=await setup();
+  try {
+    const queries=[];
+    const tenantQuery=(tenant,callback)=>f.tenantQuery(tenant,client=>callback({
+      query:(sql,params)=>{queries.push({sql,params});return client.query(sql,params);}
+    }));
+    const engine=createReconciliationDecisionEngine({tenantQuery});
+    const result=await engine.classify(args(f.observation));
+    assert.equal(result.classification,'unverified');
+    const lock=queries.find(({sql})=>sql.includes('pg_advisory_xact_lock(hashtextextended($1,0))'));
+    assert.ok(lock,'must lock before observing or inserting evidence');
+    assert.deepEqual(lock.params,[KEY]);
+    assert.ok(queries.indexOf(lock)<queries.findIndex(({sql})=>sql.includes('FROM storage_reconciliation_observations')));
+  } finally {await f.db.close();}
+});
+
+test('duplicate UUID race becomes a sanitized 409 conflict',async()=>{
+  const observation={runId:randomUUID(),provider:'s3',namespace:'fake-bucket',
+    key:KEY,type:'external_object_unattributed'};
+  const tenantQuery=async(_tenant,callback)=>callback({query:async(sql)=>{
+    if(sql.includes('pg_advisory_xact_lock'))return {rows:[{}]};
+    if(sql.includes('FROM storage_reconciliation_observations'))return {rows:[{run_id:observation.runId}]};
+    if(sql.includes('FROM storage_reconciliation_events'))return {rows:[]};
+    if(sql.includes('INSERT INTO storage_reconciliation_events'))throw Object.assign(
+      new Error('private SQL detail'),{code:'23505',constraint:'storage_reconciliation_events_pkey'});
+    throw Error('unexpected SQL');
+  }});
+  const engine=createReconciliationDecisionEngine({tenantQuery});
+  await assert.rejects(engine.decide(args(observation,{decision:'retain'})),
+    {status:409,code:'RECONCILIATION_EVENT_ID_CONFLICT'});
+});

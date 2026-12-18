@@ -57,7 +57,12 @@ export function createReconciliationDecisionEngine({
     if (eventType === 'decision' && !['retain','review_required'].includes(decision)) {
       throw fail(400,'RECONCILIATION_DECISION_NOT_ALLOWED');
     }
-    return tenantQuery(tenantId, async client => {
+    try {
+    return await tenantQuery(tenantId, async client => {
+      // Match the upload route's advisory-lock identity and transaction scope.
+      // This only coordinates code paths using the SAME lock protocol; it is
+      // not an S3 fence or proof that every legacy writer participates.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [observation.key]);
       const args = parameters(tenantId,observation);
       // The row lock serializes concurrent classifications/decisions for one
       // observation, including on different application instances.
@@ -121,6 +126,14 @@ export function createReconciliationDecisionEngine({
       ])).rows[0];
       return {...base(inserted), replayed:false};
     });
+    } catch (error) {
+      // Two different observations may race to insert the same event UUID.
+      // PostgreSQL's unique violation must not leak storage or SQL details.
+      if (error?.code === '23505' && error?.constraint === 'storage_reconciliation_events_pkey') {
+        throw fail(409, 'RECONCILIATION_EVENT_ID_CONFLICT');
+      }
+      throw error;
+    }
   }
 
   return {
