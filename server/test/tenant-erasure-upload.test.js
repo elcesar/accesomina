@@ -25,6 +25,10 @@ before(async () => {
   mock.method(fs, 'mkdir', async () => {});
   const write = async () => { stored++; events.push('PHYSICAL_WRITE'); if(writeFailure)throw new Error('QA uncertain storage result'); return {}; };
   mock.method(fs, 'writeFile', write);
+  // The upload fixture simulates storage without writing files. Model the
+  // atomic rename too; real filesystem atomicity is exercised separately by
+  // document-cycle-qa.test.js.
+  mock.method(fs, 'rename', async () => { events.push('PHYSICAL_RENAME'); });
   mock.method(S3Client.prototype, 'send', write);
 });
 after(async () => { mock.restoreAll(); await db?.close(); });
