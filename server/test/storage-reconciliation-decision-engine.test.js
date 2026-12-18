@@ -20,6 +20,7 @@ async function setup(type='external_object_unattributed') {
     id UUID PRIMARY KEY,tenant_id UUID NOT NULL,
     storage_provider TEXT NOT NULL,storage_key TEXT NOT NULL);`);
   await db.exec(await fs.readFile('database/postgres/037_storage_object_generations.sql','utf8'));
+  await db.exec(await fs.readFile('database/postgres/038_reconciliation_s3_identity.sql','utf8'));
   const runId=randomUUID();
   const observation={runId,provider:'s3',namespace:'disposable-qa-bucket',key:KEY,type};
   // Synthetic tenant scope: all tests run in-memory with fictitious identifiers.
