@@ -88,6 +88,8 @@ export function createReconciliationDecisionEngine({
       // of a stable object. It remains diagnostic-only, as before this change.
       const fence = (await client.query(`SELECT
           snap.observed_generation,
+          snap.observed_global_generation,
+          observed_global_storage_generation($1,$3,$5) AS current_global_generation,
           snap.s3_identity_status, snap.s3_version_id, snap.s3_etag,
           snap.s3_content_length, snap.s3_last_modified,
           COALESCE(gen.generation,0) AS current_generation
@@ -103,6 +105,12 @@ export function createReconciliationDecisionEngine({
           observation.namespace,observation.key,observation.type])).rows[0];
       if (fence && String(fence.observed_generation) !== String(fence.current_generation)) {
         throw fail(409,'RECONCILIATION_EVIDENCE_STALE');
+      }
+      // Existing observations from before 040 intentionally have NULL global
+      // evidence. Only new 040 observations detect cross-tenant mutations.
+      if (fence?.observed_global_generation != null &&
+          String(fence.observed_global_generation) !== String(fence.current_global_generation)) {
+        throw fail(409,'RECONCILIATION_GLOBAL_EVIDENCE_STALE');
       }
       // A stored HEAD is not a lock on S3. Check again immediately before the
       // new audit event. Missing permission, missing object, or changed identity
