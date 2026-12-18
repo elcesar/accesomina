@@ -31,6 +31,8 @@ jobs:
           node-version: 22
       - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify audited reconciliation classification and retention decisions
+        run: node --test server/test/storage-reconciliation-decision-engine.test.js
       - name: Verify durable non-destructive orphan reconciliation evidence
         run: node --test server/test/storage-reconciliation-recorder.test.js server/test/storage-reconciliation-s3-discovery.test.js
       - name: Verify fail-closed cross-tenant ownership verifier
