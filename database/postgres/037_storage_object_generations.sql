@@ -8,19 +8,21 @@ CREATE TABLE IF NOT EXISTS storage_object_generations (
  changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
  PRIMARY KEY (tenant_id, storage_provider, storage_key)
 );
-ALTER TABLE storage_object_generations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE storage_object_generations FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS storage_object_generation_tenant ON storage_object_generations;
-CREATE POLICY storage_object_generation_tenant ON storage_object_generations
- USING (tenant_id::text = current_setting('app.current_tenant_id',true))
- WITH CHECK (tenant_id::text = current_setting('app.current_tenant_id',true));
-
 -- Baseline means "known at migration", NOT a certified inventory.
 INSERT INTO storage_object_generations(tenant_id,storage_provider,storage_key)
  SELECT tenant_id,storage_provider,storage_key FROM file_objects WHERE storage_key IS NOT NULL
  UNION
  SELECT tenant_id,storage_provider,storage_key FROM file_upload_intents
  ON CONFLICT DO NOTHING;
+
+-- Backfill runs before FORCE RLS so migration can cover existing tenant rows
+-- without relying on a session-specific tenant variable.
+ALTER TABLE storage_object_generations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE storage_object_generations FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS storage_object_generation_tenant ON storage_object_generations;
+CREATE POLICY storage_object_generation_tenant ON storage_object_generations
+ USING (tenant_id::text = current_setting('app.current_tenant_id',true))
+ WITH CHECK (tenant_id::text = current_setting('app.current_tenant_id',true));
 
 CREATE OR REPLACE FUNCTION bump_storage_object_generation(
  p_tenant UUID, p_provider TEXT, p_key TEXT
