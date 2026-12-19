@@ -29,7 +29,7 @@ const cases = [
   ['/app/herramientas', 'Herramientas', '.nk-invcat-table--tools'],
   ['/app/asignaciones-prestamos', 'Asignaciones y préstamos', '.nk-assign-table'],
 ]
-for (const width of [375, 768, 1024, 1440]) {
+for (const width of [375, 768, 1024, 1440, 1920]) {
   for (const [url, title, selector] of cases) {
     test(`${title}: encabezados y evidencia no se superponen a ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
