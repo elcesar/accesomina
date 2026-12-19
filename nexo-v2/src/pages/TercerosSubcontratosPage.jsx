@@ -246,7 +246,11 @@ export default function TercerosSubcontratosPage() {
         {loading ? (
           <div className="nk-empty nk-third-empty"><IconBuildingFactory2 size={30} /><p className="nk-empty-title">Cargando terceros…</p></div>
         ) : filtered.length === 0 ? (
-          <div className="nk-empty nk-third-empty"><IconBuildingFactory2 size={30} /><div className="nk-empty-title"><EmptyState title="Todavía no hay terceros." /></div><p className="nk-empty-description">Ajusta los filtros o registra una empresa colaboradora.</p></div>
+          <div className="nk-empty nk-third-empty">
+            {rows.length === 0
+              ? <EmptyState objectLabel="terceros" description="Usa Nuevo tercero para registrar una empresa colaboradora." />
+              : <EmptyState filtered actionLabel="Limpiar búsqueda y filtros" onAction={() => { setQuery(''); setContractFilter(''); setStatusFilter('') }} />}
+          </div>
         ) : (
           <div className="nk-table-wrapper">
             <table className="nk-table"><caption className="nk-visually-hidden">Terceros y subcontratos</caption>
