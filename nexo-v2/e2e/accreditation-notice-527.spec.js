@@ -28,6 +28,9 @@ for (const width of [375, 1440]) {
       const box=await alert.boundingBox()
       expect(box.y).toBeGreaterThanOrEqual(0)
       expect(box.y+box.height).toBeLessThanOrEqual(800)
+      const header=await page.locator('.nk-global-header').boundingBox()
+      expect(box.y).toBeGreaterThanOrEqual(header.y+header.height)
+      expect(await alert.evaluate(el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})).toBe(true)
     }
     expect(writes).toBe(0)
     await expect(row).toContainText('Contrato firmado')
