@@ -14,6 +14,7 @@ import { comunasDeRegion, regionesChile } from '../config/chile-geography.js'
 import { mergeCollections } from '../services/report-collections.js'
 import { verifiedWorkerSummary } from '../services/verified-document-status.js'
 import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
+import { projectIsClosed } from '../services/worker-segments.js'
 import { saveClientWithRetry } from '../services/client-save.js'
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { useConfirmation } from '../services/useConfirmation.js'
@@ -34,7 +35,7 @@ const normalize=value=>String(value||'').trim().toLowerCase()
 const initials=value=>String(value||'').trim().split(/\s+/).filter(Boolean).slice(0,2).map(part=>part[0]).join('').toUpperCase()||'—'
 function SummaryField({label,value}){return <div className="nk-client-summary-field"><span>{label}</span><strong>{value??'Sin registrar'}</strong></div>}
 const statusClass=value=>['activo','prospecto','inactivo'].includes(value)?value:'activo'
-const isOpenOrder=order=>!['cerrado','finalizado','cancelado'].includes(String(order?.estado||'activo').toLowerCase())
+const isOpenOrder=order=>!projectIsClosed(order)
 const hasAlert=item=>/vencid|falt|rechaz|bloque|restring|no_apto|pendiente/.test(String(item?.estado||item?.resultado||'').toLowerCase())
 function documentSummary(workers, files, canVerify) {
   if (canVerify !== true) return canVerify === false ? 'No verificable con tus permisos' : 'Verificación pendiente'
