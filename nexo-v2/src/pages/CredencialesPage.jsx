@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { calendarDaysUntil } from '../services/calendar-date.js'
@@ -22,6 +23,7 @@ const isRestricted=worker=>worker?.bloqueado===true||['bloqueado','restringido']
 const credentialState=(item,worker)=>isRestricted(worker)?'no_habilitada':dateState(item?.vence)
 
 export default function CredencialesPage(){
+ const operationalCalendar=useOperationalCalendar()
  const {session}=useAuth();const canEdit=editors.has(session?.user?.role)
  const [response,setResponse]=useState(null);const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false)
  const [selectedId,setSelectedId]=useState(null);const [creating,setCreating]=useState(false);const [draft,setDraft]=useState(emptyDraft)
@@ -35,7 +37,7 @@ export default function CredencialesPage(){
  const clients=useMemo(()=>{const canonical=rows(state.minas);return canonical.length||state.minas?canonical:rows(state.clientes)},[state.minas,state.clientes])
  const workerById=useMemo(()=>new Map(workers.map(x=>[String(x.id),x])),[workers])
  const clientById=useMemo(()=>new Map(clients.map(x=>[String(x.id),x])),[clients])
- const visible=useMemo(()=>{const term=normalize(search);return credentials.filter(item=>{if(clientFilter&&String(item.minaId)!==String(clientFilter))return false;const worker=workerById.get(String(item.trabId));const currentState=credentialState(item,worker);if(stateFilter&&currentState!==stateFilter)return false;if(!term)return true;const client=clientById.get(String(item.minaId));return[worker?.nombre,worker?.rut,client?.nombre,item.tipo,item.numero,item.zona].filter(Boolean).some(v=>normalize(v).includes(term))})},[credentials,search,clientFilter,stateFilter,workerById,clientById])
+ const visible=useMemo(()=>{const term=normalize(search);return credentials.filter(item=>{if(clientFilter&&String(item.minaId)!==String(clientFilter))return false;const worker=workerById.get(String(item.trabId));const currentState=credentialState(item,worker);if(stateFilter&&currentState!==stateFilter)return false;if(!term)return true;const client=clientById.get(String(item.minaId));return[worker?.nombre,worker?.rut,client?.nombre,item.tipo,item.numero,item.zona].filter(Boolean).some(v=>normalize(v).includes(term))})},[credentials,search,clientFilter,stateFilter,workerById,clientById,operationalCalendar])
  const selected=credentials.find(x=>String(x.id)===String(selectedId))||null
  const vigente=credentials.filter(x=>dateState(x.vence)==='vigente').length
  const proximo=credentials.filter(x=>dateState(x.vence)==='proximo').length

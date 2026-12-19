@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { localDate } from '../services/calendar-date.js'
@@ -100,6 +101,7 @@ function downloadCsv(category, collections, onlyKey) {
 }
 
 export default function ReportesPage() {
+  const operationalCalendar = useOperationalCalendar()
   const [state, setState] = useState({})
   const [categoryId, setCategoryId] = useState('ejecutivos')
   const [loading, setLoading] = useState(true)
@@ -124,7 +126,7 @@ export default function ReportesPage() {
 
   const evidence = useEvidenceAvailability(rows(state.trabajadores))
   const selected = CATEGORIES.find(item => item.id === categoryId) || CATEGORIES[0]
-  const collections = useMemo(() => selected.modules.map(key => [key, MODULES[key].get(state,evidence.files)]), [selected, state,evidence.files])
+  const collections = useMemo(() => selected.modules.map(key => [key, MODULES[key].get(state,evidence.files)]), [selected, state,evidence.files,operationalCalendar])
   const total = collections.reduce((sum, [, items]) => sum + items.length, 0)
   const partialCategory = selected.modules.includes('libroObra') && bookStatus !== 'available'
 

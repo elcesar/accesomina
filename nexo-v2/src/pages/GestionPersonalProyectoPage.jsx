@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
@@ -34,6 +35,7 @@ function validation(worker, restricted, files, canVerify) {
 function csv(name, data) { const text = data.map(row => row.map(value => `"${String(value ?? '').replaceAll('"', '""')}"`).join(';')).join('\n'); const url = URL.createObjectURL(new Blob([`\uFEFF${text}`], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = name; link.click(); URL.revokeObjectURL(url) }
 
 export default function GestionPersonalProyectoPage() {
+  const operationalCalendar = useOperationalCalendar()
   const navigate = useNavigate(); const [params, setParams] = useSearchParams()
   const [response, setResponse] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState(''), [saving, setSaving] = useState('')
   const [query, setQuery] = useState(''), [specialty, setSpecialty] = useState(''), [stageFilter, setStageFilter] = useState(''), [availability, setAvailability] = useState('todos'), [followUp, setFollowUp] = useState(null), [follow, setFollow] = useState({ owner: '', nextDate: '', note: '' })
@@ -54,7 +56,7 @@ export default function GestionPersonalProyectoPage() {
     const text = query.trim().toLowerCase(), matches = !text || [item.worker.nombre, item.worker.rut, item.worker.cargo, item.worker.especialidad].some(v => includesSearch(String(v || ''), text))
     const free = !item.assignment && !item.elsewhere && !item.restricted
     return matches && (!specialty || (item.worker.especialidad || item.worker.cargo) === specialty) && (!stageFilter || item.current === stageFilter) && (availability === 'todos' || availability === 'califican' && item.check.ready && !item.elsewhere || availability === 'libres' && free || availability === 'asignados' && Boolean(item.assignment))
-  }), [workers, relation, assignments, restrictions, projectId, query, specialty, stageFilter, availability, evidence.files, evidence.canVerify])
+  }), [workers, relation, assignments, restrictions, projectId, query, specialty, stageFilter, availability, evidence.files, evidence.canVerify, operationalCalendar])
   const client = clients.find(item => String(item.id) === String(project?.minaId || project?.clienteId)), contract = contracts.find(item => String(item.id) === String(project?.contratoId)), required = Number(project?.personalReq || project?.dotacionRequerida || 0), signed = related.filter(a => ['contrato_firmado', 'acreditacion_enviada'].includes(stage(a))).length, gap = Math.max(0, required - signed)
   const coverage = useMemo(() => staffingCoverage(project, related, workers), [project, related, workers])
 

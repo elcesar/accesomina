@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { localDate } from '../services/calendar-date.js'
@@ -30,6 +31,7 @@ function orderLabel(order) {
 }
 
 export default function AsignacionesPrestamosPage() {
+  const operationalCalendar=useOperationalCalendar()
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -72,14 +74,14 @@ export default function AsignacionesPrestamosPage() {
     return (!query || haystack.includes(query.toLowerCase())) &&
       (!personFilter || String(move.workerId) === String(personFilter)) &&
       (!dueFilter || (dueFilter === 'vencido' ? overdue : dueFilter === 'sin-fecha' ? noDue : !overdue && !noDue))
-  }), [activeLoans, items, workers, orders, query, personFilter, dueFilter])
+  }), [activeLoans, items, workers, orders, query, personFilter, dueFilter, operationalCalendar])
 
   const summary = useMemo(() => ({
     active: activeLoans.length,
     units: activeLoans.reduce((sum, move) => sum + Number(move.qty || 1), 0),
     overdue: activeLoans.filter(move => move.expectedReturnAt && String(move.expectedReturnAt).slice(0, 10) < today()).length,
     returned: returnedLoans.length,
-  }), [activeLoans, returnedLoans])
+  }), [activeLoans, returnedLoans, operationalCalendar])
 
   function openNew() {
     setForm({ itemId: '', warehouseId: '', workerId: '', projectId: '', qty: 1, expectedReturnAt: '', notes: '' })
