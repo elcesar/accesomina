@@ -30,3 +30,24 @@ test('Alertas recalcula al cruzar medianoche sin recargar la página',async({pag
   await page.clock.runFor(11000)
   await expect(page.getByText('Persona QA: Certificado AFP vencido',{exact:true})).toBeVisible()
 })
+
+for (const [label, start, before, after] of [
+  ['hora repetida de otoño', '2026-04-05T03:59:58Z', '2026-04-04', '2026-04-05'],
+  ['salto de primavera', '2026-09-06T03:59:58Z', '2026-09-05', '2026-09-06'],
+]) test(`actualiza el día operacional al cruzar ${label}`,async({page})=>{
+  await page.clock.install({time:new Date(start)})
+  await page.goto('/e2e/fixtures/calendar-reactivity-harness.html')
+  await expect(page.getByTestId('calendar')).toHaveText(`America/Santiago|${before}`)
+  await page.clock.runFor(3000)
+  await expect(page.getByTestId('calendar')).toHaveText(`America/Santiago|${after}`)
+})
+
+test('al volver a primer plano recalcula después de una suspensión prolongada',async({page})=>{
+  await page.clock.install({time:new Date('2026-12-19T15:00:00Z')})
+  await page.goto('/e2e/fixtures/calendar-reactivity-harness.html')
+  await page.getByLabel('Texto sin guardar').fill('Borrador QA')
+  await page.clock.setFixedTime(new Date('2026-12-21T15:00:00Z'))
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+  await expect(page.getByTestId('calendar')).toHaveText('America/Santiago|2026-12-21')
+  await expect(page.getByLabel('Texto sin guardar')).toHaveValue('Borrador QA')
+})
