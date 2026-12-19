@@ -1,18 +1,28 @@
 import { test, expect } from '@playwright/test'
+import { PUBLIC_PLANS_APPROVED } from '../src/config/public-pages.js'
 
-// #341: No commercial model is public until its names, prices and conditions
-// have been explicitly approved. Existing private contracts stay accessible.
+// Publishing the informational pricing page does not unlock self-service registration or payment.
 for (const width of [375, 1440]) {
-  test(`public plans are withheld pending commercial approval at ${width}px`, async ({ page }) => {
+  test(`public pricing follows the publication gate at ${width}px without enabling checkout`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/')
-    await expect(page.getByRole('link', { name: 'Planes y precios' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Ver planes y precios' })).toHaveCount(0)
-
     await page.goto('/planes')
-    await expect(page).toHaveURL(/\/contacto$/)
-    await expect(page.getByRole('heading', { name: /Planes y precios/ })).toHaveCount(0)
-    await expect(page.locator('[data-plan-code]')).toHaveCount(0)
+    if (PUBLIC_PLANS_APPROVED) {
+      await expect(page).toHaveTitle('Nexo Klar · Planes y precios')
+      await expect(page.getByRole('heading', { level: 1 })).toContainText('Ordena tu operación')
+      await expect(page.locator('.nk-cp-plan')).toHaveCount(5)
+      await expect(page.locator('.nk-cp-options input')).toHaveCount(5)
+      await page.getByRole('checkbox', { name: /Rama 400/ }).check()
+      await expect(page.getByRole('status')).toContainText(/1[.\s]?120 trabajadores/)
+      await expect(page.getByRole('status')).toContainText('42 UF netas/mes + IVA')
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await expect(page.getByRole('button', { name: 'Pagar' })).toHaveCount(0)
+      await page.getByRole('link', { name: 'Cotizar esta capacidad' }).click()
+      await expect(page).toHaveURL(/\/contacto\?plan=Roble&rama=400$/)
+      await expect(page.getByRole('link', { name: 'Escribir a contacto@nexoklar.com' })).toHaveAttribute('href', /Rama%20400/)
+    } else {
+      await expect(page).toHaveURL(/\/contacto$/)
+      await expect(page.locator('[data-plan-code], .nk-cp-plan')).toHaveCount(0)
+    }
 
     await page.goto('/crear-empresa')
     await expect(page.getByText(/Plan Free: hasta/)).toHaveCount(0)
