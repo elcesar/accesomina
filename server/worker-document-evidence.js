@@ -52,14 +52,18 @@ export function changedWorkerDocuments(beforeWorkers, afterWorkers, normalizePre
 export async function assertWorkerDocumentFileReferences(client, auth, items) {
   for (const item of items) requireWorkerDocumentEvidence(item);
   const ids = [...new Set(items.flatMap(workerDocumentFileIds))];
+  return assertAvailableFileReferences(client, auth, ids, 'WORKER_DOCUMENT_FILE_UNAVAILABLE');
+}
+
+export async function assertAvailableFileReferences(client, auth, ids, errorCode = 'MODULE_FILE_UNAVAILABLE') {
   if (!ids.length) return;
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (ids.some(id => !uuid.test(id))) fail('WORKER_DOCUMENT_FILE_UNAVAILABLE', 'El archivo no está disponible para adjuntarlo. Vuelve a cargarlo.');
+  if (ids.some(id => !uuid.test(id))) fail(errorCode, 'El archivo no está disponible para adjuntarlo. Vuelve a cargarlo.');
   const files = (await client.query(`SELECT id,tenant_id,entity_type,storage_key,malware_status,deleted_at
     FROM file_objects WHERE tenant_id=$1 AND id=ANY($2::uuid[]) FOR SHARE`, [auth.tenantId, ids])).rows;
   const available = new Set(files.filter(file => String(file.tenant_id) === String(auth.tenantId)
     && !file.deleted_at && file.malware_status === 'clean'
     && String(file.storage_key || '').startsWith(`tenants/${auth.tenantId}/`)
     && canAccessEntityType(auth, file.entity_type)).map(file => String(file.id).toLowerCase()));
-  if (ids.some(id => !available.has(id.toLowerCase()))) fail('WORKER_DOCUMENT_FILE_UNAVAILABLE', 'El archivo no está disponible para adjuntarlo. Vuelve a cargarlo.');
+  if (ids.some(id => !available.has(id.toLowerCase()))) fail(errorCode, 'El archivo no está disponible para adjuntarlo. Vuelve a cargarlo.');
 }
