@@ -25,6 +25,8 @@ before(async () => {
   mock.method(fs, 'mkdir', async () => {});
   const write = async () => { stored++; events.push('PHYSICAL_WRITE'); if(writeFailure)throw new Error('QA uncertain storage result'); return {}; };
   mock.method(fs, 'writeFile', write);
+  // Real filesystem atomicity is covered in document-cycle-qa.test.js.
+  mock.method(fs, 'rename', async () => { events.push('PHYSICAL_RENAME'); });
   mock.method(S3Client.prototype, 'send', write);
 });
 after(async () => { mock.restoreAll(); await db?.close(); });
