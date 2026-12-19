@@ -177,3 +177,9 @@
   .nk-compliance-dialog-wide { grid-column: auto; }
   .nk-compliance-more-panel { grid-template-columns: 1fr; }
 }
+
+/* Conservar el cierre junto al título también en pantallas angostas. */
+.nk-exam-dialog .nk-dialog-header > div:first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}

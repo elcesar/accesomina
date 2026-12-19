@@ -297,6 +297,7 @@
 .nk-people-expiry { white-space: nowrap; }
 
 @media (max-width: 68.75rem) {
+  .nk-people-tabs { flex-wrap: wrap; overflow-x: visible; }
   .nk-people-filters { flex-wrap: wrap; }
   .nk-people-search { max-width: none; }
 }
@@ -314,3 +315,4 @@
   }
   .nk-people-more-grid { grid-template-columns: 1fr; }
 }
+

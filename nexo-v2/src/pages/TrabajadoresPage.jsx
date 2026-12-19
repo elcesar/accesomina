@@ -473,6 +473,20 @@ export default function TrabajadoresPage() {
       </section>
 
       <main className="nk-people-content">
+        {filtered.length === 0 ? (
+          <div className="nk-table-wrapper nk-people-empty-cell">
+            <div className="nk-empty">
+              <IconUsers className="nk-people-empty-icon" size={32} strokeWidth={1.3} />
+              {personas.length === 0 ? (
+                <EmptyState objectLabel="personas registradas" description="Usa + Persona en el encabezado para crear la primera." />
+              ) : activeFilters > 0 ? (
+                <EmptyState filtered onAction={clearFilters} actionLabel="Limpiar filtros" />
+              ) : (
+                <EmptyState title={`Todavía no hay personas en ${TAB_LABELS[tab]}.`} description="Cambia de vista para revisar personas registradas en otros segmentos." />
+              )}
+            </div>
+          </div>
+        ) : (
         <div className="nk-table-wrapper">
           <table className="nk-table nk-people-table"><caption className="nk-visually-hidden">Personas</caption>
             <thead>
@@ -488,25 +502,7 @@ export default function TrabajadoresPage() {
             </thead>
 
             <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td className="nk-people-empty-cell" colSpan={7}>
-                    <div className="nk-empty">
-                      <IconUsers className="nk-people-empty-icon" size={32} strokeWidth={1.3} />
-                      {personas.length === 0 ? <>
-                        <EmptyState objectLabel="personas registradas" description="Usa + Persona en el encabezado para crear la primera." />
-                        
-                      </> : activeFilters > 0 ? <>
-                        <EmptyState filtered onAction={clearFilters} actionLabel="Limpiar filtros" />
-                        
-                      </> : <>
-                        <EmptyState title={`Todavía no hay personas en ${TAB_LABELS[tab]}.`} description="Cambia de vista para revisar personas registradas en otros segmentos." />
-                        
-                      </>}
-                    </div>
-                  </td>
-                </tr>
-              ) : filtered.map(persona => {
+              {filtered.map(persona => {
                 const segment = workerSegment(persona, asignaciones, proyectos, restrictions)
                 const verified = verifiedWorkerSummary(persona, evidence.files)
                 const pct = verified.percentage
@@ -550,6 +546,7 @@ export default function TrabajadoresPage() {
             </tbody>
           </table>
         </div>
+        )}
       </main>
     </div>
   )
