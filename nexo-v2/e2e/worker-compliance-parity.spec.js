@@ -23,7 +23,7 @@ const worker = {
     file('contrato', 'EMPLOYMENT_CONTRACT', 'Contrato de trabajo'),
     file('documento', 'AFP_CERTIFICATE', 'Certificado AFP'),
     file('documento', 'AFC_CERTIFICATE', 'Certificado AFC'),
-    file('documento', 'HEALTH_INSURANCE_CERTIFICATE', 'Certificado Fonasa/Isapre'),
+    file('documento', 'HEALTH_INSURANCE_CERTIFICATE', 'Respaldo salud personalizado'),
     file('examen', 'MEDICAL_EXAM', 'Examen preocupacional'),
     file('curso', 'ODI_ACKNOWLEDGMENT', 'ODI / Derecho a Saber'),
     file('curso', 'INTERNAL_REGULATION_ACKNOWLEDGMENT', 'Reglamento Interno'),
@@ -84,4 +84,11 @@ test('the same compliance policy governs Personas, ficha, auditoría, CSV, Clien
 
   await page.goto('/app/reclutamiento?proyecto=qa-order')
   await expect(page.locator('.nk-staffing-table').filter({ hasText: worker.nombre })).toContainText('Requiere revisión · 91%')
+
+  const verification = page.waitForResponse(response => response.url().includes('/api/files/evidence-availability') && response.status() === 200)
+  await page.goto('/app/alertas')
+  await verification
+  await expect(page.getByRole('heading', { name: 'Alertas', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Expandir todo' }).click()
+  await expect(page.getByText(/falta Certificado Fonasa o Isapre/i)).toHaveCount(0)
 })
