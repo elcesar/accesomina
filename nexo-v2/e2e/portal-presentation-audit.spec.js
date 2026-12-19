@@ -5,6 +5,11 @@ const appRoutes = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8
 const routes = [...new Set(['/app', ...[...appRoutes.matchAll(/<Route path="([^"*]+)" element=\{<([A-Za-z][A-Za-z0-9]*)/g)]
   .filter(([, path, component]) => !path.startsWith('/') && !['Navigate', 'LegacyCompanyRouteRedirect', 'LegacyClientAccreditationRedirect', 'LegacyOrderServiceRedirect', 'NotFoundPage'].includes(component))
   .map(([, path]) => `/app/${path.replace(/:clientId/, 'c1').replace(/:contractId/, 'ct1').replace(/:orderId/, 'os1').replace(/:id/, 'w1')}${path === 'reclutamiento' ? '?proyecto=os1' : ''}`)])]
+const correctedRoutes = new Set([
+  '/app/acreditacion-empresa','/app/incidentes','/app/auditoria',
+  '/app/activos-inventario','/app/bodegas','/app/movimientos-inventario',
+  '/app/mantenimiento','/app/administracion-clientes','/app/epp-inventario',
+])
 const state = {
   empresa: { nombre: 'Empresa ficticia QA' },
   minas: [{ id: 'c1', nombre: 'Cliente ficticio QA' }],
@@ -16,7 +21,13 @@ const state = {
   ],
   asignaciones: [{ id: 'a1', mantId: 'os1', trabId: 'w1', estado: 'confirmado', recruitmentStage: 'contrato_firmado' }],
   acreditacionesMandante: [{ id: 'a1c', tipo: 'empresa', refId: 'empresa', minaId: 'c1', estado: 'pendiente', responsable: 'Responsable QA' }],
-  inventoryItems: [{ id: 'item1', name: 'Herramienta ficticia QA', type: 'Herramienta', stock: 2, warehouseId: 'warehouse1', code: 'QA-HERR' }],
+  inventoryItems: [
+    { id: 'item1', name: 'Herramienta ficticia QA', type: 'Herramienta', stock: 2, warehouseId: 'warehouse1', code: 'QA-HERR' },
+    { id: 'item2', name: 'Guantes de protección personal QA', type: 'EPP', stock: 12, warehouseId: 'warehouse1', code: 'QA-EPP', location: 'Bodega ficticia QA / nivel superior' },
+  ],
+  incidentes: [{id:'i1', title:'Inspección ficticia QA', projectId:'os1', status:'abierto', priority:'alta', date:'2026-12-12'}],
+  assetMaintenancePlans: [{id:'m1', assetId:'item1', type:'Preventivo', owner:'Responsable ficticio QA', nextDue:'2027-01-31', frequencyDays:30}],
+  assetMaintenanceRecords: [{id:'mr1', assetId:'item1', date:'2026-12-12', projectId:'os1', note:'Observación larga de mantenimiento ficticio QA para comprobar el ajuste de línea.'}],
   warehouses: [{ id: 'warehouse1', name: 'Bodega ficticia QA' }],
   inventoryMovements: [{ id: 'move1', kind: 'prestamo', itemId: 'item1', workerId: 'w1', projectId: 'os1', warehouseId: 'warehouse1', qty: 1, status: 'activo' }],
   alertas: [],
@@ -44,12 +55,18 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await mockPortal(page)
     const report = []
-    for (const path of routes) {
+    const targetsOnly = process.env.NEXO_AUDIT_ONLY_AFFECTED === '1'
+    const scopedRoutes = targetsOnly ? routes.filter(path => correctedRoutes.has(path) || path.includes('/reclutamiento')) : routes
+    for (const path of scopedRoutes) {
       const errors = []
       const onError = error => errors.push(error.message)
       page.on('pageerror', onError)
       await page.goto(path)
       await page.locator('main h1').first().waitFor({ timeout: 3000 }).catch(() => {})
+      if (correctedRoutes.has(path)) {
+        await expect(page.locator('.nk-private-readable-table').first()).toBeVisible()
+        await expect(page.locator('.nk-private-readable-table tbody tr').first()).toBeVisible()
+      }
       const result = await page.evaluate(() => {
         const main = document.querySelector('main')
         const visible = e => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0
@@ -71,8 +88,16 @@ for (const width of [390, 1440]) {
         for (const row of occupiedRows) {
           for (const cell of [...row.cells].filter(visible)) {
             const bounds = cell.getBoundingClientRect()
-            for (const el of [...cell.querySelectorAll('button,.nk-badge')].filter(visible)) {
-              if (outside(el.getBoundingClientRect(), bounds)) spill.push(`Control: ${el.textContent.trim().slice(0, 85)}`)
+            const controls = [...cell.querySelectorAll('button,.nk-badge')].filter(visible)
+            for (const [index,el] of controls.entries()) {
+              const a = el.getBoundingClientRect()
+              if (outside(a, bounds)) spill.push(`Control: ${el.textContent.trim().slice(0, 85)}`)
+              for (const other of controls.slice(index + 1)) {
+                if (el.contains(other) || other.contains(el)) continue
+                const b = other.getBoundingClientRect()
+                if (Math.min(a.right,b.right) > Math.max(a.left,b.left)+1 && Math.min(a.bottom,b.bottom) > Math.max(a.top,b.top)+1)
+                  spill.push(`Superposición: ${el.textContent.trim()} / ${other.textContent.trim()}`)
+              }
             }
           }
         }
@@ -83,7 +108,14 @@ for (const width of [390, 1440]) {
     }
     await info.attach('audit-result', { body: JSON.stringify(report, null, 2), contentType: 'application/json' })
     console.log(JSON.stringify({ width, routes: report.length, reached: report.filter(x => x.title).length, populated: report.filter(x => x.populatedRows > 0).length, issues: report.filter(x => x.pageOverflow > 1 || x.issues?.length || !x.title || x.errors.length) }))
-    expect(report.length).toBeGreaterThan(45)
-    expect(report.find(x => x.path.includes('/reclutamiento'))?.issues).toEqual([])
+    expect(report).toHaveLength(targetsOnly ? 10 : routes.length)
+    const checked = report.filter(x => correctedRoutes.has(x.path) || x.path.includes('/reclutamiento'))
+    expect(checked).toHaveLength(10)
+    for (const result of checked) {
+      expect(result.title, result.path).toBeTruthy()
+      expect(result.errors, result.path).toEqual([])
+      expect(result.pageOverflow, result.path).toBeLessThanOrEqual(1)
+      expect(result.issues, result.path).toEqual([])
+    }
   })
 }

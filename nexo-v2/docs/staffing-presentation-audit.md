@@ -33,3 +33,19 @@ cálculos, permisos, escrituras ni manejadores.
 Son hallazgos de presentación con la muestra simulada; no implican que los
 procesos fallen. No se ejecutaron cambios sobre datos reales ni se publicó
 el ajuste privado.
+
+## Segunda intervención: nueve vistas
+
+Se corrigieron los hallazgos anteriores con ajustes únicamente de
+presentación. Las tablas afectadas tienen espacio mínimo, texto que puede
+envolver y desplazamiento horizontal local accesible por teclado. Los
+botones conservan sus acciones. En EPP se corrigió el reparto de ancho
+entre las siete columnas.
+
+El barrido actualizado abrió las 58 rutas a 390 y 1.440 px con 19 rutas
+pobladas por ancho y detectó solo el encabezado de EPP antes del ajuste
+final. Después, la repetición dirigida a Gestión y las otras nueve
+pantallas, todas con filas ficticias, terminó sin solapamientos ni
+desbordes de celda en ambos tamaños. El lote de regresión de 25 pruebas
+de Gestión y tablas relacionadas pasó; la prueba dirigida de dos
+tamaños aprobó el último cambio de EPP. No se desplegó a producción.
