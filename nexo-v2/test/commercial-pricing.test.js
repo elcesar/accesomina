@@ -18,8 +18,8 @@ test('passes recognized options to Contacto without accepting arbitrary text or 
   assert.equal(pricingContact('?plan=%3Cscript%3E'),null)
 })
 
-test('pricing is not linked, indexed or enabled by default', () => {
-  assert.equal(PUBLIC_PLANS_APPROVED,false)
-  assert.equal(PUBLIC_PLANS_VISIBLE,false)
-  assert.equal(publicSitemapPages().some(p=>p.path==='/planes'),false)
+test('approved informational pricing is enabled and indexable', () => {
+  assert.equal(PUBLIC_PLANS_APPROVED,true)
+  assert.equal(PUBLIC_PLANS_VISIBLE,true)
+  assert.equal(publicSitemapPages().some(p=>p.path==='/planes'),true)
 })

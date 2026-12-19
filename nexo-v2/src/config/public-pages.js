@@ -1,5 +1,5 @@
-// Public commercial offers remain hidden until the commercial committee approves publication.
-export const PUBLIC_PLANS_APPROVED = false
+// Public informational pricing; activation and billing remain in backoffice.
+export const PUBLIC_PLANS_APPROVED = true
 export const PUBLIC_PLANS_VISIBLE = PUBLIC_PLANS_APPROVED || (import.meta.env?.DEV === true && import.meta.env?.VITE_PREVIEW_COMMERCIAL_PLANS === 'true')
 
 export const PUBLIC_PAGES = {

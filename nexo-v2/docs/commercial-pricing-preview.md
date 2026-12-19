@@ -2,9 +2,7 @@
 
 En el frontend de desarrollo, iniciar Vite con
 `VITE_PREVIEW_COMMERCIAL_PLANS=true pnpm dev` y abrir `/planes`.
-La opción se muestra en navegación solo en esa previsualización o tras
-aprobar explícitamente el go-live. La ruta, los enlaces públicos y el
-sitemap permanecen cerrados por defecto.
+La versión de lanzamiento habilita /planes en la navegación y en el sitemap. La página es informativa y conserva Contacto como canal de cotización.
 
 Los montos son UF netas mensuales más IVA, tomados del Cuadro Comercial.
 El selector de Ramas permite combinar una unidad por tramo de Roble;
