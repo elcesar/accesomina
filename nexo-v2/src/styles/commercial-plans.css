@@ -8,7 +8,7 @@
 .nk-cp-hero { position: relative; isolation: isolate; color: #fff; background: radial-gradient(ellipse at 92% 18%,#4141ad,transparent 55%), linear-gradient(115deg,#11114a,#222278); overflow: hidden; }
 .nk-cp-hero::before { content:''; position:absolute; inset:0; z-index:-1; background: repeating-linear-gradient(90deg,transparent 0,transparent calc(12.5% - 1px),#ffffff14 12.5%); pointer-events:none; }
 .nk-cp-hero-layout { display:grid; grid-template-columns: minmax(0,1.48fr) minmax(235px,.65fr); gap: clamp(30px,8vw,120px); align-items:center; padding-block: clamp(50px,6.2vw,88px); }
-.nk-commercial-pricing .nk-cp-kicker { display:flex; gap:8px; align-items:center; font-weight:800; font-size:13px; letter-spacing:.13em; line-height:1.4; color:#343491; margin-bottom:14px; }
+.nk-commercial-pricing .nk-cp-kicker { display:flex; gap:8px; align-items:center; font-weight:800; font-size:var(--nk-text-base, 14px); letter-spacing:.13em; line-height:1.4; color:#343491; margin-bottom:14px; }
 .nk-cp-hero .nk-cp-kicker, .nk-cp-final .nk-cp-kicker { color:#77f1e8; }
 .nk-cp-kicker > span { inline-size:8px; block-size:8px; border-radius:50%; background:#00cfc1; flex-shrink:0; }
 .nk-commercial-pricing .nk-cp-hero h1 { font-size:clamp(2.25rem,5.5vw,5.2rem); line-height:.99; max-width:14ch; font-weight:850; color:#fff; }

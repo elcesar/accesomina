@@ -29,7 +29,7 @@ export default function CommercialPlansSection() {
     <header className="nk-cp-hero">
       <div className="nk-cp-wrap nk-cp-hero-layout">
         <div>
-          <p className="nk-cp-kicker"><span /> NEXO KLAR / PLANES Y PRECIOS</p>
+          <p className="nk-eyebrow nk-cp-kicker"><span /> NEXO KLAR / PLANES Y PRECIOS</p>
           <h1 id="commercial-pricing-title">Ordena tu operación.<br /><em>Crece sin cambiar<br className="nk-cp-break" /> de plataforma.</em></h1>
           <p className="nk-cp-lead">Conecta personas, documentos y órdenes de servicio en un solo lugar. Elige tu plan por el tamaño de tu equipo, no por la cantidad de módulos.</p>
           <div className="nk-cp-actions">
