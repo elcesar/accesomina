@@ -124,6 +124,60 @@ test('los planes por cotizar no exponen importes públicos ni privados de nuevas
   await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).not.toContainText('2.000')
 })
 
+for (const width of [375, 1440]) {
+  test(`administrador Free compara los planes y bolsas sin cambiar el contrato a ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const state = await fixture(page, { role: 'client_admin', summary: fixtureSummary({ code: 'FREE' }) })
+    await page.goto('/app/mi-plan')
+    const dialog = page.getByRole('dialog', { name: 'Estás utilizando el Plan Free de Nexo Klar' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Continuar' }).click()
+    const catalog = page.getByRole('region', { name: 'Conoce los planes y su capacidad' })
+    await expect(catalog.locator('article')).toHaveCount(5)
+    await expect(catalog.locator('article').first()).toContainText('Tu plan actual')
+    await expect(catalog.locator('article').first()).toContainText('Gratis durante 6 meses')
+    for (const name of ['La Unión', 'Purranque', 'Frutillar', 'Puerto Octay']) await expect(catalog.getByRole('heading', { name, exact: true })).toBeVisible()
+    await expect(catalog.getByText('Bolsas de capacidad adicional para Puerto Octay')).toBeVisible()
+    await expect(catalog.locator('.nk-my-plan-packages li')).toHaveCount(3)
+    await expect(catalog).not.toContainText('$1.000')
+    await expect(catalog).not.toContainText('$50.000')
+    await expect(page.locator('#subscription-request-plan option[value=PUERTO_OCTAY]')).toHaveCount(0)
+    await expect(catalog).toContainText('solo aparecen los planes habilitados para un cambio directo')
+    await page.locator('#subscription-request-reason').fill('Necesitamos más capacidad')
+    await page.getByRole('button', { name: 'Enviar solicitud', exact: true }).click()
+    expect(state.summary.requests[0]).toMatchObject({ type: 'UPGRADE', planCode: 'LA_UNION', status: 'REQUESTED' })
+    expect(state.summary.contract.planCode).toBe('FREE')
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+}
+
+test('Puerto Octay permite solicitar sus bolsas sin activar el cambio', async ({ page }) => {
+  const state = await fixture(page, { role: 'client_admin', summary: fixtureSummary({ code: 'PUERTO_OCTAY' }), quotePricing: true })
+  await page.goto('/app/mi-plan')
+  await page.getByLabel('Cantidad de 100 trabajadores adicionales').selectOption('1')
+  await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).toContainText('820 cupos')
+  await page.locator('#subscription-request-reason').fill('Necesitamos ampliar la dotación')
+  await page.getByRole('button', { name: 'Enviar solicitud', exact: true }).click()
+  expect(state.summary.requests[0]).toMatchObject({ type: 'PACKAGES', planCode: 'PUERTO_OCTAY', packages: [{ code: 'EXTRA_100', quantity: 1, versionId: 'EXTRA_100-v1' }], status: 'REQUESTED' })
+  expect(state.summary.capacity.additional).toBe(0)
+})
+
+test('recomendación mantiene gratuidad de Free y oculta importes antiguos de ofertas pagadas', async ({ page }) => {
+  await fixture(page, { role: 'client_admin', summary: fixtureSummary({ legacy: true }) })
+  await page.route('**/api/subscription/recommend', async route => {
+    const workers = route.request().postDataJSON().workers
+    return route.fulfill({ json: workers <= 15 ? { planCode: 'FREE', totalCapacity: 15, available: 5, monthlyNetPrice: 0, currency: 'CLP' } : { planCode: 'PURRANQUE', totalCapacity: 180, available: 80, monthlyNetPrice: 2000, currency: 'CLP' } })
+  })
+  await page.goto('/app/mi-plan')
+  await page.getByLabel('Trabajadores que necesitas gestionar').fill('10')
+  await page.getByRole('button', { name: 'Calcular recomendación' }).click()
+  await expect(page.locator('.nk-plan-recommendation')).toContainText('Plan gratuito')
+  await page.getByLabel('Trabajadores que necesitas gestionar').fill('100')
+  await page.getByRole('button', { name: 'Calcular recomendación' }).click()
+  await expect(page.locator('.nk-plan-recommendation')).toContainText('Precio por definir')
+  await expect(page.locator('.nk-plan-recommendation')).not.toContainText('2.000')
+})
+
 test('empresa existente conserva condiciones y puede solicitar sin inventar Free', async ({ page }) => {
   const state = await fixture(page, { role: 'client_admin', summary: fixtureSummary({ legacy: true }) })
   await page.goto('/app/mi-plan')
