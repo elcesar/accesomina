@@ -1,5 +1,5 @@
 import { documentEvidenceMessage, documentRule, hasRequiredEvidence } from './worker-document-rules.js'
-import { calendarDaysUntil } from '../../../shared/operational-date.js'
+import { calendarDaysUntil } from './calendar-date.js'
 
 
 // Central policy: every screen that reports accreditation uses this same
@@ -40,6 +40,7 @@ export function documentStatus(item, today = new Date()) {
     const days = daysUntilExpiry(item.vence, today)
     if (days === null) return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: 'fecha inválida' }
     if (days < 0) return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: 'vencido' }
+    if (days === 0) return { ok: true, label: 'Vigente · vence hoy', className: 'nk-badge-warn', source: 'cargado' }
     if (days > 0 && days <= 30) return { ok: true, label: 'Por vencer', className: 'nk-badge-warn', source: 'cargado' }
   }
   return { ok: true, label: 'Vigente', className: 'nk-badge-ok', source: 'cargado' }
