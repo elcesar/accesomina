@@ -186,3 +186,43 @@ test('worker identity evidence requires both sides and expiry before saving', as
   expect(documents[0].files.map(file => file.fileId)).toEqual(fileIds)
   expect(documents[0].vence).toBe('2030-01-01')
 })
+
+// The API is simulated: this verifies the UI against already-persisted test records.
+test('una orden pendiente conserva la persona asignada en la lista y la ficha tras recargar', async ({ page }) => {
+  const worker = {
+    id: 'qa-worker-pending', nombre: 'Persona pendiente QA', rut: '00.000.000-0',
+    tipo: 'permanente', disponibilidad: 'disponible', mineras: [], workerItems: [],
+  }
+  const state = {
+    trabajadores: [worker], minas: [{ id: 'qa-client', nombre: 'Cliente pendiente QA' }],
+    contratos: [{ id: 'qa-contract', nombre: 'Contrato pendiente QA', minaId: 'qa-client' }],
+    mantenciones: [{ id: 'qa-order', nombre: 'Orden pendiente QA', minaId: 'qa-client', contratoId: 'qa-contract', estado: 'pendiente' }],
+    asignaciones: [{ id: 'qa-assignment', trabId: worker.id, mantId: 'qa-order', estado: 'confirmado' }],
+    restricted: [], hotelAsig: [], hoteles: [], eppDeliveries: [],
+  }
+
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const json = body => route.fulfill({ json: body })
+    if (path === '/api/auth/me') return json({ user: { id: 'qa-admin', role: 'client_admin' }, tenant: { id: 'qa-tenant', name: 'Empresa QA' } })
+    if (path === '/api/settings') return json({ settings: {} })
+    if (path === `/api/state/records/trabajadores/${worker.id}`) return json({ record: worker, revision: 'qa-revision' })
+    if (path === '/api/state') return json({ state, moduleVersions: { trabajadores: 1 } })
+    return json({})
+  })
+
+  await page.goto('/app/trabajadores')
+  const row = page.locator('.nk-people-row').filter({ hasText: worker.nombre })
+  await expect(row).toContainText('Asignado')
+  await expect(row).toContainText('Cliente pendiente QA')
+  await page.getByLabel('Filtrar por disponibilidad').selectOption('asignado')
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: 'Ficha', exact: true }).click()
+  await expect(page.getByText('Disponibilidad: Asignado', { exact: true })).toBeVisible()
+  await expect(page.getByText('Orden pendiente QA', { exact: true })).toBeVisible()
+  await expect(page.getByText(/Hay asignaciones con una orden inexistente/)).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('Disponibilidad: Asignado', { exact: true })).toBeVisible()
+  await expect(page.getByText('Orden pendiente QA', { exact: true })).toBeVisible()
+  await expect(page.getByText(/Hay asignaciones con una orden inexistente/)).toHaveCount(0)
+})
