@@ -100,7 +100,13 @@ test('version conflicts and read-only roles do not alter the opportunity', async
 test('CSV import rejects an invalid RUT with its row before any persistence', async () => {
   const res = await importFile('tipo,empresa,etapa,rut\nnuevo_cliente,Nueva QA,prospecto,11.111.111-2\n');
   assert.equal(res.statusCode, 400);
-  assert.deepEqual(res.body, { error: 'INVALID_OPPORTUNITY_RUT', invalidRow: 2 });
+  assert.equal(res.body.error, 'IMPORT_VALIDATION_FAILED');
+  assert.equal(res.body.persisted, false);
+  assert.equal(res.body.totalIssues, 1);
+  assert.equal(res.body.issues.length, 1);
+  assert.equal(res.body.issues[0].code, 'INVALID_OPPORTUNITY_RUT');
+  assert.equal(res.body.issues[0].row, 2);
+  assert.equal(res.body.issues[0].column, 'rut');
   assert.deepEqual((await stored()).data, [legacy, valid]);
   assert.deepEqual(await audits(), []);
 });
