@@ -142,3 +142,36 @@ for(const path of ['/app/alertas','/app','/app/reportes']) test(`${path}: actual
  await page.getByRole('button',{name:'Actualizar',exact:true}).click()
  await expect.poll(()=>checks).toBeGreaterThan(before)
 })
+
+for (const width of [1440, 375]) test(`vencimiento hoy: ficha vigente y alerta crítica en ${width}px`, async ({page}) => {
+  await page.setViewportSize({width,height:900})
+  await page.clock.install({time:new Date('2026-12-20T02:59:59Z')})
+  await page.clock.setFixedTime(new Date('2026-12-20T02:59:59Z'))
+  const worker={id:'qa-person',nombre:'Persona ficticia QA',tipo:'permanente',workerItems:[{id:'qa-afp',name:'Certificado AFP',type:'documento',documentType:'AFP_CERTIFICATE',fileId:FILE,vence:'2026-12-19'}]}
+  await page.route('**/api/**',route=>{
+    const path=new URL(route.request().url()).pathname
+    let data={}
+    if(path==='/api/auth/me') data={user:{id:'qa-admin',role:'client_admin'},tenant:{id:'qa-tenant',name:'Empresa QA'}}
+    else if(path==='/api/settings') data={settings:{}}
+    else if(path==='/api/state') data={state:{trabajadores:[worker],alertas:[]},moduleVersions:{}}
+    else if(path==='/api/state/records/trabajadores/qa-person') data={record:worker,revision:'qa'}
+    else if(path==='/api/files/evidence-availability') data={files:{[FILE]:'available'}}
+    return route.fulfill({json:data})
+  })
+  await page.goto('/app/trabajadores/qa-person')
+  await page.getByRole('button',{name:'Documentos y aptitudes',exact:true}).click()
+  const table=page.locator('section.nk-person-card').filter({hasText:'Documentos cargados (1)'})
+  await expect(table.getByText('Vigente · vence hoy',{exact:true})).toBeVisible()
+  await page.goto('/app/alertas')
+  await page.getByRole('button',{name:/Mostrar .*alertas de Persona ficticia QA/}).click()
+  const expiringAlert=page.locator('li').filter({hasText:'Persona ficticia QA: Certificado AFP vence hoy'})
+  await expect(expiringAlert).toBeVisible()
+  await expect(expiringAlert.locator('.nk-badge-error')).toHaveText('Vence hoy')
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'))
+  await page.goto('/app/trabajadores/qa-person')
+  await page.getByRole('button',{name:'Documentos y aptitudes',exact:true}).click()
+  await expect(table.getByText('No habilitado',{exact:true})).toBeVisible()
+  await page.goto('/app/alertas')
+  await page.getByRole('button',{name:/Mostrar .*alertas de Persona ficticia QA/}).click()
+  await expect(page.getByText('Persona ficticia QA: Certificado AFP vencido',{exact:true})).toBeVisible()
+})
