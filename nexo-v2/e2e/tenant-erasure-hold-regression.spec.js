@@ -20,6 +20,14 @@ for (const width of [375, 1440]) {
     await expect(page.getByRole('status').filter({ hasText: 'temporalmente suspendidos' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Eliminar datos', exact: true })).toBeDisabled()
     await expect(page.getByRole('button', { name: 'Reintentar limpieza', exact: true })).toBeDisabled()
+    // Incluso tras recargar o intentar activar los controles nativos, la
+    // interfaz no debe iniciar solicitudes que modifiquen datos.
+    await page.getByRole('button', { name: 'Eliminar datos', exact: true }).evaluate(button => button.click())
+    await page.getByRole('button', { name: 'Reintentar limpieza', exact: true }).evaluate(button => button.click())
+    await page.reload()
+    await expect(page.getByRole('status').filter({ hasText: 'temporalmente suspendidos' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Eliminar datos', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Reintentar limpieza', exact: true })).toBeDisabled()
     expect(calls).toEqual([])
   })
 }
