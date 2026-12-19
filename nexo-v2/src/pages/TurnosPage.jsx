@@ -98,10 +98,55 @@ function ModalNuevoTurno({ trabajadores, mantenciones, canSchedule, saving, reco
   const busyReason = recovering ? RECOVERING_REASON : SAVING_REASON
   const disabledReason = !canSchedule ? PERMISSION_REASON : busy ? busyReason : conflictBlocked ? CONFLICT_BLOCKED_REASON : `Completa ${missingFields.join(', ')} antes de guardar la jornada.`
   const close = () => { if (!busy) onClose() }
+  const dialogRef = useRef(null)
+  const closeRef = useRef(close)
+  closeRef.current = close
+
+  useEffect(() => {
+    const opener = document.activeElement
+    const dialog = dialogRef.current
+    const focusable = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    dialog?.querySelector('.nk-turnos-close')?.focus()
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closeRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || !dialog) return
+      const controls = Array.from(dialog.querySelectorAll(focusable))
+        .filter(element => element.getClientRects().length > 0)
+      if (!controls.length) {
+        event.preventDefault()
+        dialog.focus()
+        return
+      }
+      const first = controls[0]
+      const last = controls[controls.length - 1]
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      } else if (!dialog.contains(document.activeElement)) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true)
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [])
 
   return (
     <div className="nk-dialog-backdrop" role="presentation" onMouseDown={e => e.target === e.currentTarget && close()}>
-      <div className="nk-dialog" role="dialog" aria-modal="true" aria-labelledby="nuevo-turno-title" aria-busy={busy}>
+      <div ref={dialogRef} className="nk-dialog" role="dialog" aria-modal="true" aria-labelledby="nuevo-turno-title" aria-busy={busy} tabIndex={-1}>
         <div className="nk-dialog-header">
           <div>
             <h2 id="nuevo-turno-title" className="nk-dialog-title">Programar jornada</h2>
