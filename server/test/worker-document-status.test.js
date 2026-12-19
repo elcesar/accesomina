@@ -39,7 +39,7 @@ test('a legacy filename without a stored file is no habilitado and does not coun
 test('expiry boundaries are evaluated by local calendar day', () => {
   assert.equal(daysUntilExpiry('2026-01-15', today), 0)
   assert.equal(daysUntilExpiry('2026-02-14', today), 30)
-  assert.equal(documentStatus({ ...regularFile, vence: '2026-01-15' }, today).label, 'Vigente')
+  assert.deepEqual(documentStatus({ ...regularFile, vence: '2026-01-15' }, today), { ok: true, label: 'Vigente · vence hoy', className: 'nk-badge-warn', source: 'cargado' })
   assert.equal(documentStatus({ ...regularFile, vence: '2026-01-16' }, today).label, 'Por vencer')
   assert.equal(documentStatus({ ...regularFile, vence: '2026-02-14' }, today).label, 'Por vencer')
   assert.equal(documentStatus({ ...regularFile, vence: '2026-01-25' }, today).label, 'Por vencer')
@@ -124,4 +124,85 @@ test('expiry uses the same Santiago day across runtime time zones', () => {
     })
     assert.deepEqual(JSON.parse(output), [0, true, -1, false, null], timezone)
   }
+})
+
+test('day-zero status and critical alert agree at Santiago midnight across runtime zones', () => {
+  const script = `
+    import { documentStatus, requirementStatus } from './nexo-v2/src/services/worker-document-status.js'
+    import { verifiedDocumentStatus } from './nexo-v2/src/services/verified-document-status.js'
+    import { deriveOperationalAlerts } from './nexo-v2/src/services/operational-alerts.js'
+    import { setOperationalTimeZone } from './nexo-v2/src/services/calendar-date.js'
+    const NativeDate = Date
+    let clock
+    globalThis.Date = class extends NativeDate {
+      constructor(...args) { super(...(args.length ? args : [clock])) }
+      static now() { return new NativeDate(clock).getTime() }
+    }
+    setOperationalTimeZone('America/Santiago')
+    const fileId = '11111111-1111-4111-8111-111111111111'
+    const file = {id:'doc-qa',type:'documento',name:'Certificado AFP',documentType:'AFP_CERTIFICATE',fileId}
+    const person = {id:'worker-qa',nombre:'Persona QA',workerItems:[file]}
+    const scenarios = [
+      ['2026-12-19', '2026-12-20T02:59:59Z'],
+      ['2026-12-19', '2026-12-20T03:00:00Z'],
+      ['2026-04-04', '2026-04-05T03:59:59Z'],
+      ['2026-04-04', '2026-04-05T04:00:00Z'],
+      ['2026-09-06', '2026-09-06T04:00:00Z'],
+    ]
+    const result = scenarios.map(([expiry, instant]) => {
+      file.vence=expiry; clock=instant
+      const direct = documentStatus(file)
+      const verified = verifiedDocumentStatus(file, {[fileId]:'available'})
+      const requirement = requirementStatus([file])
+      const alert = deriveOperationalAlerts({trabajadores:[person]}).find(a => a.id.endsWith('worker-qa-doc-qa'))
+      return {direct, verified, requirement, alert: {urgencia:alert?.urgencia,msg:alert?.msg}}
+    })
+    process.stdout.write(JSON.stringify(result))
+  `
+  for (const timezone of ['UTC', 'America/Santiago', 'Asia/Tokyo']) {
+    const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: process.cwd(), env: { ...process.env, TZ: timezone }, encoding: 'utf8',
+    }))
+    for (const index of [0, 2, 4]) {
+      for (const key of ['direct', 'verified', 'requirement']) {
+        assert.equal(result[index][key].ok, true, `${timezone} ${index} ${key}`)
+        assert.equal(result[index][key].label, 'Vigente · vence hoy', `${timezone} ${index} ${key}`)
+      }
+      assert.equal(result[index].alert.urgencia, 'critico', `${timezone} ${index}`)
+      assert.match(result[index].alert.msg, /vence hoy$/, `${timezone} ${index}`)
+    }
+    for (const index of [1, 3]) {
+      assert.equal(result[index].direct.ok, false, `${timezone} ${index}`)
+      assert.equal(result[index].verified.label, 'No habilitado', `${timezone} ${index}`)
+      assert.equal(result[index].alert.urgencia, 'vencido', `${timezone} ${index}`)
+    }
+  }
+})
+
+test('document and alert use the company operational zone with Santiago fallback', () => {
+  const script = `
+    import { documentStatus } from './nexo-v2/src/services/worker-document-status.js'
+    import { verifiedDocumentStatus } from './nexo-v2/src/services/verified-document-status.js'
+    import { deriveOperationalAlerts } from './nexo-v2/src/services/operational-alerts.js'
+    import { setOperationalTimeZone } from './nexo-v2/src/services/calendar-date.js'
+    const NativeDate = Date, now='2026-12-19T15:30:00Z'
+    globalThis.Date=class extends NativeDate { constructor(...args) {super(...(args.length ? args : [now]))} static now(){return new NativeDate(now).getTime()} }
+    const fileId='11111111-1111-4111-8111-111111111111'
+    const doc={id:'doc-qa',type:'documento',name:'Certificado AFP',documentType:'AFP_CERTIFICATE',fileId,vence:'2026-12-19'}
+    const person={id:'worker-qa',nombre:'Persona QA',workerItems:[doc]}
+    const values=['America/Santiago','Asia/Tokyo',undefined,'not/a-zone'].map(zone=>{
+      const effective=setOperationalTimeZone(zone)
+      const status=documentStatus(doc), verified=verifiedDocumentStatus(doc,{[fileId]:'available'})
+      const alert=deriveOperationalAlerts({trabajadores:[person]}).find(a=>a.id.endsWith('worker-qa-doc-qa'))
+      return {effective,ok:status.ok,label:verified.label,urgencia:alert.urgencia}
+    })
+    process.stdout.write(JSON.stringify(values))
+  `
+  const result=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script],{cwd:process.cwd(),encoding:'utf8'}))
+  assert.deepEqual(result,[
+    {effective:'America/Santiago',ok:true,label:'Vigente · vence hoy',urgencia:'critico'},
+    {effective:'Asia/Tokyo',ok:false,label:'No habilitado',urgencia:'vencido'},
+    {effective:'America/Santiago',ok:true,label:'Vigente · vence hoy',urgencia:'critico'},
+    {effective:'America/Santiago',ok:true,label:'Vigente · vence hoy',urgencia:'critico'},
+  ])
 })
