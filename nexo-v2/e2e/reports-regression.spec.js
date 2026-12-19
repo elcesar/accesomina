@@ -26,7 +26,7 @@ test('Reportes abre y todas las categorías conservan la navegación', async ({ 
   page.on('pageerror', error => errors.push(error.message))
   await mockReports(page)
   await page.goto('/app/reportes')
-  await expect(page.getByRole('heading', { name: 'Reportes y analítica' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Reportes', exact: true })).toBeVisible()
   const tabs = page.getByRole('tab')
   await expect(tabs).toHaveCount(7)
   for (let index = 0; index < 7; index++) {

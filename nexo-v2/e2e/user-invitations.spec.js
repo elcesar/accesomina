@@ -87,6 +87,7 @@ async function createForm(page) {
   await dialog.getByLabel('Nombre', { exact: true }).fill('Persona ficticia QA')
   await dialog.getByLabel('Correo de acceso', { exact: true }).fill('persona@ejemplo.test')
   await dialog.getByLabel('Permiso', { exact: true }).selectOption('rrhh')
+  await dialog.getByRole('checkbox', { name: 'Personas', exact: true }).check()
   return dialog
 }
 
@@ -114,12 +115,29 @@ for (const width of [1440, 375]) {
       await expect(page.getByRole('status')).toContainText('Invitación enviada por correo')
       expect(api.created).toHaveLength(1)
       expect(api.created[0].role).toBe('rrhh')
+      expect(api.created[0].permissions.modules.trabajadores).toBe(true)
       expect(api.created[0]).not.toHaveProperty('password')
       await expect(page.locator('tbody')).toContainText('Enviada')
       await expect(page.getByText('QA-MUST-NEVER-BE-DISPLAYED')).toHaveCount(0)
       await page.reload()
       await expect(page.locator('tbody tr')).toHaveCount(1)
       await expect(page.locator('tbody')).toContainText('Enviada')
+    })
+
+    test('exige al menos un módulo antes de crear un acceso y envía la selección', async ({ page }) => {
+      const api = await adminBackend(page)
+      await page.goto('/app/usuarios')
+      const dialog = await createForm(page)
+      const people = dialog.getByRole('checkbox', { name: 'Personas', exact: true })
+      await people.uncheck()
+      await dialog.getByRole('button', { name: 'Crear acceso', exact: true }).click()
+      await expect(dialog.getByRole('alert')).toContainText('Selecciona al menos un módulo')
+      expect(api.created).toHaveLength(0)
+      await people.check()
+      await dialog.getByRole('button', { name: 'Crear acceso', exact: true }).click()
+      await expect(dialog).toBeHidden()
+      expect(api.created).toHaveLength(1)
+      expect(api.created[0].permissions.modules.trabajadores).toBe(true)
     })
 
     test('Nombre vacío, espacios y nombres cortos muestran un error asociado y el foco antes de crear', async ({ page }) => {
