@@ -6,11 +6,12 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { IconAlertTriangle, IconPaperclip, IconRefresh, IconUser } from '@tabler/icons-react'
 import { api, getCsrf } from '../services/api.js'
 import { alertKind, operationalAlerts, rows } from '../services/operational-alerts.js'
+import { alertTitle, alertMessage, alertStatus } from '../services/alert-presentation.js'
 import { mergeCollections } from '../services/report-collections.js'
 import '../styles/control-center.css'
 
-const titleFor = item => item.nombre || item.title || item.tipo || item.descripcion || item.msg || 'Pendiente operativo'
-const messageFor = item => item.msg || item.mensaje || item.descripcion || item.estado || 'Requiere revisión y regularización.'
+const titleFor = alertTitle
+const messageFor = alertMessage
 const relatedId = item => item.trabajadorId || item.personaId || item.workerId || item.trabId || item.contratoId || item.activoId || item.mantId || item.entityId || item.id
 const CATEGORY = {
   critical: ['Críticas y vencidas', 'Requieren regularización antes de operar'],
@@ -148,7 +149,7 @@ export default function AlertasPage() {
         ? [group.person.rut || 'Sin RUT', group.person.cargo || group.person.especialidad || 'Sin cargo', group.serviceContext ? `Orden de servicio: ${group.serviceContext}` : 'Sin orden asignada'].join(' · ')
         : 'Cliente, contrato, recurso u orden relacionada'
 
-      return <article className="nk-alert-group" key={group.key}><button className="nk-alert-group-trigger" type="button" aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded ? 'Ocultar' : 'Mostrar'} ${group.items.length} alertas de ${group.label}`} onClick={() => toggleGroup(group.key)}><span><b>{group.label}</b><small>{personMeta}</small></span><span className="nk-alert-toggle-summary">{summary}</span><span className="nk-alert-plus" aria-hidden="true">{expanded ? '−' : '+'}</span></button>{expanded && <div id={detailId} className="nk-alert-group-detail"><div className="nk-alert-actions">{group.person && <button className="nk-button nk-button-secondary" type="button" onClick={() => navigate(`/app/trabajadores/${group.person.id}`)}><IconUser size={15}/>Ver ficha</button>}<label className="nk-button nk-button-primary"><IconPaperclip size={15}/>Adjuntar evidencia<input type="file" onChange={event => upload(event, group)} accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"/></label></div><ul className="nk-alert-list">{group.items.map((item, index) => { const path = contextPath(item, group); return <li key={item.id || index}><IconAlertTriangle size={16}/><div><b>{titleFor(item)}</b><span>{messageFor(item)}</span></div><span className={`nk-badge ${alertKind(item) === 'critical' ? 'nk-badge-error' : alertKind(item) === 'upcoming' ? 'nk-badge-warn' : 'nk-badge-neutral'}`}>{item.urgencia || 'operativa'}</span>{path && <button type="button" className="nk-button nk-button-quiet nk-alert-context-link" onClick={() => navigate(path)}>Abrir contexto</button>}</li> })}</ul></div>}</article>
+      return <article className="nk-alert-group" key={group.key}><button className="nk-alert-group-trigger" type="button" aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded ? 'Ocultar' : 'Mostrar'} ${group.items.length} alertas de ${group.label}`} onClick={() => toggleGroup(group.key)}><span><b>{group.label}</b><small>{personMeta}</small></span><span className="nk-alert-toggle-summary">{summary}</span><span className="nk-alert-plus" aria-hidden="true">{expanded ? '−' : '+'}</span></button>{expanded && <div id={detailId} className="nk-alert-group-detail"><div className="nk-alert-actions">{group.person && <button className="nk-button nk-button-secondary" type="button" onClick={() => navigate(`/app/trabajadores/${group.person.id}`)}><IconUser size={15}/>Ver ficha</button>}<label className="nk-button nk-button-primary"><IconPaperclip size={15}/>Adjuntar evidencia<input type="file" onChange={event => upload(event, group)} accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"/></label></div><ul className="nk-alert-list">{group.items.map((item, index) => { const path = contextPath(item, group); return <li key={item.id || index}><IconAlertTriangle size={16}/><div><b>{titleFor(item)}</b><span>{messageFor(item)}</span></div><span className={`nk-badge ${alertStatus(item).cls}`}>{alertStatus(item).label}</span>{path && <button type="button" className="nk-button nk-button-quiet nk-alert-context-link" onClick={() => navigate(path)}>Abrir contexto</button>}</li> })}</ul></div>}</article>
     }) : <div className="nk-module-empty"><EmptyState objectLabel="alertas en esta categoría" description="La vista se recalcula desde personas, contratos, órdenes de servicio y alertas registradas." /></div>}</div>
   </section>
 }
