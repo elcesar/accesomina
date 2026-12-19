@@ -73,12 +73,17 @@ async function storeFile(storageKey, file) {
     await fs.mkdir(path.dirname(target),{recursive:true});
     // Never truncate existing bytes when a replacement write is interrupted.
     const temporary=`${target}.${crypto.randomUUID()}.tmp`;
+    let writingTemporary=true;
     try {
       await fs.writeFile(temporary,file.buffer,{mode:0o600,flag:'wx'});
+      writingTemporary=false;
       await fs.rename(temporary,target);
     } catch(error) {
-      try { await fs.rm(temporary,{force:true}); }
-      catch { console.error('FILE_UPLOAD_TEMP_CLEANUP_FAILED'); }
+      // An exclusive-create collision belongs to another writer: do not remove it.
+      if (!(writingTemporary && error.code==='EEXIST')) {
+        try { await fs.rm(temporary,{force:true}); }
+        catch { console.error('FILE_UPLOAD_TEMP_CLEANUP_FAILED'); }
+      }
       throw error;
     }
   }
