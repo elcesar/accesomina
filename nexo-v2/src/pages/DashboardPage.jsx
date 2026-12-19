@@ -58,6 +58,7 @@ export default function DashboardPage() {
       if (currentRequest !== requestId.current) return
       setResponse(next)
       setUpdatedAt(new Date())
+      window.dispatchEvent(new CustomEvent('nexo:state-load-succeeded'))
     } catch (cause) {
       // The application feedback owns 5xx/network recovery. Keep a page-level
       // message only for failures that do not produce that global alert.

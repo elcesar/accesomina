@@ -44,3 +44,28 @@ test('la ficha presenta tipos específicos y el nombre de CV coherente sin modif
   expect(worker.workerItems[0].name).toBe('CV actualizado')
   expect(writes).toEqual([])
 })
+
+test('la confirmación de eliminación documental permanece al menos cinco segundos', async ({ page }) => {
+  const worker = { id: 'qa-clock', nombre: 'Persona ficticia QA', rut: '11.111.111-1',
+    workerItems: [{ id: 'doc-qa', type: 'cv', name: 'CV ficticio', fileId: 'archivo-qa' }] }
+  await page.clock.install()
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = path === '/api/auth/me' ? { user: { role: 'client_admin' }, tenant: { id: 'qa' } }
+      : path === '/api/settings' ? { settings: {} }
+      : path === '/api/state' ? { state: {}, moduleVersions: {} }
+      : path === '/api/state/records/trabajadores/qa-clock' ? { record: worker, revision: 'qa-rev' } : {}
+    return route.fulfill({ json: data })
+  })
+  await page.goto('/app/trabajadores/qa-clock')
+  await page.getByRole('button', { name: 'Documentos y aptitudes', exact: true }).click()
+  const documents = page.getByRole('group', { name: 'Documentos cargados' })
+  await documents.getByRole('button', { name: 'Eliminar', exact: true }).click()
+  await page.getByRole('alertdialog', { name: 'Eliminar documento' }).getByRole('button', { name: 'Eliminar documento' }).click()
+  const message = page.getByText('Documento eliminado', { exact: true })
+  await expect(message).toBeVisible()
+  await page.clock.fastForward(5000)
+  await expect(message).toBeVisible()
+  await page.clock.fastForward(3100)
+  await expect(message).toHaveCount(0)
+})
