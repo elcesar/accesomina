@@ -2,6 +2,61 @@ import { calendarDaysUntil as daysUntil, isCalendarDate } from '../../../shared/
 export const DEFAULT_OPERATIONAL_TIME_ZONE = 'America/Santiago'
 
 let activeOperationalTimeZone = DEFAULT_OPERATIONAL_TIME_ZONE
+const calendarListeners = new Set()
+let calendarTimer = null
+let lastCalendarSnapshot = ''
+
+// A primitive snapshot stays stable between changes; React can subscribe without
+// remounting forms. Date-only values remain civil days in the configured zone.
+export function operationalCalendarSnapshot() {
+  return `${activeOperationalTimeZone}|${operationalDate()}`
+}
+
+function stopCalendarWatch() {
+  if (calendarTimer !== null) clearTimeout(calendarTimer)
+  calendarTimer = null
+  if (typeof window !== 'undefined') window.removeEventListener('focus', refreshOperationalCalendar)
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshOperationalCalendar)
+}
+
+function scheduleCalendarWatch() {
+  if (calendarTimer !== null) clearTimeout(calendarTimer)
+  if (!calendarListeners.size) { calendarTimer = null; return }
+  const now = Date.now()
+  const today = operationalDate(new Date(now))
+  let low = now, high = now + 48 * 60 * 60 * 1000
+  // Find the next civil-day transition in the configured IANA zone. This is
+  // safe through DST gaps/repeated hours, unlike adding 24 hours to midnight.
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2)
+    if (operationalDate(new Date(middle)) === today) low = middle
+    else high = middle
+  }
+  calendarTimer = setTimeout(refreshOperationalCalendar, Math.max(1, high - now + 10))
+}
+
+export function refreshOperationalCalendar() {
+  const snapshot = operationalCalendarSnapshot()
+  if (snapshot !== lastCalendarSnapshot) {
+    lastCalendarSnapshot = snapshot
+    calendarListeners.forEach(listener => listener())
+  }
+  scheduleCalendarWatch()
+}
+
+export function subscribeOperationalCalendar(listener) {
+  calendarListeners.add(listener)
+  if (calendarListeners.size === 1) {
+    lastCalendarSnapshot = operationalCalendarSnapshot()
+    if (typeof window !== 'undefined') window.addEventListener('focus', refreshOperationalCalendar)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshOperationalCalendar)
+    scheduleCalendarWatch()
+  }
+  return () => {
+    calendarListeners.delete(listener)
+    if (!calendarListeners.size) stopCalendarWatch()
+  }
+}
 
 export function isValidTimeZone(value) {
   if (typeof value !== 'string' || !value.trim()) return false
@@ -15,6 +70,7 @@ export function isValidTimeZone(value) {
 
 export function setOperationalTimeZone(value) {
   activeOperationalTimeZone = isValidTimeZone(value) ? value : DEFAULT_OPERATIONAL_TIME_ZONE
+  if (calendarListeners.size) refreshOperationalCalendar()
   return activeOperationalTimeZone
 }
 

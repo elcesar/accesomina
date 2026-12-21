@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
 import { calendarDaysUntil } from '../services/calendar-date.js'
@@ -86,6 +87,7 @@ function normalizeDocs(current) {
 }
 
 export default function CumplimientoCorporativoPage() {
+  const operationalCalendar=useOperationalCalendar()
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [savingId, setSavingId] = useState('')
@@ -129,7 +131,7 @@ export default function CumplimientoCorporativoPage() {
       const matchesStatus = !statusFilter || (statusFilter === 'ok' ? status.key === 'ok' : statusFilter === 'faltante' ? status.key === 'faltante' : ['vencido', 'critico', 'proximo'].includes(status.key))
       return matchesText && matchesArea && matchesStatus
     })
-  }, [docs, query, areaFilter, statusFilter])
+  }, [docs, query, areaFilter, statusFilter, operationalCalendar])
 
   const summary = useMemo(() => docs.reduce((acc, doc) => {
     const status = statusFor(doc)
@@ -138,7 +140,7 @@ export default function CumplimientoCorporativoPage() {
     if (status.key === 'faltante') acc.missing += 1
     if (['vencido', 'critico', 'proximo'].includes(status.key)) acc.expiring += 1
     return acc
-  }, { total: 0, ok: 0, missing: 0, expiring: 0 }), [docs])
+  }, { total: 0, ok: 0, missing: 0, expiring: 0 }), [docs, operationalCalendar])
   const compliance = summary.total ? Math.round((summary.ok / summary.total) * 100) : 0
 
   function patchDraft(id, field, value) {
