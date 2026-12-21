@@ -158,10 +158,10 @@ function helmetColorCode(value) {
   return String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 }
 
-function HelmetConfiguration({ state, onSaved, canManage, loading, loadError }) {
+function HelmetConfiguration({ state, snapshotState, moduleVersions, onSaved, canManage, loading, loadError }) {
   const [open, setOpen] = useState(false)
   const [discard, setDiscard] = useState(false)
-  const dialogRef = useRef(null), openerRef = useRef(null), originalRef = useRef(''), errorRef = useRef(null), restoreAfterLoad = useRef(false)
+  const dialogRef = useRef(null), openerRef = useRef(null), originalRef = useRef(''), errorRef = useRef(null), versionsRef = useRef(null), restoreAfterLoad = useRef(false)
   const [colors, setColors] = useState([])
   const [policies, setPolicies] = useState([])
   const [selectedPolicyId, setSelectedPolicyId] = useState('')
@@ -173,10 +173,12 @@ function HelmetConfiguration({ state, onSaved, canManage, loading, loadError }) 
   const sourcePolicies = Array.isArray(state.helmetPolicies) && state.helmetPolicies.length ? state.helmetPolicies : [{ id: 'default-tenant-helmet-policy', scope: 'tenant', active: true, requireColor: true, requireSize: true, requireModelClass: false, allowedColorCodes: [] }]
   const mines = asRows(state.minas)
   const orders = asRows(state.mantenciones)
+  const versionsReady = snapshotState && ['helmetColors', 'helmetPolicies'].every(key => Array.isArray(snapshotState[key])) && moduleVersions && ['helmetColors', 'helmetPolicies'].every(key => Object.hasOwn(moduleVersions, key) && Number.isSafeInteger(moduleVersions[key]) && moduleVersions[key] >= 0)
 
   function begin() {
-    if (loading || loadError) return
+    if (loading || loadError || !versionsReady) return
     openerRef.current = document.activeElement
+    versionsRef.current = { helmetColors: moduleVersions.helmetColors, helmetPolicies: moduleVersions.helmetPolicies }
     originalRef.current = JSON.stringify({ colors: sourceColors, policies: sourcePolicies })
     setNewLabel('')
     setColors(sourceColors)
@@ -234,25 +236,26 @@ function HelmetConfiguration({ state, onSaved, canManage, loading, loadError }) 
     }
     setSaving(true); setError('')
     try {
-      const response = await api.get('/state')
-      const versions = response?.moduleVersions || {}
+      const versions = versionsRef.current
+      if (!versions || !['helmetColors', 'helmetPolicies'].every(key => Number.isSafeInteger(versions[key]) && versions[key] >= 0)) throw new Error('No se pudo verificar la versión de la política. Cierra la configuración y actualiza la página antes de volver a intentarlo.')
       await api.put('/state/modules', {
         reason: 'Actualización de catálogo y política de cascos',
+        helmetSnapshotVersion: 1,
         changes: {
-          helmetColors: { version: Number(versions.helmetColors || 0), data: colors },
-          helmetPolicies: { version: Number(versions.helmetPolicies || 0), data: policies },
+          helmetColors: { version: versions.helmetColors, data: colors },
+          helmetPolicies: { version: versions.helmetPolicies, data: policies },
         },
       })
       restoreAfterLoad.current = true
       setOpen(false)
       onSaved()
     } catch (cause) {
-      setError(cause.message || 'No fue posible guardar la configuración de casco.')
+      setError(cause.code === 'MODULE_VERSION_CONFLICT' ? 'La política cambió mientras la editabas. Tus cambios siguen aquí: anótalos, cierra la configuración y actualiza la página antes de volver a aplicarlos.' : cause.message || 'No fue posible guardar la configuración de casco.')
     } finally { setSaving(false) }
   }
 
   return <section className="nk-card nk-epp-helmet-card" aria-labelledby="epp-helmet-title">
-    <div className="nk-epp-helmet-header"><div className="nk-epp-helmet-copy"><h2 id="epp-helmet-title">Política de cascos</h2><p className="nk-epp-subtle">Colores y requisitos configurables por empresa, cliente u orden. No se asignan colores por cargo.</p></div>{canManage ? <ActionButton className="nk-button nk-button-secondary" type="button" disabled={loading || Boolean(loadError)} disabledReason={loading ? "Espera mientras se carga la política." : "No fue posible cargar la política. Actualiza la página para reintentar."} aria-expanded={open} aria-controls={open ? "epp-helmet-config" : undefined} onClick={open ? requestClose : begin}>{open ? 'Cerrar configuración' : 'Configurar casco'}</ActionButton> : <span className="nk-epp-subtle">Sólo Prevención o administración puede modificar esta política.</span>}</div>
+    <div className="nk-epp-helmet-header"><div className="nk-epp-helmet-copy"><h2 id="epp-helmet-title">Política de cascos</h2><p className="nk-epp-subtle">Colores y requisitos configurables por empresa, cliente u orden. No se asignan colores por cargo.</p></div>{canManage ? <ActionButton className="nk-button nk-button-secondary" type="button" disabled={loading || Boolean(loadError) || !versionsReady} disabledReason={loading ? "Espera mientras se carga la política." : loadError ? "No fue posible cargar la política. Actualiza la página para reintentar." : "No fue posible verificar la versión de la política. Actualiza la página para reintentar."} aria-expanded={open} aria-controls={open ? "epp-helmet-config" : undefined} onClick={open ? requestClose : begin}>{open ? 'Cerrar configuración' : 'Configurar casco'}</ActionButton> : <span className="nk-epp-subtle">Sólo Prevención o administración puede modificar esta política.</span>}</div>
     {open && createPortal(<div className="nk-dialog-backdrop"><section ref={dialogRef} id="epp-helmet-config" className="nk-dialog nk-epp-helmet-dialog" role="dialog" aria-modal="true" aria-labelledby="epp-helmet-dialog-title" tabIndex={-1}><header className="nk-dialog-header"><h2 id="epp-helmet-dialog-title" className="nk-dialog-title">Configurar política de cascos</h2><button className="nk-icon-button nk-touch-target" type="button" aria-label="Cerrar configuración" onClick={requestClose} disabled={saving}><IconX size={18}/></button></header><fieldset className="nk-epp-helmet-config" disabled={saving} aria-label="Opciones de la política de cascos">
       <div className="nk-field"><label className="nk-label" htmlFor="epp-helmet-new-color">Nuevo color</label><div className="nk-actions"><input className="nk-input" id="epp-helmet-new-color" value={newLabel} onChange={event => setNewLabel(event.target.value)} placeholder="Ej.: Negro" /><button className="nk-button nk-button-secondary" type="button" onClick={addColor}>Agregar</button></div></div>
       <div className="nk-field"><span className="nk-label">Catálogo de colores</span>{colors.map(color => <label key={color.code}><input type="checkbox" checked={color.active !== false} onChange={event => setColors(current => current.map(item => item.code === color.code ? { ...item, active: event.target.checked } : item))} /> {color.label} <span className="nk-epp-subtle">({color.code})</span></label>)}</div>
@@ -311,7 +314,7 @@ export default function ProteccionEppPage() {
     <header className="nk-epp-header"><div><h1>Protección personal / EPP</h1><p>Controla necesidades, matriz por función e historial de entregas por persona.</p></div><div className="nk-actions"><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={15}/>Actualizar</ActionButton><ActionButton disabledReason="Completa trabajador, elemento y cantidad válida; o espera a que finalice el guardado." className="nk-button nk-button-primary" type="button" onClick={() => setCreating(true)} disabled={!workers.length}><IconPlus size={15}/>Registrar entrega</ActionButton></div></header>
     {error && <div className="nk-epp-feedback error"><span>{error}</span><button className="nk-icon-button" type="button" onClick={() => setError('')} aria-label="Cerrar"><IconX size={15}/></button></div>}
     <section className="nk-card nk-epp-toolbar-card"><div className="nk-epp-toolbar"><label className="nk-search"><IconSearch size={16}/><input aria-label="Buscar persona, RUT, función o EPP" value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar persona, RUT, función o EPP" /></label><div className="nk-field"><label className="nk-label" htmlFor="nk-proteccionepp-17">Persona</label><select data-readonly-consultation id="nk-proteccionepp-17" className="nk-select" value={personFilter} onChange={event => setPersonFilter(event.target.value)}><option value="todos">Todas</option>{workers.map(worker => <option key={worker.id} value={worker.id}>{worker.nombre}</option>)}</select></div><div className="nk-field"><label className="nk-label" htmlFor="nk-proteccionepp-18">Reposición</label><select data-readonly-consultation id="nk-proteccionepp-18" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="todos">Todos</option>{COMPLIANCE_FILTERS.map(({key,label})=><option key={key} value={key}>{label}</option>)}</select></div></div><div className="nk-epp-segments">{SEGMENTS.map(([key,label])=><button key={key} type="button" className={`nk-epp-segment ${segment===key?'active':''}`} onClick={()=>setSegment(key)}>{label}</button>)}</div></section>
-    <HelmetConfiguration state={state} onSaved={load} canManage={canManageHelmet} loading={loading || !response && !error} loadError={error} />
+    <HelmetConfiguration state={state} snapshotState={response?.state} moduleVersions={response?.moduleVersions} onSaved={load} canManage={canManageHelmet} loading={loading || !response && !error} loadError={error} />
     <section className="nk-epp-summary"><article className="nk-epp-kpi"><strong>{loading?'…':summary.peopleControlled}</strong><span>Personas controladas</span></article><article className="nk-epp-kpi"><strong>{loading?'…':summary.pendingPeople}</strong><span>Con entregas pendientes</span></article><article className="nk-epp-kpi"><strong>{loading?'…':summary.soon}</strong><span>Reposición próxima</span></article><article className="nk-epp-kpi"><strong>{loading?'…':summary.missingSizes}</strong><span>Sin tallas registradas</span></article></section>
     <div className="nk-tabs nk-epp-tabs"><button className={`nk-tab ${view==='personas'?'active':''}`} onClick={()=>setView('personas')}><IconUsers size={14}/>Personas</button><button className={`nk-tab ${view==='matriz'?'active':''}`} onClick={()=>setView('matriz')}><IconShield size={14}/>Matriz por función</button><button className={`nk-tab ${view==='historial'?'active':''}`} onClick={()=>setView('historial')}><IconPackage size={14}/>Historial de entregas</button></div>
     {view==='personas'&&<section className="nk-card nk-epp-table-card">{loading?<div className="nk-empty nk-epp-empty"><IconUsers size={30}/><p className="nk-empty-title">Cargando personas…</p></div>:!personRows.length?<div className="nk-empty nk-epp-empty"><div className="nk-empty-title"><EmptyState title="Todavía no hay personas." /></div></div>:<div className="nk-table-wrapper"><table className="nk-table"><caption className="nk-visually-hidden">Equipos de protección</caption><thead><tr><th scope="col">Persona</th><th scope="col">Función</th><th scope="col">Entregas</th><th scope="col">Pendientes / reposición</th><th scope="col">Tallas registradas</th><th scope="col">Casco</th></tr></thead><tbody>{personRows.map(({worker,own,pending,sizes,helmet})=><tr key={worker.id}><td><PersonCell name={worker.nombre} rut={worker.rut} onClick={()=>navigate(`/app/trabajadores/${worker.id}`)} /></td><td>{worker.cargo||worker.especialidad||'—'}</td><td>{own.length}</td><td><span className={`nk-badge ${pending.length?'nk-badge-warn':'nk-badge-ok'}`}>{pending.length?`${pending.length} por revisar`:'Al día'}</span></td><td>{sizes||'Sin tallas'}</td><td><span className={`nk-badge ${helmetComplianceBadgeClass(helmet)}`} title={helmet.detail}>{helmet.label}</span></td></tr>)}</tbody></table></div>}</section>}
