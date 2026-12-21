@@ -8,16 +8,20 @@ export const normalize = value => String(value || '').trim().toLowerCase()
 export const isRestricted = person => Boolean(person?.bloqueado || person?.restringido || /bloquead|restringid/.test(normalize(person?.disponibilidad || person?.operationalStatus)))
 
 const REQUIRED_WORKER_ITEMS = [
-  { type: 'documento', name: 'Cédula de identidad', matches: ['cedula', 'cédula'] },
-  { type: 'contrato', name: 'Contrato de trabajo', matches: ['contrato'] },
-  { type: 'documento', name: 'Certificado AFP', matches: ['afp'] },
-  { type: 'documento', name: 'Certificado Fonasa o Isapre', matches: ['fonasa', 'isapre'] },
-  { type: 'examen', name: 'Examen preocupacional', matches: ['preocupacional'] },
-  { type: 'curso', name: 'ODI / Derecho a Saber', matches: ['odi', 'derecho a saber'] },
-  { type: 'curso', name: 'Reglamento Interno', matches: ['reglamento interno'] },
+  { type: 'documento', documentType: 'IDENTITY_CARD', name: 'Cédula de identidad', matches: ['cedula', 'cédula'] },
+  { type: 'contrato', documentType: 'EMPLOYMENT_CONTRACT', name: 'Contrato de trabajo', matches: ['contrato'] },
+  { type: 'documento', documentType: 'AFP_CERTIFICATE', name: 'Certificado AFP', matches: ['afp'] },
+  { type: 'documento', documentType: 'HEALTH_INSURANCE_CERTIFICATE', name: 'Certificado Fonasa o Isapre', matches: ['fonasa', 'isapre'] },
+  { type: 'examen', documentType: 'MEDICAL_EXAM', name: 'Examen preocupacional', matches: ['preocupacional'] },
+  { type: 'curso', documentType: 'ODI_ACKNOWLEDGMENT', name: 'ODI / Derecho a Saber', matches: ['odi', 'derecho a saber'] },
+  { type: 'curso', documentType: 'INTERNAL_REGULATION_ACKNOWLEDGMENT', name: 'Reglamento Interno', matches: ['reglamento interno'] },
 ]
 
 const itemMatchesRequirement = (item, requirement) => {
+  // As in the worker profile, a canonical type is authoritative even when
+  // the display name is custom. Historical entries without a type retain the
+  // existing name-based matching below.
+  if (item?.documentType && requirement.documentType) return item.documentType === requirement.documentType
   const name = normalize(item?.name || item?.nombre)
   return (!requirement.type || normalize(item?.type) === requirement.type) && requirement.matches.some(match => name.includes(match))
 }
