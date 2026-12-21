@@ -134,9 +134,20 @@ stateRouter.get('/', async (req, res) => {
     rows=rows.map(row=>['minas','contratos','mantenciones'].includes(row.module_key)?{...row,data:(Array.isArray(row.data)?row.data:[]).map(({id,nombre,numero,minaId,contratoId})=>({id,nombre,numero,minaId,contratoId}))}:row);
   }
   const normalizedState=normalizeTenantState(rowsToState(rows));
-  const allowedKeys=new Set(rows.map(row=>row.module_key));
+  // When no row exists yet, explicitly materialize version zero for helmet
+  // modules only if they are in the requested scope and readable by this role.
+  const readableHelmetKeys=[];
+  if(!req.subscriptionServicesOnly){
+    for(const key of ['helmetColors','helmetPolicies']){
+      if(requested && !requested.includes(key))continue;
+      try { assertModuleAccess(req.auth,key); readableHelmetKeys.push(key); } catch { /* not visible to this role */ }
+    }
+  }
+  const allowedKeys=new Set([...rows.map(row=>row.module_key),...readableHelmetKeys]);
   const state=requested||req.subscriptionServicesOnly ? Object.fromEntries(Object.entries(normalizedState).filter(([key])=>allowedKeys.has(key))) : normalizedState;
-  res.json({state,moduleVersions:rowsToVersions(rows),updated_at:rows.reduce((v,r)=>!v||r.updated_at>v?r.updated_at:v,null)});
+  const moduleVersions=rowsToVersions(rows);
+  for(const key of readableHelmetKeys)if(!Object.hasOwn(moduleVersions,key))moduleVersions[key]=0;
+  res.json({state,moduleVersions,updated_at:rows.reduce((v,r)=>!v||r.updated_at>v?r.updated_at:v,null)});
 });
 
 // Incremental pilot: worker profile reads/writes do not transfer the worker collection.
@@ -288,6 +299,16 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   const requestedKeys=Object.keys(changes);
   if(!requestedKeys.length||requestedKeys.some(k=>!MODULE_KEY.test(k))||requestedKeys.length>30)return res.status(400).json({error:'INVALID_MODULE_KEY'});
   try { requestedKeys.forEach(key=>assertModuleAccess(req.auth,key)); } catch (error) { return next(error); }
+  // Older editors read a fresh version immediately before sending stale data.
+  // They cannot safely edit helmet configuration after this protocol changes.
+  if(requestedKeys.some(key=>key==='helmetColors'||key==='helmetPolicies') && req.body?.helmetSnapshotVersion!==1){
+    return res.status(409).json({error:'HELMET_CONFIG_REFRESH_REQUIRED'});
+  }
+
+  // Helmet snapshots must carry an actual integer version, including zero.
+  if(requestedKeys.some(key=>['helmetColors','helmetPolicies'].includes(key) && (!Number.isSafeInteger(changes[key]?.version) || changes[key].version<0))){
+    return res.status(400).json({error:'INVALID_MODULE_VERSION'});
+  }
 
   // A portal/API write to prospects is a migration boundary: materialize all
   // compatible rows in the canonical store and clear aliases in the same transaction.

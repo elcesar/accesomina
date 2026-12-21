@@ -168,6 +168,7 @@ test('state modules enforces client/OS helmet policy for a new worker atomically
     () => invoke(stateRouter, '/modules', 'put', {
       auth: restricted,
       body: {
+        helmetSnapshotVersion: 1,
         changes: {
           trabajadores: { version: rejectedBefore.version, data: [rejectedWorker] },
           helmetPolicies: {
@@ -193,6 +194,7 @@ test('state modules enforces client/OS helmet policy for a new worker atomically
   const saved = await invoke(stateRouter, '/modules', 'put', {
     auth: accepted,
     body: {
+      helmetSnapshotVersion: 1,
       changes: {
         trabajadores: { version: acceptedWorkers.version, data: [acceptedWorker] },
         asignaciones: { version: 0, data: [{ id: 'http-assignment', trabId: 'http-atomic-worker', mantId: 'os-http', estado: 'confirmado' }] },
@@ -225,6 +227,26 @@ test('backup restore converts a missing legacy helmet into an advisory pending d
   assert.equal(result.statusCode, 200);
   const restored = await snapshot(auth);
   assert.deepEqual(restored.data[0].epp.helmet,{applicability:'unknown',legacyImport:true});
+});
+
+test('helmet restore invalidates an older editor snapshot without rolling back restored data', async () => {
+  const auth = await company({ count: 0 });
+  const backup = {
+    format: BACKUP_FORMAT, version: 2,
+    modules: { helmetColors: [{ code:'azul', label:'Azul restaurado QA', active:true }], helmetPolicies: [{ id:'policy-restored', scope:'tenant', active:true, allowedColorCodes:['azul'] }] },
+    settings: {},
+  };
+  const result = await invoke(dataTransferRouter, '/import/:type', 'post', {
+    auth, params: { type:'backup' }, file: { buffer: Buffer.from(JSON.stringify(backup)), originalname:'qa-backup.json' },
+  });
+  assert.equal(result.statusCode, 200);
+  const restored = await moduleState(auth, 'helmetColors');
+  assert.equal(restored.version, 1);
+  assert.equal(restored.data[0].label, 'Azul restaurado QA');
+  const stale = await invoke(stateRouter, '/modules', 'put', { auth, body: { helmetSnapshotVersion:1, changes:{ helmetColors:{version:0,data:[]}, helmetPolicies:{version:0,data:[]} } } });
+  assert.equal(stale.statusCode,409);
+  assert.equal(stale.body.error,'MODULE_VERSION_CONFLICT');
+  assert.deepEqual(await moduleState(auth,'helmetColors'),restored);
 });
 
 test('CSV append and backup restore cannot exceed capacity or change version, settings and audit on rejection', async () => {

@@ -60,6 +60,7 @@ const ERROR_MESSAGES = {
   ACCREDITATION_VERIFICATION_TIMEOUT: 'La revisión de documentos tardó demasiado. Inténtalo de nuevo en unos minutos.',
   ACCREDITATION_TOO_MANY_EVIDENCES: 'No fue posible verificar todos los documentos de una vez. Contacta a soporte.',
   MODULE_VERSION_CONFLICT: 'La información cambió mientras la estabas editando. Actualizamos los datos; revísalos y vuelve a guardar.',
+  HELMET_CONFIG_REFRESH_REQUIRED: 'La configuración de cascos se actualizó. Recarga la página antes de volver a editarla.',
   INVALID_REFERENCE: 'Uno de los registros relacionados ya no existe o no corresponde. Actualiza la página y revisa las selecciones.',
   WORKER_NOT_AVAILABLE: 'La persona no está habilitada para recibir una asignación. Habilítala antes de continuar.',
   INVALID_EPP_DELIVERY: 'Completa persona, equipo de protección, cantidad y fecha de entrega antes de guardar.',
