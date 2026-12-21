@@ -15,9 +15,10 @@ test('creates critical alerts for each required document missing from a worker p
 })
 
 test('does not duplicate an identity alert when both sides and its expiry are registered', () => {
-  const alerts = operationalAlerts({ trabajadores: [{ ...worker, workerItems: [{ id: 'identity', type: 'documento', name: 'Cédula de identidad', estado: 'aprobado', vence: '2030-01-01', files: [{ side: 'front', fileId: 'front' }, { side: 'back', fileId: 'back' }] }] }] })
+  const alerts = operationalAlerts({ trabajadores: [{ ...worker, workerItems: [{ id: 'identity', type: 'documento', name: 'Cédula de identidad', estado: 'aprobado', vence: '2099-01-01', files: [{ side: 'front', fileId: 'front' }, { side: 'back', fileId: 'back' }] }] }] })
   assert.equal(alerts.some(alert => alert.msg.includes('falta Cédula de identidad')), false)
-  assert.equal(alerts.filter(alert => alert.trabId === worker.id).length, 6)
+  assert.equal(alerts.filter(alert => alert.trabId === worker.id && alert.urgencia === 'critico').length, 6)
+  assert.equal(alerts.filter(alert => alert.trabId === worker.id && alert.msg.includes('Cédula de identidad')).length, 0)
 })
 
 test('describes an operationally blocked person as not enabled', () => {

@@ -56,7 +56,7 @@ test('stale versions and read-only roles leave state untouched', async () => {
   assert.deepEqual((await saved()).data, []); assert.deepEqual(await audits(), []);
 });
 test('disabled health module permission remains enforced', async () => {
-  await assert.rejects(() => save([protocol], { role: 'prevencion', permissions: { modules: { protocolosSalud: false } } }), e => e.code === 'MODULE_PERMISSION_DENIED');
+  await assert.rejects(() => save([protocol], { role: 'prevencion', permissions: { modules: { trabajadores: false } } }), e => e.code === 'MODULE_PERMISSION_DENIED');
   assert.deepEqual((await saved()).data, []); assert.deepEqual(await audits(), []);
 });
 

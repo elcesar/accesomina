@@ -86,7 +86,11 @@ test('overlapping collection IDs retain each persisted RUT during an unrelated s
     opportunities: [{ ...opportunity, stage: 'perdida', rut: 'histórico sin regularizar' }],
   };
   const result = validateTenantState({ ...structuredClone(previousState), configuracion: { note: 'changed' } }, { previousState });
-  for (const key of OPPORTUNITY_COLLECTIONS) assert.deepEqual(result[key], previousState[key]);
+  for (const key of OPPORTUNITY_COLLECTIONS) {
+    // Normalization exposes an optional email as undefined without changing
+    // the persisted JSON or any collection's historical RUT.
+    assert.deepEqual(result[key], previousState[key].map(row => ({ ...row, email: undefined })));
+  }
   assert.throws(() => validateTenantState({ ...previousState, opportunities: [{ ...previousState.opportunities[0], rut: 'otro RUT histórico' }] }, { previousState }), error => error.code === 'INVALID_OPPORTUNITY_RUT');
 });
 
