@@ -1,0 +1,73 @@
+/* Private views only. Opt-in per table; no change to column data or actions. */
+.nk-table-wrapper.nk-private-table-scroll {
+  position: relative;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.nk-table-wrapper.nk-private-table-scroll:focus-visible {
+  outline: var(--nk-focus-width) solid var(--nk-focus);
+  outline-offset: calc(-1 * var(--nk-focus-width));
+}
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table {
+  inline-size: 100%;
+  min-inline-size: var(--nk-table-reading-width, 60rem);
+}
+
+.nk-private-table-dense { --nk-table-reading-width: 60rem; }
+.nk-private-table-compact { --nk-table-reading-width: 42rem; }
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table thead th {
+  line-height: var(--nk-leading-snug);
+}
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table td > :is(strong, small),
+.nk-private-table-scroll > .nk-table.nk-private-readable-table td > :is(div, span) > :is(strong, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table td :is(button, .nk-button, .nk-badge) {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table td :is(.nk-actions, .nk-compliance-actions, .nk-admin-clients-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nk-space-2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table td :is(.nk-badge, button, .nk-button) svg {
+  flex-shrink: 0;
+}
+
+.nk-private-table-scroll > .nk-table.nk-private-readable-table td:last-child {
+  border-inline-start: var(--nk-stroke-thin) solid var(--nk-line);
+}
+
+/* EPP tiene siete columnas; la distribución antigua reservaba 100% a las seis primeras. */
+.nk-private-table-scroll > .nk-invcat-table--epp thead th:nth-child(1) { width: 20%; }
+.nk-private-table-scroll > .nk-invcat-table--epp thead th:nth-child(2) { width: 10%; }
+.nk-private-table-scroll > .nk-invcat-table--epp thead th:nth-child(3) { width: 15%; }
+.nk-private-table-scroll > .nk-invcat-table--epp thead th:nth-child(4) { width: 13%; }
+.nk-private-table-scroll > .nk-invcat-table--epp thead th:nth-child(5) { width: 13%; }
+.nk-private-table-scroll > .nk-invcat-table--epp thead th:nth-child(6) { width: 15%; }
+.nk-private-table-scroll > .nk-invcat-table--epp thead th:nth-child(7) { width: 14%; }
