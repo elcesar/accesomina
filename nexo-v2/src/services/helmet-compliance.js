@@ -23,7 +23,7 @@ export function helmetCompliance(worker, state = {}, { context: contextOverride 
       severity: 'warning',
       applicable: null,
       label: 'Casco pendiente de definir',
-      detail: helmet.legacySize ? `Dato histórico: talla ${helmet.legacySize}.` : 'Confirma si el casco aplica para esta persona.',
+      detail: helmet.legacySize ? `Dato histórico: ${helmet.legacySize}.` : 'Confirma si el casco aplica para esta persona.',
       warning: true,
       blocksOperation: false,
       helmet,
