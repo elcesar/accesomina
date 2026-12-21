@@ -1,11 +1,13 @@
 import { COMPLIANCE_FILTERS, expiryComplianceStatus } from '../services/semantic-status.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
+import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
+import { createPortal } from 'react-dom'
 import { formatChileDate } from '../services/chile-format.js'
 import { includesSearch } from '../services/search.js'
 import { calendarDaysUntil } from '../services/calendar-date.js'
 import { localDate } from '../services/calendar-date.js'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { IconPackage, IconPlus, IconRefresh, IconSearch, IconShield, IconUsers, IconX } from '@tabler/icons-react'
 import { api } from '../services/api.js'
@@ -156,26 +158,56 @@ function helmetColorCode(value) {
   return String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 }
 
-function HelmetConfiguration({ state, onSaved, canManage }) {
+function HelmetConfiguration({ state, onSaved, canManage, loading, loadError }) {
   const [open, setOpen] = useState(false)
+  const [discard, setDiscard] = useState(false)
+  const dialogRef = useRef(null), openerRef = useRef(null), originalRef = useRef(''), errorRef = useRef(null), restoreAfterLoad = useRef(false)
   const [colors, setColors] = useState([])
   const [policies, setPolicies] = useState([])
   const [selectedPolicyId, setSelectedPolicyId] = useState('')
   const [newLabel, setNewLabel] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  useEffect(() => { if (error && !newLabel.trim()) { errorRef.current?.scrollIntoView({ block: 'nearest' }); errorRef.current?.focus({ preventScroll: true }) } }, [error])
   const sourceColors = (Array.isArray(state.helmetColors) && state.helmetColors.length ? state.helmetColors : DEFAULT_HELMET_COLORS).map(color => ({ ...color, active: color.active !== false }))
   const sourcePolicies = Array.isArray(state.helmetPolicies) && state.helmetPolicies.length ? state.helmetPolicies : [{ id: 'default-tenant-helmet-policy', scope: 'tenant', active: true, requireColor: true, requireSize: true, requireModelClass: false, allowedColorCodes: [] }]
   const mines = asRows(state.minas)
   const orders = asRows(state.mantenciones)
 
   function begin() {
+    if (loading || loadError) return
+    openerRef.current = document.activeElement
+    originalRef.current = JSON.stringify({ colors: sourceColors, policies: sourcePolicies })
+    setNewLabel('')
     setColors(sourceColors)
     setPolicies(sourcePolicies)
     setSelectedPolicyId(sourcePolicies[0]?.id || '')
     setError('')
     setOpen(true)
   }
+  useEffect(() => { if (!loading && !loadError && restoreAfterLoad.current) { restoreAfterLoad.current = false; openerRef.current?.focus() } }, [loading, loadError])
+  const dirty = JSON.stringify({ colors, policies }) !== originalRef.current || Boolean(newLabel.trim())
+  function requestClose() { if (saving) return; if (dirty) setDiscard(true); else setOpen(false) }
+  useEffect(() => {
+    if (!open) return undefined
+    dialogRef.current?.querySelector('button')?.focus()
+    return () => { if (openerRef.current?.isConnected) openerRef.current.focus() }
+  }, [open])
+  useEffect(() => {
+    if (!open || discard) return undefined
+    const keydown = event => {
+      if (event.key === 'Escape') { event.preventDefault(); requestClose(); return }
+      if (event.key !== 'Tab') return
+      const nodes = [...(dialogRef.current?.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])') || [])].filter(node => node.getClientRects().length && !node.matches(':disabled'))
+      if (!nodes.length) { event.preventDefault(); dialogRef.current?.focus(); return }
+      const first = nodes[0], last = nodes[nodes.length - 1]
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+      else if (!dialogRef.current?.contains(document.activeElement)) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', keydown, true)
+    return () => document.removeEventListener('keydown', keydown, true)
+  }, [open, discard, saving, colors, policies, newLabel])
   const selected = policies.find(policy => policy.id === selectedPolicyId) || policies[0]
   function patchPolicy(patch) {
     setPolicies(current => current.map(policy => policy.id === selected?.id ? { ...policy, ...patch } : policy))
@@ -195,6 +227,7 @@ function HelmetConfiguration({ state, onSaved, canManage }) {
     setSelectedPolicyId(id)
   }
   async function save() {
+    if (newLabel.trim()) { setError('Agrega el color o vacía el campo antes de guardar.'); document.getElementById('epp-helmet-new-color')?.focus(); return }
     if (!colors.some(color => color.active)) { setError('Mantén al menos un color activo.'); return }
     if (policies.some(policy => policy.scope === 'cliente' && !policy.minaId) || policies.some(policy => policy.scope === 'os' && !policy.mantId)) {
       setError('Selecciona el cliente u orden para cada política específica.'); return
@@ -210,6 +243,7 @@ function HelmetConfiguration({ state, onSaved, canManage }) {
           helmetPolicies: { version: Number(versions.helmetPolicies || 0), data: policies },
         },
       })
+      restoreAfterLoad.current = true
       setOpen(false)
       onSaved()
     } catch (cause) {
@@ -217,20 +251,21 @@ function HelmetConfiguration({ state, onSaved, canManage }) {
     } finally { setSaving(false) }
   }
 
-  return <section className="nk-card nk-epp-toolbar-card">
-    <div className="nk-epp-toolbar"><div><strong>Política de cascos</strong><p className="nk-epp-subtle">Colores y requisitos configurables por empresa, cliente u orden. No se asignan colores por cargo.</p></div>{canManage ? <ActionButton className="nk-button nk-button-secondary" type="button" onClick={open ? () => setOpen(false) : begin}>{open ? 'Cerrar configuración' : 'Configurar casco'}</ActionButton> : <span className="nk-epp-subtle">Sólo Prevención o administración puede modificar esta política.</span>}</div>
-    {open && <div className="nk-person-grid">
-      <div className="nk-field"><label className="nk-label">Nuevo color</label><div className="nk-actions"><input className="nk-input" value={newLabel} onChange={event => setNewLabel(event.target.value)} placeholder="Ej.: Negro" /><button className="nk-button nk-button-secondary" type="button" onClick={addColor}>Agregar</button></div></div>
+  return <section className="nk-card nk-epp-helmet-card" aria-labelledby="epp-helmet-title">
+    <div className="nk-epp-helmet-header"><div className="nk-epp-helmet-copy"><h2 id="epp-helmet-title">Política de cascos</h2><p className="nk-epp-subtle">Colores y requisitos configurables por empresa, cliente u orden. No se asignan colores por cargo.</p></div>{canManage ? <ActionButton className="nk-button nk-button-secondary" type="button" disabled={loading || Boolean(loadError)} disabledReason={loading ? "Espera mientras se carga la política." : "No fue posible cargar la política. Actualiza la página para reintentar."} aria-expanded={open} aria-controls={open ? "epp-helmet-config" : undefined} onClick={open ? requestClose : begin}>{open ? 'Cerrar configuración' : 'Configurar casco'}</ActionButton> : <span className="nk-epp-subtle">Sólo Prevención o administración puede modificar esta política.</span>}</div>
+    {open && createPortal(<div className="nk-dialog-backdrop"><section ref={dialogRef} id="epp-helmet-config" className="nk-dialog nk-epp-helmet-dialog" role="dialog" aria-modal="true" aria-labelledby="epp-helmet-dialog-title" tabIndex={-1}><header className="nk-dialog-header"><h2 id="epp-helmet-dialog-title" className="nk-dialog-title">Configurar política de cascos</h2><button className="nk-icon-button nk-touch-target" type="button" aria-label="Cerrar configuración" onClick={requestClose} disabled={saving}><IconX size={18}/></button></header><fieldset className="nk-epp-helmet-config" disabled={saving} aria-label="Opciones de la política de cascos">
+      <div className="nk-field"><label className="nk-label" htmlFor="epp-helmet-new-color">Nuevo color</label><div className="nk-actions"><input className="nk-input" id="epp-helmet-new-color" value={newLabel} onChange={event => setNewLabel(event.target.value)} placeholder="Ej.: Negro" /><button className="nk-button nk-button-secondary" type="button" onClick={addColor}>Agregar</button></div></div>
       <div className="nk-field"><span className="nk-label">Catálogo de colores</span>{colors.map(color => <label key={color.code}><input type="checkbox" checked={color.active !== false} onChange={event => setColors(current => current.map(item => item.code === color.code ? { ...item, active: event.target.checked } : item))} /> {color.label} <span className="nk-epp-subtle">({color.code})</span></label>)}</div>
-      <div className="nk-field"><label className="nk-label">Política</label><select className="nk-select" value={selected?.id || ''} onChange={event => setSelectedPolicyId(event.target.value)}>{policies.map(policy => <option key={policy.id} value={policy.id}>{policy.scope === 'tenant' ? 'Empresa' : policy.scope === 'cliente' ? `Cliente: ${mines.find(mine => String(mine.id) === String(policy.minaId))?.nombre || 'sin seleccionar'}` : `OS: ${orders.find(order => String(order.id) === String(policy.mantId))?.nombre || 'sin seleccionar'}`}</option>)}</select><button className="nk-button nk-button-quiet nk-button-sm" type="button" onClick={addPolicy}>Agregar regla de cliente / OS</button></div>
-      {selected && <><div className="nk-field"><label className="nk-label">Alcance</label><select className="nk-select" value={selected.scope} onChange={event => patchPolicy({ scope: event.target.value, minaId: event.target.value === 'cliente' ? selected.minaId || mines[0]?.id || '' : '', mantId: event.target.value === 'os' ? selected.mantId || orders[0]?.id || '' : '' })}><option value="tenant">Empresa</option><option value="cliente">Cliente / mandante</option><option value="os">Orden de servicio</option></select></div>
-      {selected.scope === 'cliente' && <div className="nk-field"><label className="nk-label">Cliente / mandante</label><select className="nk-select" value={selected.minaId || ''} onChange={event => patchPolicy({ minaId: event.target.value })}><option value="">Seleccionar cliente</option>{mines.map(mine => <option key={mine.id} value={mine.id}>{mine.nombre}</option>)}</select></div>}
-      {selected.scope === 'os' && <div className="nk-field"><label className="nk-label">Orden de servicio</label><select className="nk-select" value={selected.mantId || ''} onChange={event => patchPolicy({ mantId: event.target.value })}><option value="">Seleccionar orden</option>{orders.map(order => <option key={order.id} value={order.id}>{order.nombre || order.codigo || order.id}</option>)}</select></div>}
+      <div className="nk-field"><label className="nk-label" htmlFor="epp-helmet-policy">Política</label><select className="nk-select" id="epp-helmet-policy" value={selected?.id || ''} onChange={event => setSelectedPolicyId(event.target.value)}>{policies.map(policy => <option key={policy.id} value={policy.id}>{policy.scope === 'tenant' ? 'Empresa' : policy.scope === 'cliente' ? `Cliente: ${mines.find(mine => String(mine.id) === String(policy.minaId))?.nombre || 'sin seleccionar'}` : `OS: ${orders.find(order => String(order.id) === String(policy.mantId))?.nombre || 'sin seleccionar'}`}</option>)}</select><button className="nk-button nk-button-quiet nk-button-sm" type="button" onClick={addPolicy}>Agregar regla de cliente / OS</button></div>
+      {selected && <><div className="nk-field"><label className="nk-label" htmlFor="epp-helmet-scope">Alcance</label><select className="nk-select" id="epp-helmet-scope" value={selected.scope} onChange={event => patchPolicy({ scope: event.target.value, minaId: event.target.value === 'cliente' ? selected.minaId || mines[0]?.id || '' : '', mantId: event.target.value === 'os' ? selected.mantId || orders[0]?.id || '' : '' })}><option value="tenant">Empresa</option><option value="cliente">Cliente / mandante</option><option value="os">Orden de servicio</option></select></div>
+      {selected.scope === 'cliente' && <div className="nk-field"><label className="nk-label" htmlFor="epp-helmet-client">Cliente / mandante</label><select className="nk-select" id="epp-helmet-client" value={selected.minaId || ''} onChange={event => patchPolicy({ minaId: event.target.value })}><option value="">Seleccionar cliente</option>{mines.map(mine => <option key={mine.id} value={mine.id}>{mine.nombre}</option>)}</select></div>}
+      {selected.scope === 'os' && <div className="nk-field"><label className="nk-label" htmlFor="epp-helmet-order">Orden de servicio</label><select className="nk-select" id="epp-helmet-order" value={selected.mantId || ''} onChange={event => patchPolicy({ mantId: event.target.value })}><option value="">Seleccionar orden</option>{orders.map(order => <option key={order.id} value={order.id}>{order.nombre || order.codigo || order.id}</option>)}</select></div>}
       <div className="nk-field"><span className="nk-label">Campos requeridos</span><label><input type="checkbox" checked={selected.requireColor !== false} onChange={event => patchPolicy({ requireColor: event.target.checked })} /> Color</label><label><input type="checkbox" checked={selected.requireSize !== false} onChange={event => patchPolicy({ requireSize: event.target.checked })} /> Talla</label><label><input type="checkbox" checked={selected.requireModelClass === true} onChange={event => patchPolicy({ requireModelClass: event.target.checked })} /> Clase / modelo</label><label><input type="checkbox" checked={selected.active !== false} onChange={event => patchPolicy({ active: event.target.checked })} /> Regla activa</label></div>
       <div className="nk-field"><span className="nk-label">Colores habilitados</span>{colors.filter(color => color.active !== false).map(color => <label key={color.code}><input type="checkbox" checked={(selected.allowedColorCodes || []).includes(color.code)} onChange={event => patchPolicy({ allowedColorCodes: event.target.checked ? [...new Set([...(selected.allowedColorCodes || []), color.code])] : (selected.allowedColorCodes || []).filter(code => code !== color.code) })} /> {color.label}</label>)}<p className="nk-epp-subtle">Sin selección restringe por catálogo activo; con selección sólo permite los colores marcados.</p></div></>}
-      {error && <div className="nk-epp-feedback error"><span>{error}</span></div>}
+      {error && <div ref={errorRef} className="nk-epp-feedback error" role="alert" tabIndex={-1}><span>{error}</span></div>}
       <div className="nk-actions"><ActionButton className="nk-button nk-button-primary" type="button" onClick={save} disabled={saving}>{saving ? 'Guardando…' : 'Guardar política de casco'}</ActionButton></div>
-    </div>}
+    </fieldset></section></div>, document.body)}
+    <ConfirmDialog open={discard} title="¿Descartar cambios?" description="Los cambios de la política que no guardaste se perderán." confirmLabel="Descartar cambios" cancelLabel="Seguir editando" variant="danger" onCancel={() => setDiscard(false)} onConfirm={() => { setDiscard(false); setOpen(false) }} />
   </section>
 }
 
@@ -276,7 +311,7 @@ export default function ProteccionEppPage() {
     <header className="nk-epp-header"><div><h1>Protección personal / EPP</h1><p>Controla necesidades, matriz por función e historial de entregas por persona.</p></div><div className="nk-actions"><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={15}/>Actualizar</ActionButton><ActionButton disabledReason="Completa trabajador, elemento y cantidad válida; o espera a que finalice el guardado." className="nk-button nk-button-primary" type="button" onClick={() => setCreating(true)} disabled={!workers.length}><IconPlus size={15}/>Registrar entrega</ActionButton></div></header>
     {error && <div className="nk-epp-feedback error"><span>{error}</span><button className="nk-icon-button" type="button" onClick={() => setError('')} aria-label="Cerrar"><IconX size={15}/></button></div>}
     <section className="nk-card nk-epp-toolbar-card"><div className="nk-epp-toolbar"><label className="nk-search"><IconSearch size={16}/><input aria-label="Buscar persona, RUT, función o EPP" value={query} onChange={event => setQuery(event.target.value)} placeholder="Buscar persona, RUT, función o EPP" /></label><div className="nk-field"><label className="nk-label" htmlFor="nk-proteccionepp-17">Persona</label><select data-readonly-consultation id="nk-proteccionepp-17" className="nk-select" value={personFilter} onChange={event => setPersonFilter(event.target.value)}><option value="todos">Todas</option>{workers.map(worker => <option key={worker.id} value={worker.id}>{worker.nombre}</option>)}</select></div><div className="nk-field"><label className="nk-label" htmlFor="nk-proteccionepp-18">Reposición</label><select data-readonly-consultation id="nk-proteccionepp-18" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="todos">Todos</option>{COMPLIANCE_FILTERS.map(({key,label})=><option key={key} value={key}>{label}</option>)}</select></div></div><div className="nk-epp-segments">{SEGMENTS.map(([key,label])=><button key={key} type="button" className={`nk-epp-segment ${segment===key?'active':''}`} onClick={()=>setSegment(key)}>{label}</button>)}</div></section>
-    <HelmetConfiguration state={state} onSaved={load} canManage={canManageHelmet} />
+    <HelmetConfiguration state={state} onSaved={load} canManage={canManageHelmet} loading={loading || !response && !error} loadError={error} />
     <section className="nk-epp-summary"><article className="nk-epp-kpi"><strong>{loading?'…':summary.peopleControlled}</strong><span>Personas controladas</span></article><article className="nk-epp-kpi"><strong>{loading?'…':summary.pendingPeople}</strong><span>Con entregas pendientes</span></article><article className="nk-epp-kpi"><strong>{loading?'…':summary.soon}</strong><span>Reposición próxima</span></article><article className="nk-epp-kpi"><strong>{loading?'…':summary.missingSizes}</strong><span>Sin tallas registradas</span></article></section>
     <div className="nk-tabs nk-epp-tabs"><button className={`nk-tab ${view==='personas'?'active':''}`} onClick={()=>setView('personas')}><IconUsers size={14}/>Personas</button><button className={`nk-tab ${view==='matriz'?'active':''}`} onClick={()=>setView('matriz')}><IconShield size={14}/>Matriz por función</button><button className={`nk-tab ${view==='historial'?'active':''}`} onClick={()=>setView('historial')}><IconPackage size={14}/>Historial de entregas</button></div>
     {view==='personas'&&<section className="nk-card nk-epp-table-card">{loading?<div className="nk-empty nk-epp-empty"><IconUsers size={30}/><p className="nk-empty-title">Cargando personas…</p></div>:!personRows.length?<div className="nk-empty nk-epp-empty"><div className="nk-empty-title"><EmptyState title="Todavía no hay personas." /></div></div>:<div className="nk-table-wrapper"><table className="nk-table"><caption className="nk-visually-hidden">Equipos de protección</caption><thead><tr><th scope="col">Persona</th><th scope="col">Función</th><th scope="col">Entregas</th><th scope="col">Pendientes / reposición</th><th scope="col">Tallas registradas</th><th scope="col">Casco</th></tr></thead><tbody>{personRows.map(({worker,own,pending,sizes,helmet})=><tr key={worker.id}><td><PersonCell name={worker.nombre} rut={worker.rut} onClick={()=>navigate(`/app/trabajadores/${worker.id}`)} /></td><td>{worker.cargo||worker.especialidad||'—'}</td><td>{own.length}</td><td><span className={`nk-badge ${pending.length?'nk-badge-warn':'nk-badge-ok'}`}>{pending.length?`${pending.length} por revisar`:'Al día'}</span></td><td>{sizes||'Sin tallas'}</td><td><span className={`nk-badge ${helmetComplianceBadgeClass(helmet)}`} title={helmet.detail}>{helmet.label}</span></td></tr>)}</tbody></table></div>}</section>}

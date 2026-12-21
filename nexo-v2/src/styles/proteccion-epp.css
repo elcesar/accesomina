@@ -49,6 +49,43 @@
 .nk-epp-toolbar .nk-search,
 .nk-epp-toolbar .nk-select { min-height: var(--nk-control-min); }
 
+/* Helmet settings have a different layout from the search/filter toolbar. */
+.nk-epp-helmet-card { padding: 0; min-width: 0; }
+.nk-epp-helmet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nk-space-3);
+  padding: var(--nk-space-3);
+}
+.nk-epp-helmet-copy { flex: 1 1 auto; min-width: 0; }
+.nk-epp-helmet-copy h2 { margin: 0; font: var(--nk-font-body); color: var(--nk-ink); font-weight: var(--nk-weight-semibold); }
+.nk-epp-helmet-copy p { margin: var(--nk-space-1) 0 0; }
+.nk-epp-helmet-header .nk-button { flex: 0 0 auto; min-height: var(--nk-touch-min); }
+.nk-epp-helmet-header:has(.nk-disabled-action-help) { flex-wrap: wrap; }
+.nk-epp-helmet-header .nk-disabled-action-help { flex-basis: 100%; }
+.nk-epp-helmet-config {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--nk-space-4);
+  padding: var(--nk-space-3);
+  margin: 0;
+  min-inline-size: 0;
+  border: 0;
+  border-top: var(--nk-stroke-thin) solid var(--nk-line);
+}
+.nk-epp-helmet-dialog { overscroll-behavior: contain; }
+.nk-epp-helmet-config .nk-field { min-width: 0; margin: 0; }
+.nk-epp-helmet-config .nk-field label { overflow-wrap: anywhere; }
+.nk-epp-helmet-config .nk-field > .nk-actions { display: flex; flex-wrap: wrap; gap: var(--nk-space-2); }
+.nk-epp-helmet-config .nk-field > .nk-actions .nk-input { flex: 1 1 10rem; min-width: 0; }
+.nk-epp-helmet-config .nk-epp-feedback { grid-column: 1 / -1; }
+@media (max-width: 45rem) {
+  .nk-epp-helmet-header { flex-wrap: wrap; }
+  .nk-epp-helmet-copy { flex-basis: 100%; }
+  .nk-epp-helmet-config { grid-template-columns: minmax(0, 1fr); }
+}
+
 .nk-epp-segments {
   display: flex;
   flex-wrap: wrap;
