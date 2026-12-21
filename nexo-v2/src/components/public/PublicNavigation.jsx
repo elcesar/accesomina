@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { IconMenu2, IconX } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
-import { PUBLIC_PAGES } from '../../config/public-pages.js'
+import { PUBLIC_PAGES, PUBLIC_PLANS_VISIBLE } from '../../config/public-pages.js'
 import BrandLogo from './BrandLogo.jsx'
 import '../../styles/layout/public-layout.css'
 
@@ -14,6 +14,7 @@ export const publicSections = [
   ['industrias', 'Industrias'],
   ['implementacion', 'Implementación y privacidad'],
   ['proposito', 'Propósito'],
+  ...(PUBLIC_PLANS_VISIBLE ? [['planes', 'Planes y precios']] : []),
   ['contacto', 'Contacto'],
 ]
 
