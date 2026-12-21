@@ -29,7 +29,7 @@
 }
 
 .nk-private-table-scroll > .nk-table.nk-private-readable-table thead th {
-  line-height: 1.3;
+  line-height: var(--nk-leading-snug);
 }
 
 .nk-private-table-scroll > .nk-table.nk-private-readable-table td > :is(strong, small),

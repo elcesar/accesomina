@@ -39,7 +39,7 @@
 }
 .nk-staffing-workspace .nk-staffing-roster-count {
   width: fit-content;
-  padding: 3px 8px;
+  padding: 3px var(--nk-space-2);
   margin-top: var(--nk-space-2);
   border-radius: var(--nk-radius-sm);
   background: var(--nk-primary-soft);
@@ -66,7 +66,7 @@
   max-inline-size: 100%;
 }
 .nk-staffing-workspace .nk-staffing-table .nk-staffing-actions .nk-button {
-  min-block-size: 36px;
+  min-block-size: var(--nk-touch-min);
   max-inline-size: 100%;
   white-space: normal;
   text-align: start;
@@ -74,9 +74,6 @@
 .nk-staffing-workspace .nk-staffing-table .nk-staffing-remove {
   color: var(--nk-state-error);
   border-color: var(--nk-line);
-}
-@media (max-width: 560px) {
-  .nk-staffing-workspace .nk-staffing-table .nk-staffing-actions .nk-button { min-block-size: 44px; }
 }
 .nk-staffing-workspace .nk-staffing-table td:nth-child(7) .nk-button {
   min-inline-size: 0;
