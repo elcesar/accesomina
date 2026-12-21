@@ -208,12 +208,26 @@ export default function UsuariosPermisosPage() {
   }
 
   const patchUser = async (user, changes) => {
+    if (changes.role && changes.role !== 'client_admin') {
+      const incompatible = ASSIGNABLE_MODULES.filter(({ key }) => user.permissions?.modules?.[key] === true && !roleCanReadModule(changes.role, key))
+      if (incompatible.length) {
+        setMessageTone('alert')
+        setMessage(`No se puede cambiar el permiso. Estos módulos no corresponden a ${ROLE_LABEL[changes.role] || 'ese permiso'}: ${incompatible.map(item => item.label).join(', ')}. Quítalos en Configuración de la empresa → Accesos por persona y vuelve a intentarlo.`)
+        return
+      }
+    }
     setBusy(user.id)
     setMessage('')
+    setMessageTone('status')
     try {
       const updated = await api.patch(`/users/${user.id}`, changes)
       setUsers(current => current.map(item => item.id === user.id ? { ...item, ...updated } : item))
-    } catch (error) { setMessage(error.message || 'No fue posible actualizar el usuario.') }
+    } catch (error) {
+      setMessageTone('alert')
+      setMessage(error.code === 'MODULE_NOT_ALLOWED_FOR_ROLE'
+        ? 'El permiso no admite todos los módulos asignados. Revisa los accesos de esta persona en Configuración de la empresa → Accesos por persona y vuelve a intentarlo.'
+        : error.message || 'No fue posible actualizar el usuario.')
+    }
     finally { setBusy('') }
   }
 
