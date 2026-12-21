@@ -83,4 +83,42 @@ for (const width of [375, 1440]) {
     await page.getByRole('button', { name: 'Verificar código' }).click()
     expect(submitted).toEqual(['123450', '321654', 'abcd1234', 'ABCD-1234'])
   })
+
+  test(`ingresa al panel solo al confirmar un código válido (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    const submitted = []
+    let signedIn = false
+    const session = { user: { id: 'qa-user', name: 'Persona QA', role: 'client_admin', permissions: { modules: {} } }, tenant: { id: 'qa-tenant', name: 'Empresa QA' }, csrfToken: 'qa-csrf' }
+    await page.route('**/api/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname
+      const json = (body, status = 200) => route.fulfill({ status, json: body })
+      if (path === '/api/auth/me') return signedIn ? json(session) : json({ error: 'UNAUTHENTICATED' }, 401)
+      if (path === '/api/auth/login') {
+        const { mfaCode } = request.postDataJSON()
+        if (!mfaCode) return json({ error: 'MFA_REQUIRED' }, 401)
+        submitted.push(mfaCode)
+        if (mfaCode !== '654321') return json({ error: 'MFA_CODE_INVALID' }, 401)
+        signedIn = true
+        return json(session)
+      }
+      if (path === '/api/settings') return json({ settings: { modules: {}, branding: { theme: 'light' } } })
+      if (path === '/api/state') return json({ state: { trabajadores: [], mantenciones: [], restricted: [], asignaciones: [] } })
+      return json({})
+    })
+    await page.goto('/login')
+    await page.locator('#login-rut').fill('76.123.456-0')
+    await page.locator('#login-email').fill('qa@ejemplo.test')
+    await page.locator('#login-password').fill('ClaveFicticiaQA123')
+    await page.getByRole('button', { name: 'Ingresar', exact: true }).click()
+    await page.locator('#login-mfa').fill('123450')
+    await page.getByRole('button', { name: 'Verificar código' }).click()
+    await expect(page.locator('#login-mfa')).toBeFocused()
+    await page.keyboard.type('654321')
+    await expect(page.locator('#login-mfa')).toHaveValue('654321')
+    expect(submitted).toEqual(['123450'])
+    await page.getByRole('button', { name: 'Verificar código' }).click()
+    await expect(page).toHaveURL(/\/app$/)
+    await expect(page.getByRole('heading', { name: 'Estado de la operación' })).toBeVisible()
+    expect(submitted).toEqual(['123450', '654321'])
+  })
 }
