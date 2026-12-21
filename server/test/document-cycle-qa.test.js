@@ -77,3 +77,46 @@ test('successful upload links intent and leaves physical bytes intact',async()=>
  assert.deepEqual(await fs.readFile(target),data);
  assert.equal((await db.query('SELECT state FROM file_upload_intents')).rows[0].state,'linked');
 });
+test('restoration failed halfway preserves preexisting local bytes and pending intent',async()=>{
+ const first=await upload();
+ assert.equal(first.statusCode,201);
+ await db.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[first.body.id]);
+ const actualWrite=fs.writeFile.bind(fs);
+ const stub=mock.method(fs,'writeFile',async(file,buffer,opts)=>{
+   await actualWrite(file,buffer.subarray(0,7),opts);
+   throw Object.assign(new Error('Synthetic partial local write'),{code:'ENOSPC'});
+ });
+ try {await assert.rejects(upload(),{code:'ENOSPC'});}
+ finally {stub.mock.restore();}
+ assert.deepEqual(await fs.readFile(target),data);
+ assert.equal((await db.query('SELECT deleted_at FROM file_objects WHERE id=$1',[first.body.id])).rows[0].deleted_at!==null,true);
+ assert.deepEqual((await fs.readdir(path.dirname(target))).sort(),[path.basename(target)]);
+ assert.equal((await db.query("SELECT state FROM file_upload_intents ORDER BY updated_at DESC LIMIT 1")).rows[0].state,'pending');
+});
+
+test('failed rename preserves existing local object without leaving temporary files',async()=>{
+ const first=await upload();assert.equal(first.statusCode,201);
+ await db.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[first.body.id]);
+ const stub=mock.method(fs,'rename',async()=>{throw Object.assign(new Error('Synthetic failed rename'),{code:'EIO'});});
+ try {await assert.rejects(upload(),{code:'EIO'});}
+ finally {stub.mock.restore();}
+ assert.deepEqual(await fs.readFile(target),data);
+ assert.deepEqual((await fs.readdir(path.dirname(target))).sort(),[path.basename(target)]);
+ assert.equal((await db.query("SELECT state FROM file_upload_intents ORDER BY updated_at DESC LIMIT 1")).rows[0].state,'pending');
+});
+
+test('temporary-name collision preserves the other writer’s file',async()=>{
+ const first=await upload();assert.equal(first.statusCode,201);
+ await db.query('UPDATE file_objects SET deleted_at=now() WHERE id=$1',[first.body.id]);
+ const actualWrite=fs.writeFile.bind(fs), sentinel=Buffer.from('other writer');
+ let other;
+ const stub=mock.method(fs,'writeFile',async(file)=>{
+   other=file;
+   await actualWrite(file,sentinel,{mode:0o600,flag:'wx'});
+   throw Object.assign(new Error('Synthetic exclusive create collision'),{code:'EEXIST'});
+ });
+ try {await assert.rejects(upload(),{code:'EEXIST'});}
+ finally {stub.mock.restore();}
+ assert.deepEqual(await fs.readFile(target),data);
+ assert.deepEqual(await fs.readFile(other),sentinel);
+});
