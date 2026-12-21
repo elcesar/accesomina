@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { publicAsset } from '../services/public-asset.js'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../services/auth.jsx'
@@ -33,9 +33,18 @@ export default function LoginPage() {
   const [mfaRequired, setMfaRequired] = useState(false)
   const [mfaCode, setMfaCode] = useState('')
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
+  const [mfaFailureCount, setMfaFailureCount] = useState(0)
   // Keep the feedback child stable while editing: VisibleFeedback focuses only
   // when the actual error changes, rather than after every keystroke.
   const errorContent = useMemo(() => <p>{error}</p>, [error])
+  const mfaCodeError = mfaRequired && error === 'Código de autenticación incorrecto.'
+  useEffect(() => {
+    if (mfaFailureCount) {
+      const field = document.getElementById('login-mfa')
+      field?.focus()
+      field?.select()
+    }
+  }, [mfaFailureCount])
   const passwordReset = location.state?.passwordReset === true
 
   const handleChange = (e) => {
@@ -76,6 +85,7 @@ export default function LoginPage() {
         setMfaRequired(true)
         setError(null)
       } else {
+        if (err.code === 'MFA_CODE_INVALID') setMfaFailureCount(count => count + 1)
         setError(
           err.code === 'INVALID_CREDENTIALS'
             ? 'No pudimos validar las credenciales. Revisa el RUT, correo y contraseña.'
@@ -223,6 +233,8 @@ export default function LoginPage() {
                   className="nk-input nk-login-mfa-input"
                   value={mfaCode}
                   onChange={e => setMfaCode(e.target.value)}
+                  aria-invalid={mfaCodeError || undefined}
+                  aria-describedby={mfaCodeError ? 'login-mfa-error' : undefined}
                   placeholder={useRecoveryCode ? 'ABCD-1234' : '000000'}
                   maxLength={useRecoveryCode ? 9 : 6}
                   autoFocus
@@ -230,13 +242,18 @@ export default function LoginPage() {
                   autoComplete={useRecoveryCode ? 'off' : 'one-time-code'}
                 />
               </Field>
+              <button type="button" className="nk-login-back nk-touch-target" onClick={() => { setMfaCode(''); setError(null); document.getElementById('login-mfa')?.focus() }}>
+                Borrar código
+              </button>
               <button type="button" className="nk-login-back" onClick={() => { setUseRecoveryCode(current => !current); setMfaCode(''); setError(null); document.getElementById('login-mfa')?.focus() }}>
                 {useRecoveryCode ? 'Usar código de autenticación' : 'Usar código de recuperación'}
               </button>
               </>
             )}
 
-            {error && (
+            {mfaCodeError ? (
+              <div id="login-mfa-error" className="nk-login-error" role="alert" aria-live="assertive">{errorContent}</div>
+            ) : error && (
               <VisibleFeedback className="nk-login-error">
                 {errorContent}
               </VisibleFeedback>
