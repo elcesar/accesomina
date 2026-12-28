@@ -71,7 +71,7 @@
   white-space: normal;
   text-align: start;
 }
-.nk-staffing-workspace .nk-staffing-table .nk-staffing-remove {
+.nk-staffing-workspace .nk-staffing-table .nk-staffing-remove:not(:disabled):not([aria-disabled='true']) {
   color: var(--nk-state-error);
   border-color: var(--nk-line);
 }
