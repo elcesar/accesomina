@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
@@ -64,6 +65,7 @@ function personServiceContext(person, state) {
 }
 
 export default function AlertasPage() {
+  const operationalCalendar = useOperationalCalendar()
   const navigate = useNavigate()
   const [response, setResponse] = useState(null)
   const [status, setStatus] = useState('')
@@ -82,7 +84,7 @@ export default function AlertasPage() {
   const state = response?.state || response || {}
   const people = rows(state.trabajadores)
   const evidence = useEvidenceAvailability(people)
-  const allAlerts = useMemo(() => operationalAlerts(state,evidence.files), [state,evidence.files])
+  const allAlerts = useMemo(() => operationalAlerts(state,evidence.files), [state,evidence.files,operationalCalendar])
 
   const groups = useMemo(() => Object.values(allAlerts.reduce((out, item, index) => {
     const id = relatedId(item) || `unrelated-${index}`
