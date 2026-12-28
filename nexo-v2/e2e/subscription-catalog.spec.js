@@ -54,7 +54,7 @@ async function fixture(page, { role = 'domian_admin', profile = 'SUPER_ADMIN', s
 async function openEditor(page, name) { await page.goto('/app/administracion-planes?vista=catalogo'); await page.getByRole('button', { name: `Editar ${name}`, exact: true }).click() }
 async function publish(page) { await page.getByRole('button', { name: 'Publicar versión', exact: true }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Publicar versión', exact: true }).click(); await expect(page.getByRole('status').filter({ hasText: 'Nueva versión publicada' })).toBeVisible() }
 
-test('metadatos y precio publicados aparecen en público y privado sin alterar el contrato histórico', async ({ page }) => {
+test('metadatos publicados aparecen en privado sin alterar el contrato histórico', async ({ page }) => {
   const state = await fixture(page)
   await openEditor(page, 'Frutillar')
   await page.getByLabel('Precio mensual neto CLP', { exact: true }).fill('3500')
@@ -84,7 +84,8 @@ test('publicar otro precio del mismo plan conserva el precio contratado en Mi pl
 
   await page.goto('/app/mi-plan?tipo=RENEWAL')
   await expect(page.locator('#subscription-request-plan')).toHaveValue('PURRANQUE')
-  await expect(page.locator('.nk-plan-total')).toContainText('2.750')
+  await expect(page.locator('.nk-plan-total')).toContainText('Precio por definir')
+  await expect(page.locator('.nk-plan-total')).not.toContainText('2.750')
   const contracted = page.locator('.nk-subscription-overview')
   await expect(contracted.getByRole('heading', { name: 'Purranque', exact: true })).toBeVisible()
   await expect(contracted).toContainText('2.000')
@@ -248,7 +249,7 @@ test('gracia y vencimiento Free describen su estado real', async ({ page }) => {
   const summary = summaryFixture(); summary.contract.status = 'GRACE_PERIOD'; summary.daysInGraceRemaining = 12; summary.graceDaysUsed = 18
   const state = await fixture(page, { role: 'client_admin', profile: null, summary }); await page.goto('/app'); await expect(page.locator('.nk-subscription-expiry')).toContainText('12 días de gracia restantes'); await expect(page.locator('.nk-subscription-expiry')).toContainText('18 días de gracia utilizados')
   state.summary = summaryFixture('FREE'); state.summary.canOperate = false; state.summary.contract.status = 'EXPIRED'; state.summary.daysRemaining = 0
-  await page.goto('/app/mi-plan'); await expect(page.getByRole('dialog')).toHaveCount(0); await expect(page.getByText('El período gratuito terminó.', { exact: true })).toBeVisible(); await expect(page.getByRole('link', { name: 'Ver planes', exact: true }).first()).toHaveAttribute('href', '/planes')
+  await page.goto('/app/mi-plan'); await expect(page.getByRole('dialog')).toHaveCount(0); await expect(page.getByText('El período gratuito terminó.', { exact: true })).toBeVisible(); await expect(page.getByRole('link', { name: 'Ver planes y solicitar', exact: true }).first()).toHaveAttribute('href', '/app/mi-plan')
 })
 
 for (const status of ['SUSPENDED', 'EXPIRED']) test(`plan pagado ${status} ofrece renovar en vez de anunciar un vencimiento próximo`, async ({ page }) => {
