@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { localDate, localDateTime, operationalDate, operationalDateTime, operationalDateTimeToUtc, operationalTimeZone } from '../services/calendar-date.js'
 import { useEffect, useMemo, useState } from 'react'
@@ -17,6 +18,8 @@ function relationName(rows, id) {
 }
 
 export default function LibroObraPage() {
+  const operationalCalendar = useOperationalCalendar()
+
   const [entries, setEntries] = useState([])
   const [state, setState] = useState({})
   const [form, setForm] = useState(emptyForm)
@@ -57,9 +60,9 @@ export default function LibroObraPage() {
       pending: entries.filter(row => row.signature_state === 'pendiente' || row.status === 'pendiente_firma').length,
       overdue,
     }
-  }, [entries])
+  }, [entries, operationalCalendar])
 
-  const years = useMemo(() => [...new Set(entries.map(row => (row.occurred_at || row.occurredAt) ? operationalDate(new Date(row.occurred_at || row.occurredAt), row.operational_time_zone || row.operationalTimeZone).slice(0, 4) : '').filter(Boolean))].sort().reverse(), [entries])
+  const years = useMemo(() => [...new Set(entries.map(row => (row.occurred_at || row.occurredAt) ? operationalDate(new Date(row.occurred_at || row.occurredAt), row.operational_time_zone || row.operationalTimeZone).slice(0, 4) : '').filter(Boolean))].sort().reverse(), [entries, operationalCalendar])
 
   const filteredEntries = useMemo(() => entries.filter(row => {
     const occurred = (row.occurred_at || row.occurredAt) ? operationalDate(new Date(row.occurred_at || row.occurredAt), row.operational_time_zone || row.operationalTimeZone) : ''
@@ -78,7 +81,7 @@ export default function LibroObraPage() {
       && (!filters.status || String(row.status || '') === filters.status)
       && (!filters.year || occurred.slice(0, 4) === filters.year)
       && (!filters.month || occurred.slice(5, 7) === filters.month)
-  }), [entries, clients, orders, filters, quickFilter])
+  }), [entries, clients, orders, filters, quickFilter, operationalCalendar])
 
   const submit = async event => {
     event.preventDefault()

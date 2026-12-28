@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { calendarDaysUntil } from '../services/calendar-date.js'
@@ -133,6 +134,7 @@ const TAB_LABELS = {
 }
 
 export default function TrabajadoresPage() {
+  const operationalCalendar = useOperationalCalendar()
   const navigate = useNavigate()
   const [state, setState] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -270,7 +272,7 @@ export default function TrabajadoresPage() {
       if (valueA > valueB) return sortAsc ? 1 : -1
       return 0
     })
-  }, [personas, proyectos, asignaciones, restrictions, tab, search, specialty, availability, clientId, projectId, contractId, qualification, sortCol, sortAsc, evidence.files])
+  }, [personas, proyectos, asignaciones, restrictions, tab, search, specialty, availability, clientId, projectId, contractId, qualification, sortCol, sortAsc, evidence.files, operationalCalendar])
 
   const secondaryFilters = [projectId, contractId, qualification].filter(Boolean).length
   const activeFilters = [search, specialty, availability, clientId, projectId, contractId, qualification].filter(Boolean).length

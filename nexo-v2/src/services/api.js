@@ -1,4 +1,5 @@
 import { OPTIONAL_RUT_ERROR } from './rut.js'
+import { sessionScope, SESSION_CHANGED_EVENT } from './session-scope.js'
 
 const BASE = '/api'
 let csrfToken = null
@@ -29,6 +30,8 @@ const ERROR_MESSAGES = {
   RECORD_VERSION_CONFLICT: 'Esta persona cambió mientras la editabas. Recarga su ficha y revisa los cambios antes de guardar.',
   AUTH_REQUIRED: 'Tu sesión ha expirado. Inicia sesión nuevamente.',
   SESSION_INVALID: 'Tu sesión ya no es válida. Inicia sesión nuevamente.',
+  SESSION_CHANGED: 'La sesión cambió en otra pestaña. Estamos verificando tu acceso.',
+  STALE_SESSION: 'La respuesta pertenece a una sesión anterior.',
   ACCOUNT_DISABLED: 'Tu cuenta o empresa no está habilitada para ingresar.',
   INVALID_INVITATION_REQUEST: 'El enlace de invitación está incompleto. Solicita una invitación nueva al administrador de tu empresa.',
   INVITATION_INVALID_OR_EXPIRED: 'La invitación venció, ya se utilizó o fue reemplazada. Solicita al administrador de tu empresa que la reenvíe.',
@@ -193,13 +196,61 @@ async function parseError(res) {
   })
 }
 
+// /auth/me authenticates the current cookie to bootstrap the session. The
+// remaining exact method/path pairs are public on the server, including
+// one-time invitation/reset tokens that identify their own account. None
+// should be invalidated by another cookie's bootstrap or receive its CSRF.
+// Keep protected auth operations (logout, MFA, change-password) scoped.
+const SESSION_INDEPENDENT_REQUESTS = new Set([
+  'GET /auth/me',
+  'GET /auth/config',
+  'POST /auth/login',
+  'POST /auth/register',
+  'POST /auth/forgot-password',
+  'POST /auth/reset-password/verify',
+  'POST /auth/reset-password',
+  'POST /auth/invitations/verify',
+  'POST /auth/invitations/accept',
+  'POST /contact',
+  'GET /plans',
+  'POST /plans/recommend',
+  'POST /commercial-requests',
+])
+
+function requestScope(path, method) {
+  const key = method + ' ' + path.split('?')[0]
+  return SESSION_INDEPENDENT_REQUESTS.has(key) ? null : sessionScope.capture()
+}
+
+function ensureCurrent(scope) {
+  if (scope && !sessionScope.isCurrent(scope)) {
+    throw Object.assign(new Error(friendlyApiError('STALE_SESSION')), { code: 'STALE_SESSION' })
+  }
+}
+
+async function handleResponse(res, scope) {
+  ensureCurrent(scope)
+  if (!res.ok) {
+    try { await parseError(res) }
+    catch (error) {
+      ensureCurrent(scope)
+      if (scope?.tenantId && ['SESSION_CHANGED', 'CSRF_INVALID', 'SESSION_INVALID', 'AUTH_REQUIRED'].includes(error.code)) {
+        publishEvent(SESSION_CHANGED_EVENT)
+      }
+      throw error
+    }
+  }
+  const result = res.status === 204 ? null : await res.json()
+  ensureCurrent(scope)
+  return result
+}
+
 async function request(path, options = {}) {
   const { feedback, successMessage, ...fetchOptions } = options
   const headers = { 'Content-Type': 'application/json', ...fetchOptions.headers }
-  if (csrfToken && !['GET', 'HEAD'].includes(options.method)) {
-    headers['x-csrf-token'] = csrfToken
-  }
   const method=options.method||'GET'
+  const scope = requestScope(path, method)
+  if (csrfToken && scope) headers['x-csrf-token'] = csrfToken
   const notify = isMutation(path, method, options.feedback)
   if(notify)publishEvent('nexo:mutation-started')
   let res
@@ -209,9 +260,9 @@ async function request(path, options = {}) {
     headers,
     body: fetchOptions.body ? JSON.stringify(fetchOptions.body) : undefined,
   }) } catch(error) { loadFailure(path,method,503); throw Object.assign(new Error('No pudimos conectar con el servicio. Revisa tu conexión e inténtalo nuevamente.'),{code:'NETWORK_ERROR',cause:error}) }
+  ensureCurrent(scope)
   if(!res.ok)loadFailure(path,method,res.status)
-  if (!res.ok) await parseError(res)
-  const result = res.status===204 ? null : await res.json()
+  const result = await handleResponse(res, scope)
   if(notify)publishEvent('nexo:mutation-completed',{message:successMessage || (method==='DELETE'?'Registro eliminado correctamente.':'Información guardada correctamente.')})
   return result
 }
@@ -223,8 +274,9 @@ async function upload(path, file, fields = {}, options = {}) {
     if (value !== undefined && value !== null) body.append(key, String(value))
   })
 
+  const scope = requestScope(path, 'POST')
   const headers = {}
-  if (csrfToken) headers['x-csrf-token'] = csrfToken
+  if (csrfToken && scope) headers['x-csrf-token'] = csrfToken
 
   const notify = isMutation(path, 'POST', options.feedback)
   if (notify) publishEvent('nexo:mutation-started')
@@ -234,8 +286,7 @@ async function upload(path, file, fields = {}, options = {}) {
     headers,
     body,
   })
-  if (!res.ok) await parseError(res)
-  const result = res.status === 204 ? null : await res.json()
+  const result = await handleResponse(res, scope)
   if (notify) publishEvent('nexo:mutation-completed', { message: 'Archivo cargado correctamente.' })
   return result
 }
