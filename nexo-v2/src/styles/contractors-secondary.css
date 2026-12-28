@@ -23,6 +23,9 @@
 .nk-contractor-feedback.error{border-color:var(--nk-state-error);background:var(--nk-state-error-soft);color:var(--nk-state-error)}
 
 .nk-contractor-form-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--nk-space-3)}
+.nk-contractor-form-grid>.nk-field,.nk-contractor-form-grid .nk-input,.nk-contractor-form-grid .nk-select,.nk-contractor-form-grid .nk-textarea{min-width:0;max-width:100%;box-sizing:border-box}
+/* The dialog is narrower than the viewport: size its fields for the dialog. */
+.nk-dialog .nk-contractor-form-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))}
 .nk-contractor-span-2{grid-column:span 2}
 .nk-contractor-wide{grid-column:1/-1}
 
@@ -50,6 +53,7 @@
 
 @media(max-width:68.75rem){.nk-contractor-summary,.nk-contractor-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.nk-contractor-toolbar,.nk-contractor-toolbar-2{grid-template-columns:repeat(2,minmax(0,1fr))}.nk-contractor-toolbar .nk-search{grid-column:1/-1}.nk-contractor-span-2{grid-column:span 2}}
 @media(max-width:40rem){.nk-contractor-header{flex-direction:column}.nk-contractor-summary,.nk-contractor-toolbar,.nk-contractor-toolbar-2,.nk-contractor-form-grid{grid-template-columns:1fr}.nk-contractor-toolbar .nk-search,.nk-contractor-span-2,.nk-contractor-wide{grid-column:auto}.nk-contractor-header .nk-actions{width:100%;justify-content:flex-start}}
+@media(max-width:40rem){.nk-dialog .nk-contractor-form-grid{grid-template-columns:1fr}}
 
 .nk-contractor-create{display:grid;gap:var(--nk-space-4);padding:var(--nk-space-4)}
 .nk-contractor-create-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--nk-space-4);padding-bottom:var(--nk-space-3);border-bottom:var(--nk-stroke-thin) solid var(--nk-line)}
