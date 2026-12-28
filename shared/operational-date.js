@@ -1,5 +1,15 @@
 export const DEFAULT_OPERATIONAL_TIME_ZONE = 'America/Santiago'
 
+export function normalizeOperationalTimeZone(value) {
+  if (typeof value !== 'string' || !value.trim()) return DEFAULT_OPERATIONAL_TIME_ZONE
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value }).format()
+    return value
+  } catch {
+    return DEFAULT_OPERATIONAL_TIME_ZONE
+  }
+}
+
 // Operational dates are calendar days in the operation's IANA timezone. They
 // must not be derived from UTC or from the browser's local timezone.
 export function operationalDay(value = new Date(), timeZone = DEFAULT_OPERATIONAL_TIME_ZONE) {

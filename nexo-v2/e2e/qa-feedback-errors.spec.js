@@ -4,7 +4,7 @@ test.beforeEach(async({page})=>{
  role='client_admin';status=200
  await page.route('**/api/**',route=>{
   const path=new URL(route.request().url()).pathname
-  const body=path==='/api/auth/me'?{user:{role},tenant:{id:'qa'}}:path==='/api/settings'?{settings:{}}:path==='/api/users'?[]:path==='/api/state'?{state:{},moduleVersions:{}}:{}
+  const body=path==='/api/auth/me'?{user:{role},tenant:{id:'qa'}}:path==='/api/settings'?(route.request().method()==='PUT'?{...route.request().postDataJSON(),tenantId:'qa'}:{tenantId:'qa',settings:{}}):path==='/api/users'?[]:path==='/api/state'?{state:{},moduleVersions:{}}:{}
   return route.fulfill({status:path==='/api/state'?status:200,json:body})
  })
 })
