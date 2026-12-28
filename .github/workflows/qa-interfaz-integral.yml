@@ -17,6 +17,7 @@ on:
       - 'nexo-v2/e2e/settings-feedback.spec.js'
       - 'nexo-v2/e2e/helmet-policy-layout.spec.js'
       - 'nexo-v2/e2e/helmet-config-concurrency-595.spec.js'
+      - 'nexo-v2/e2e/staffing-remove-567.spec.js'
       - 'nexo-v2/e2e/fixtures/operational-session-harness.*'
       - 'nexo-v2/e2e/fixtures/calendar-reactivity-harness.*'
       - '.github/workflows/qa-interfaz-integral.yml'
@@ -41,7 +42,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run build
-      - run: pnpm exec playwright test e2e/user-invitations.spec.js e2e/people-list-regression.spec.js e2e/reports-regression.spec.js e2e/tenant-erasure-hold-regression.spec.js e2e/calendar-reactivity-589.spec.js e2e/operational-session-589.spec.js e2e/settings-feedback.spec.js e2e/helmet-policy-layout.spec.js e2e/helmet-config-concurrency-595.spec.js --workers=1
+      - run: pnpm exec playwright test e2e/user-invitations.spec.js e2e/people-list-regression.spec.js e2e/reports-regression.spec.js e2e/tenant-erasure-hold-regression.spec.js e2e/calendar-reactivity-589.spec.js e2e/operational-session-589.spec.js e2e/settings-feedback.spec.js e2e/helmet-policy-layout.spec.js e2e/helmet-config-concurrency-595.spec.js e2e/staffing-remove-567.spec.js --workers=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
