@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'nexo-v2/src/**'
+      - 'shared/**'
+      - 'nexo-v2/package.json'
+      - 'nexo-v2/pnpm-lock.yaml'
+      - 'nexo-v2/playwright.config.js'
       - 'nexo-v2/e2e/user-invitations.spec.js'
       - 'nexo-v2/e2e/people-list-regression.spec.js'
       - 'nexo-v2/e2e/reports-regression.spec.js'
