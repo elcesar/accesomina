@@ -36,6 +36,8 @@ export const ROUTE_MODULES = [
   ['/app/convenios', 'subcontratos'],
   ['/app/personal-contratista', 'subcontratos'],
   ['/app/habilitaciones-contratistas', 'subcontratos'],
+  ['/app/personas-empresas-colaboradoras', 'subcontratos'],
+  ['/app/habilitaciones-empresas-colaboradoras', 'subcontratos'],
   ['/app/evaluacion-desempeno', 'subcontratos'],
   ['/app/credenciales', 'credenciales'],
   ['/app/incidentes', 'incidentes'],
@@ -59,5 +61,8 @@ export function moduleForPath(pathname = '') {
 export function moduleIsEnabled(companyModules = {}, moduleKey, userModules = {}, role) {
   if (!moduleKey) return true
   if (role == null) return companyModules?.[moduleKey] !== false && userModules?.[moduleKey] !== false
+  // Support has the same company-module exception as the server. Subscription
+  // and independent-service checks remain in force separately.
+  if (role === 'domian_admin') return userCanReadModule({ role, modules: userModules }, moduleKey)
   return companyModules?.[moduleKey] !== false && userCanReadModule({ role, modules: userModules }, moduleKey)
 }

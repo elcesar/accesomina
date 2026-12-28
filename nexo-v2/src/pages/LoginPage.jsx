@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { publicAsset } from '../services/public-asset.js'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../services/auth.jsx'
 import { isValidRut } from '../services/rut.js'
@@ -31,17 +32,7 @@ export default function LoginPage() {
   const [emailValidationRequested, setEmailValidationRequested] = useState(false)
   const [mfaRequired, setMfaRequired] = useState(false)
   const [mfaCode, setMfaCode] = useState('')
-  const [backendBuild, setBackendBuild] = useState(null)
   const passwordReset = location.state?.passwordReset === true
-
-  useEffect(() => {
-    let active = true
-    fetch('/api/health', { cache: 'no-store' })
-      .then(response => response.ok ? response.json() : null)
-      .then(build => { if (active && build) setBackendBuild(build) })
-      .catch(() => {})
-    return () => { active = false }
-  }, [])
 
   const handleChange = (e) => {
     setForm(f => ({ ...f, [e.target.name]: e.target.value }))
@@ -99,7 +90,7 @@ export default function LoginPage() {
       <div className="nk-login-brand">
         <img
           className="nk-login-brand-logo"
-          src="/brand/NK-blanco-horizontal.svg"
+          src={publicAsset('/brand/NK-blanco-horizontal.svg')}
           alt="Nexo Klar"
         />
 
@@ -131,7 +122,7 @@ export default function LoginPage() {
       <div className="nk-login-content">
         <div className="nk-login-form-wrap">
           <div className="nk-login-mobile-logo">
-            <img src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+            <img src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
           </div>
 
           {!mfaRequired ? (
@@ -271,10 +262,6 @@ export default function LoginPage() {
             <Link className="nk-link nk-touch-target" to="/">← Volver al inicio</Link>
           </p>
 
-          <div className="nk-login-build-version" title="Versiones desplegadas">
-            <span>Frontend v{__APP_VERSION__} · {__COMMIT_HASH__}</span>
-            <span>Backend {backendBuild ? `v${backendBuild.version} · ${backendBuild.commit}` : 'no disponible'}</span>
-          </div>
         </div>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { localDate } from '../services/calendar-date.js'
@@ -29,6 +30,8 @@ const stayState = stay => {
 const isRestricted = worker => worker?.bloqueado === true || ['bloqueado', 'restringido'].includes(normalize(worker?.disponibilidad)) || ['bloqueado', 'restringido'].includes(normalize(worker?.operationalStatus))
 
 export default function AlojamientosPage() {
+  const operationalCalendar = useOperationalCalendar()
+
   const { session } = useAuth()
   const canManageHotels = hotelEditors.has(session?.user?.role)
   const canAssign = assignmentEditors.has(session?.user?.role)
@@ -87,7 +90,7 @@ export default function AlojamientosPage() {
     if (!stayDraft.mantId) return []
     const ids = new Set(assignments.filter(a => String(a.mantId) === String(stayDraft.mantId)).map(a => String(a.trabId)))
     return workers.filter(worker => ids.has(String(worker.id)) && !isRestricted(worker))
-  }, [assignments, workers, stayDraft.mantId])
+  }, [assignments, workers, stayDraft.mantId, operationalCalendar])
 
   const updateHotel = key => event => setHotelDraft(current => ({ ...current, [key]: event.target.value }))
   const updateStay = key => event => setStayDraft(current => ({ ...current, [key]: event.target.value }))
@@ -229,7 +232,7 @@ export default function AlojamientosPage() {
         <label className="nk-field"><span className="nk-label">Estado</span><select className="nk-select" disabled={!canAssign} value={stayDraft.status} onChange={updateStay('status')}><option value="confirmada">Confirmada</option><option value="activa">Activa</option><option value="finalizada">Finalizada</option></select></label>
         <label className="nk-field nk-lodging-wide"><span className="nk-label">Observación</span><textarea className="nk-textarea" rows="2" disabled={!canAssign} value={stayDraft.observacion} onChange={updateStay('observacion')}/></label>
       </div>
-      <div className="nk-lodging-panel-actions">{selectedWorker && <span>Persona: <Link className="nk-lodging-entity-link" to={`/app/trabajadores/${encodeURIComponent(selectedWorker.id)}`}>{selectedWorker.nombre}</Link></span>}{selectedOrder && <span>OS: <Link className="nk-lodging-entity-link" to={`/app/servicios/${encodeURIComponent(selectedOrder.id)}`}>{selectedOrder.codigo || selectedOrder.nombre}</Link></span>}{selectedClient && <span>Cliente: <Link className="nk-lodging-entity-link" to={`/app/clientes/${encodeURIComponent(selectedClient.id)}`}>{selectedClient.nombre}</Link></span>}<ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-primary" type="submit" disabled={saving}><IconPlus size={16}/>{saving ? 'Guardando…' : 'Asignar estadía'}</ActionButton></div>
+      <div className="nk-lodging-panel-actions">{selectedWorker && <span>Persona: <Link className="nk-lodging-entity-link" to={`/app/trabajadores/${encodeURIComponent(selectedWorker.id)}`}>{selectedWorker.nombre}</Link></span>}{selectedOrder && <span>Orden de servicio: <Link className="nk-lodging-entity-link" to={`/app/servicios/${encodeURIComponent(selectedOrder.id)}`}>{selectedOrder.codigo || selectedOrder.nombre}</Link></span>}{selectedClient && <span>Cliente: <Link className="nk-lodging-entity-link" to={`/app/clientes/${encodeURIComponent(selectedClient.id)}`}>{selectedClient.nombre}</Link></span>}<ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-primary" type="submit" disabled={saving}><IconPlus size={16}/>{saving ? 'Guardando…' : 'Asignar estadía'}</ActionButton></div>
     </form>}
 
     <section className="nk-card nk-lodging-stays">

@@ -1,9 +1,11 @@
 import { NavLink, useLocation } from 'react-router-dom'
+import { publicAsset } from '../../services/public-asset.js'
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../../services/auth.jsx'
 import { useModuleAccess } from '../../services/module-access.jsx'
 import { moduleForPath } from '../../services/module-access.js'
 import { useSubscription } from '../../services/subscription.jsx'
+import { requiresExplicitModuleGrant } from '../../../../shared/role-access.js'
 import {
   IconLayoutDashboard, IconBell, IconBook, IconServer,
   IconUsers, IconClipboardList, IconClock, IconShield, IconSchool,
@@ -57,8 +59,8 @@ const NAV = [
     items: [
       { to: '/app/subcontratos', label: 'Terceros y subcontratos', icon: IconSitemap },
       { to: '/app/convenios', label: 'Convenios y contratos de terceros', icon: IconFileText },
-      { to: '/app/personal-contratista', label: 'Personas de empresas colaboradoras', icon: IconUsers },
-      { to: '/app/habilitaciones-contratistas', label: 'Habilitaciones y cumplimiento', icon: IconCircleCheck },
+      { to: '/app/personas-empresas-colaboradoras', label: 'Personas de empresas colaboradoras', icon: IconUsers },
+      { to: '/app/habilitaciones-empresas-colaboradoras', label: 'Habilitaciones y cumplimiento', icon: IconCircleCheck },
       { to: '/app/evaluacion-desempeno', label: 'Evaluación de desempeño', icon: IconChartBar },
     ],
   },
@@ -134,6 +136,28 @@ const NEXO_ADMIN_NAV = {
     { to: '/app/administracion-clientes', label: 'Administración de clientes', icon: IconBuildingCommunity },
     { to: '/app/administracion-planes', label: 'Planes y suscripciones', icon: IconPackage },
   ],
+}
+
+// Titles use stable navigation labels rather than record names or tenant data.
+export function portalTitleForPath(pathname) {
+  const path = pathname.replace(/\/+$/, '') || '/'
+  const special = {
+    '/app/trabajadores/nuevo': 'Nueva persona',
+    '/app/clientes/nuevo': 'Nuevo cliente',
+    '/app/contratos/nuevo': 'Nuevo contrato',
+    '/app/servicios/nuevo': 'Nueva orden de servicio',
+    '/app/llamados/nuevo': 'Nueva convocatoria',
+  }
+  if (special[path]) return special[path]
+  const items = [...NAV, NEXO_ADMIN_NAV].flatMap(group => group.items)
+  const exact = items.find(item => item.to === path)
+  if (exact) return exact.label
+  const detail = path.match(/^\/app\/(trabajadores|clientes|contratos|servicios)\/[^/]+$/)
+  if (detail) return {
+    trabajadores: 'Ficha de persona', clientes: 'Ficha de cliente',
+    contratos: 'Ficha de contrato', servicios: 'Orden de servicio',
+  }[detail[1]]
+  return null
 }
 
 function NavItem({ to, icon: Icon, label, badge, exact, badgeCount }) {
@@ -234,7 +258,7 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
     <aside id="nk-primary-sidebar" className={`nk-sidebar ${mobileOpen ? 'nk-sidebar-mobile-open' : ''}`} aria-label="Menú principal">
       <div className="nk-sidebar-brand">
         <NavLink className="nk-sidebar-brand-link" to="/app" aria-label="Ir al Panel de control">
-          <img src="/brand/NK-color-horizontal.svg" alt="Nexo Klar" />
+          <img src={publicAsset('/brand/NK-color-horizontal.svg')} alt="Nexo Klar" />
         </NavLink>
         {mobileOpen && <button className="nk-sidebar-mobile-close" type="button" onClick={onClose} aria-label="Cerrar menú"><IconX size={22} /></button>}
       </div>
@@ -243,9 +267,9 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
         {!loading && NAV.map(group => {
           const items = group.items.filter(item => {
             if (item.to === '/app/mi-plan') return true
-            if (summary?.managed && ['/app/libro-obra', '/app/oportunidades'].includes(item.to)) {
-              const service = summary.separateServices?.[item.to === '/app/libro-obra' ? 'libroObra' : 'oportunidades']
-              if (!service?.enabled || (service.endsAt && Date.parse(service.endsAt) <= Date.now())) return false
+            if ((summary?.managed || requiresExplicitModuleGrant(session?.user?.role, moduleForPath(item.to))) && ['/app/libro-obra', '/app/oportunidades'].includes(item.to)) {
+              const service = summary?.separateServices?.[item.to === '/app/libro-obra' ? 'libroObra' : 'oportunidades']
+              if (!service?.enabled || (service.endsAt && (!Number.isFinite(Date.parse(service.endsAt)) || Date.parse(service.endsAt) <= Date.now())) || (requiresExplicitModuleGrant(session?.user?.role, moduleForPath(item.to)) && service.hasContractReference !== true)) return false
             }
             return isEnabled(moduleForPath(item.to))
           })

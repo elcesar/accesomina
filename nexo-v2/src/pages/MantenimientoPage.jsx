@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
@@ -32,6 +33,8 @@ const emptyPlan = () => ({ assetId: '', type: 'Preventivo', frequencyDays: 30, n
 const emptyRecord = () => ({ assetId: '', type: 'Preventivo', date: today(), meter: '', downtime: '', cost: '', projectId: '', note: '' })
 
 export default function MantenimientoPage() {
+  const operationalCalendar = useOperationalCalendar()
+
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -75,7 +78,7 @@ export default function MantenimientoPage() {
     const stateLabel = planState(plan).label
     return (!term || includesSearch(`${itemName(plan.assetId)} ${itemCode(plan.assetId)} ${plan.type || ''} ${plan.owner || ''} ${plan.checklist || ''}`, term)) &&
       (!status || stateLabel === status)
-  }), [plans, query, status, assets])
+  }), [plans, query, status, assets, operationalCalendar])
 
   const filteredRecords = useMemo(() => records.filter(record => {
     const term = query.trim().toLowerCase()
@@ -87,7 +90,7 @@ export default function MantenimientoPage() {
     overdue: plans.filter(plan => planState(plan).label === 'Vencido').length,
     cost: records.reduce((sum, row) => sum + Number(row.cost || 0), 0),
     downtime: records.reduce((sum, row) => sum + Number(row.downtime || 0), 0),
-  }), [plans, records])
+  }), [plans, records, operationalCalendar])
 
   function openPlan() { setPlanForm(emptyPlan()); setEditor('plan') }
   function openRecord() { setRecordForm(emptyRecord()); setEditor('record') }
@@ -213,8 +216,8 @@ export default function MantenimientoPage() {
 
       <section className="nk-card nk-maint-section">
         <div className="nk-maint-section-head"><div><h2>Historial de mantenimiento</h2><p>Mantenciones ejecutadas, costos, uso y tiempo fuera de servicio.</p></div><button className="nk-button nk-button-primary nk-button-sm" onClick={openRecord}>Registrar mantenimiento</button></div>
-        <div className="nk-table-wrapper"><table className="nk-table nk-maint-table nk-maint-records"><caption className="nk-visually-hidden">Mantenimiento — tabla 2</caption><thead><tr><th scope="col">Activo</th><th scope="col">Fecha / tipo</th><th scope="col">Medidor</th><th scope="col">Fuera servicio</th><th scope="col">Costo</th><th scope="col">OS / observación</th></tr></thead><tbody>
-          {loading ? <tr><td colSpan="6">Cargando…</td></tr> : filteredRecords.length ? filteredRecords.map(record => <tr key={record.id}><td><strong>{itemName(record.assetId)}</strong><small>{itemCode(record.assetId) || 'Sin código'}</small></td><td><strong>{record.date || '—'}</strong><small>{record.type || 'Mantenimiento'}</small></td><td>{record.meter ? record.meter.toLocaleString('es-CL') : '—'}</td><td>{Number(record.downtime || 0)} h</td><td>{money(record.cost)}</td><td><strong>{record.projectId ? orderName(record.projectId) : 'Sin OS'}</strong><small>{record.note || 'Sin observación'}</small></td></tr>) : <tr><td colSpan="6" className="nk-maint-empty"><EmptyState title="Todavía no hay mantenimientos ejecutados." /></td></tr>}
+        <div className="nk-table-wrapper"><table className="nk-table nk-maint-table nk-maint-records"><caption className="nk-visually-hidden">Mantenimiento — tabla 2</caption><thead><tr><th scope="col">Activo</th><th scope="col">Fecha / tipo</th><th scope="col">Medidor</th><th scope="col">Fuera servicio</th><th scope="col">Costo</th><th scope="col">Orden de servicio / observación</th></tr></thead><tbody>
+          {loading ? <tr><td colSpan="6">Cargando…</td></tr> : filteredRecords.length ? filteredRecords.map(record => <tr key={record.id}><td><strong>{itemName(record.assetId)}</strong><small>{itemCode(record.assetId) || 'Sin código'}</small></td><td><strong>{record.date || '—'}</strong><small>{record.type || 'Mantenimiento'}</small></td><td>{record.meter ? record.meter.toLocaleString('es-CL') : '—'}</td><td>{Number(record.downtime || 0)} h</td><td>{money(record.cost)}</td><td><strong>{record.projectId ? orderName(record.projectId) : 'Sin orden de servicio'}</strong><small>{record.note || 'Sin observación'}</small></td></tr>) : <tr><td colSpan="6" className="nk-maint-empty"><EmptyState title="Todavía no hay mantenimientos ejecutados." /></td></tr>}
         </tbody></table></div>
       </section>
 

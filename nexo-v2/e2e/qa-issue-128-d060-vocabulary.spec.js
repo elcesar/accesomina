@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
+import './r04-103-128-vocabulary.spec.js'
 
 const source = file => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
 

@@ -80,8 +80,8 @@ function Field({ label, children, wide = false }) {
 
 function ModalNuevoTurno({ trabajadores, mantenciones, canSchedule, saving, recovering, conflictBlocked, error, onSave, onClose, onRefresh }) {
   const [form, setForm] = useState({
-    trabId: trabajadores[0]?.id || '',
-    mantId: mantenciones[0]?.id || '',
+    trabId: '',
+    mantId: '',
     regimen: '7x7',
     turno: 'día',
     fecha: hoy(),
@@ -177,6 +177,7 @@ export default function TurnosPage() {
   const mountedRef = useRef(true)
   const readVersionRef = useRef(0)
   const recoveryRef = useRef(false)
+  const programButtonRef = useRef(null)
   const [state, setState] = useState(null)
   const [moduleVersions, setModuleVersions] = useState({})
   const [loading, setLoading] = useState(true)
@@ -184,6 +185,7 @@ export default function TurnosPage() {
   const [showModal, setShowModal] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [saveMessage, setSaveMessage] = useState('')
   const [loadError, setLoadError] = useState('')
   const [recovering, setRecovering] = useState(false)
   const [conflictBlocked, setConflictBlocked] = useState(false)
@@ -326,10 +328,12 @@ export default function TurnosPage() {
       const result = await api.put('/state/modules', {
         changes: { turnos: { version: Number(moduleVersions.turnos || 0), data: nuevosTurnos } },
         reason: 'Nueva jornada registrada',
-      }, { feedback: true, successMessage: 'Jornada guardada correctamente.' })
+      }, { feedback: false })
       setState(current => ({ ...current, turnos: nuevosTurnos }))
       setModuleVersions(current => ({ ...current, ...result.moduleVersions }))
       setShowModal(false)
+      setSaveMessage('Jornada guardada correctamente.')
+      requestAnimationFrame(() => programButtonRef.current?.focus())
     } catch (error) {
       console.error('No fue posible guardar la jornada', error)
       if (error.code === 'MODULE_VERSION_CONFLICT') {
@@ -353,10 +357,11 @@ export default function TurnosPage() {
           <h1 className="nk-turnos-title">Turnos y asistencia</h1>
           <p className="nk-turnos-subtitle">Planifica cobertura, registra asistencia y controla horas hombre con foco en las personas.</p>
         </div>
-        <ActionButton disabledReason={programDisabledReason} className="nk-button nk-button-primary" type="button" onClick={() => { if (!programDisabledReason) { setSaveError(''); setShowModal(true) } }} disabled={Boolean(programDisabledReason)}>
+        <ActionButton ref={programButtonRef} disabledReason={programDisabledReason} className="nk-button nk-button-primary" type="button" onClick={() => { if (!programDisabledReason) { setSaveError(''); setSaveMessage(''); setShowModal(true) } }} disabled={Boolean(programDisabledReason)}>
           <IconPlus size={16} strokeWidth={2} /> Programar turno
         </ActionButton>
       </header>
+      {saveMessage && <p className="nk-form-message" role="status" aria-live="polite">{saveMessage}</p>}
       {loadError && <div className="nk-form-message" role="alert"><p id="turnos-load-error">{recovering ? RECOVERING_REASON : loadError}</p><button className="nk-button nk-button-secondary" type="button" onClick={() => showModal && conflictBlocked ? refreshConflict() : load()} disabled={recovering} title={recovering ? RECOVERING_REASON : undefined} aria-describedby={recovering ? 'turnos-load-error' : undefined}>Reintentar carga</button></div>}
 
       <div className="nk-tabs" role="tablist" aria-label="Vistas de turnos">

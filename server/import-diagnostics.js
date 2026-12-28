@@ -344,6 +344,11 @@ function referenceIssues(type, rows, state, collector = null) {
   const sink = collector || createImportDiagnostics();
   const references = REFERENCE_COLUMNS[type] || {};
   const lookups = Object.fromEntries(Object.values(references).map(module => [module, referenceLookup(state?.[module])]));
+  const clientNames = new Map();
+  for (const item of state?.minas || []) {
+    const key = referenceKey(item?.nombre ?? '');
+    clientNames.set(key, (clientNames.get(key) || 0) + 1);
+  }
   for (let index = 0; index < rows.length; index += 1) {
     if (sink.isFull) {
       sink.markTruncated();
@@ -360,7 +365,16 @@ function referenceIssues(type, rows, state, collector = null) {
           sink.markTruncated();
           return sink.issues;
         }
-        if (!matchingReference(state?.[module], value, lookups[module])) {
+        const items = state?.[module] || [];
+        const directId = column === 'mineras' && lookups[module].has('id:' + value);
+        const nameCount = column === 'mineras' && !directId ? clientNames.get(referenceKey(value)) || 0 : 0;
+        if (nameCount > 1) {
+          sink.add(importIssue({
+            row: line, column, value, code: 'AMBIGUOUS_REFERENCE',
+            message: 'Hay más de un cliente con este nombre.',
+            suggestion: 'Usa el identificador único del cliente y vuelve a importar.',
+          }));
+        } else if (!matchingReference(items, value, lookups[module])) {
           sink.add(importIssue({
             row: line,
             column,

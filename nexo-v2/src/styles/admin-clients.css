@@ -45,6 +45,7 @@
 .nk-admin-health.amarillo{border-color:var(--nk-state-warn);color:var(--nk-state-warn-ink)}
 .nk-admin-health.rojo{border-color:var(--nk-state-error);color:var(--nk-state-error)}
 .nk-admin-control-form{display:grid;gap:var(--nk-space-5)}
+.nk-admin-control-fields{display:grid;gap:var(--nk-space-5);border:0;padding:0;margin:0;min-width:0}
 .nk-admin-control-form section,.nk-admin-tickets{padding:var(--nk-space-4);border:var(--nk-stroke-thin) solid var(--nk-line);border-radius:var(--nk-radius-md);background:var(--nk-surface)}
 .nk-admin-control-form h3,.nk-admin-tickets h3{margin:var(--nk-space-0) var(--nk-space-0) var(--nk-space-3);color:var(--nk-ink);font:var(--nk-font-title-2)}
 .nk-admin-control-form label{display:grid;gap:var(--nk-space-1)}

@@ -1,4 +1,11 @@
 import { patchWorkerProfile, recordRevision } from '../worker-records.js';
+import fs from 'node:fs/promises';
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { config } from '../config.js';
+import { assertEntityTypeAccess } from '../module-access.js';
+import { assertSubscriptionFileAccess } from '../subscription-entitlements.js';
+import { prepareAccreditation, assertAccreditationSnapshot } from '../accreditation-guard.js';
+const accreditationS3 = new S3Client({region:config.aws.region});
 import { Router } from 'express';
 import { withTenant } from '../db.js';
 import { appendAudit } from '../audit.js';
@@ -6,6 +13,7 @@ import { allowRoles } from '../middleware.js';
 import { assertModuleAccess } from '../module-access.js';
 import { enforceStateScope, removeWorkerDocument, sanitizeJson, summarizeChanges, validateAppendChanges, validateTenantState, validateWorkerDocumentAppend } from '../validation.js';
 import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS } from '../../shared/opportunity-domain.js';
+import { materializeHelmetState, stampHelmetConfiguration } from '../../shared/helmet-policy.js';
 import { assertWorkerDocumentFileReferences, changedWorkerDocuments } from '../worker-document-evidence.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { assertSubscriptionWorkerCapacity } from '../subscriptions.js';
@@ -58,7 +66,7 @@ function normalizeLegacyEppDeliveries(state){
 }
 
 export function normalizeTenantState(state){
-  state=normalizeLegacyEppDeliveries(state);
+  state=materializeHelmetState(normalizeLegacyEppDeliveries(state));
   const items=Array.isArray(state?.inventoryItems)?state.inventoryItems:null;
   if(!items)return state;
   const locations=Array.isArray(state.inventoryLocations)?state.inventoryLocations:[];
@@ -125,8 +133,21 @@ stateRouter.get('/', async (req, res) => {
     rows=rows.filter(row=>['minas','contratos','mantenciones'].includes(row.module_key)||(req.subscriptionServicesOnly.includes('oportunidades')&&opportunityKeys.includes(row.module_key)));
     rows=rows.map(row=>['minas','contratos','mantenciones'].includes(row.module_key)?{...row,data:(Array.isArray(row.data)?row.data:[]).map(({id,nombre,numero,minaId,contratoId})=>({id,nombre,numero,minaId,contratoId}))}:row);
   }
-  const state=normalizeTenantState(rowsToState(rows));
-  res.json({state,moduleVersions:rowsToVersions(rows),updated_at:rows.reduce((v,r)=>!v||r.updated_at>v?r.updated_at:v,null)});
+  const normalizedState=normalizeTenantState(rowsToState(rows));
+  // When no row exists yet, explicitly materialize version zero for helmet
+  // modules only if they are in the requested scope and readable by this role.
+  const readableHelmetKeys=[];
+  if(!req.subscriptionServicesOnly){
+    for(const key of ['helmetColors','helmetPolicies']){
+      if(requested && !requested.includes(key))continue;
+      try { assertModuleAccess(req.auth,key); readableHelmetKeys.push(key); } catch { /* not visible to this role */ }
+    }
+  }
+  const allowedKeys=new Set([...rows.map(row=>row.module_key),...readableHelmetKeys]);
+  const state=requested||req.subscriptionServicesOnly ? Object.fromEntries(Object.entries(normalizedState).filter(([key])=>allowedKeys.has(key))) : normalizedState;
+  const moduleVersions=rowsToVersions(rows);
+  for(const key of readableHelmetKeys)if(!Object.hasOwn(moduleVersions,key))moduleVersions[key]=0;
+  res.json({state,moduleVersions,updated_at:rows.reduce((v,r)=>!v||r.updated_at>v?r.updated_at:v,null)});
 });
 
 // Incremental pilot: worker profile reads/writes do not transfer the worker collection.
@@ -150,12 +171,22 @@ stateRouter.patch('/records/trabajadores/:workerId',editors,async(req,res)=>{
  const result=await withTenant(req.auth.tenantId,async client=>{
   const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth);
   await ensureModules(client,req.auth.tenantId,req.auth.userId);
-  const workers=(await client.query("SELECT data FROM tenant_module_state WHERE tenant_id=$1 AND module_key='trabajadores' FOR UPDATE",[req.auth.tenantId])).rows[0]?.data||[];
-  const result=patchWorkerProfile(workers,String(req.params.workerId),req.body?.patch,req.body?.revision);
+  const currentRows=(await client.query('SELECT module_key,data FROM tenant_module_state WHERE tenant_id=$1 FOR UPDATE',[req.auth.tenantId])).rows;
+  const currentState=rowsToState(currentRows);
+  const workers=Array.isArray(currentState.trabajadores)?currentState.trabajadores:[];
+  let clients;
+  if(Object.hasOwn(req.body?.patch||{},'mineras')){
+    assertModuleAccess(req.auth,'minas');
+    clients=Array.isArray(currentState.minas)?currentState.minas:[];
+  }
+  const result=patchWorkerProfile(workers,String(req.params.workerId),req.body?.patch,req.body?.revision,{...currentState,clients});
   enforceStateScope(req.auth.role,{trabajadores:workers},{trabajadores:result.records});
   if(subscriptionTenant)await assertSubscriptionWorkerCapacity(client,req.auth.tenantId,workers,result.records);
   await client.query("UPDATE tenant_module_state SET data=$2::jsonb,version=version+1,updated_by=$3,updated_at=now() WHERE tenant_id=$1 AND module_key='trabajadores'",[req.auth.tenantId,JSON.stringify(result.records),req.auth.userId]);
-  await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'worker',entityId:req.params.workerId,action:'worker.profile_updated',oldValue:{revision:req.body.revision},newValue:{revision:result.revision,fields:Object.keys(req.body.patch),reason:String(req.body.reason||'Perfil actualizado').slice(0,240)}});
+  // Worker IDs may be legacy strings; audit_log.entity_id only accepts UUIDs.
+  const workerId=String(req.params.workerId);
+  const auditEntityId=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workerId)?workerId:null;
+  await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'worker',entityId:auditEntityId,action:'worker.profile_updated',oldValue:{revision:req.body.revision},newValue:{workerId,revision:result.revision,fields:Object.keys(req.body.patch),reason:String(req.body.reason||'Perfil actualizado').slice(0,240)}});
   return {record:result.record,revision:result.revision};
  });res.json(result);
  }catch(error){if(error.status<500)return res.status(error.status).json({error:error.code||'INVALID_RECORD_PATCH',field:error.field,minimumAge:error.minimumAge});throw error}
@@ -268,6 +299,16 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   const requestedKeys=Object.keys(changes);
   if(!requestedKeys.length||requestedKeys.some(k=>!MODULE_KEY.test(k))||requestedKeys.length>30)return res.status(400).json({error:'INVALID_MODULE_KEY'});
   try { requestedKeys.forEach(key=>assertModuleAccess(req.auth,key)); } catch (error) { return next(error); }
+  // Older editors read a fresh version immediately before sending stale data.
+  // They cannot safely edit helmet configuration after this protocol changes.
+  if(requestedKeys.some(key=>key==='helmetColors'||key==='helmetPolicies') && req.body?.helmetSnapshotVersion!==1){
+    return res.status(409).json({error:'HELMET_CONFIG_REFRESH_REQUIRED'});
+  }
+
+  // Helmet snapshots must carry an actual integer version, including zero.
+  if(requestedKeys.some(key=>['helmetColors','helmetPolicies'].includes(key) && (!Number.isSafeInteger(changes[key]?.version) || changes[key].version<0))){
+    return res.status(400).json({error:'INVALID_MODULE_VERSION'});
+  }
 
   // A portal/API write to prospects is a migration boundary: materialize all
   // compatible rows in the canonical store and clear aliases in the same transaction.
@@ -277,13 +318,15 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   if(writesOpportunities&&opportunityVersions&&(!OPPORTUNITY_COLLECTIONS.every(key=>Number.isFinite(Number(opportunityVersions[key]))))){
     return res.status(400).json({error:'OPPORTUNITY_VERSION_SET_REQUIRED'});
   }
+  const accreditation = await prepareAccreditation({auth:req.auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, uploadDir:config.uploadDir, statLocal:fs.stat, headS3:async(key,options)=>{if(!config.aws.bucket)throw new Error('STORAGE_NOT_CONFIGURED');return accreditationS3.send(new HeadObjectCommand({Bucket:config.aws.bucket,Key:key}),options);}});
   const result=await withTenant(req.auth.tenantId,async client=>{
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:requestedKeys});
     await ensureModules(client,req.auth.tenantId,req.auth.userId);
+    const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricted'])]:keys;
     await client.query(`INSERT INTO tenant_module_state(tenant_id,module_key,data,version,updated_by)
       SELECT $1,key,'null'::jsonb,0,$3 FROM unnest($2::text[]) key
-      ON CONFLICT(tenant_id,module_key) DO NOTHING`,[req.auth.tenantId,keys,req.auth.userId]);
-    await client.query('SELECT module_key FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[]) FOR UPDATE',[req.auth.tenantId,keys]);
+      ON CONFLICT(tenant_id,module_key) DO NOTHING`,[req.auth.tenantId,lockKeys,req.auth.userId]);
+    await client.query('SELECT module_key FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[]) ORDER BY module_key FOR UPDATE',[req.auth.tenantId,lockKeys]);
     const all=(await client.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1',[req.auth.tenantId])).rows;
     const current=rowsToState(all),versions=rowsToVersions(all),proposed={...current};
     if(writesOpportunities&&opportunityVersions&&OPPORTUNITY_COLLECTIONS.some(key=>Number(opportunityVersions[key])!==Number(versions[key]||0)))return null;
@@ -292,7 +335,11 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
       if(!change||Number(change.version)!==Number(versions[key]||0))return null;
       proposed[key]=change.data;
     }
-    const normalized=normalizeTenantState(writesOpportunities?canonicalizeOpportunityState(proposed):proposed);
+    const normalized=stampHelmetConfiguration(
+      normalizeTenantState(writesOpportunities?canonicalizeOpportunityState(proposed):proposed),
+      normalizeTenantState(current),
+      { actorId:req.auth.userId }
+    );
     let clean;
     try {
       clean = validateTenantState(normalized, { previousState: current });
@@ -302,6 +349,7 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
       if (!validateAppendChanges(current, normalized, requestedKeys)) throw error;
       clean = sanitizeJson(normalized);
     }
+    await assertAccreditationSnapshot(client,req.auth.tenantId,accreditation,current,clean,versions);
     if(requestedKeys.includes('trabajadores'))await assertWorkerDocumentFileReferences(client,req.auth,changedWorkerDocuments(current.trabajadores,clean.trabajadores,sanitizeJson));
     enforceStateScope(
       req.auth.role,
