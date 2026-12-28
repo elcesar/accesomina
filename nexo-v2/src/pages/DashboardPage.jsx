@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
@@ -41,6 +42,7 @@ function activeRestriction(item) {
 }
 
 export default function DashboardPage() {
+  const operationalCalendar = useOperationalCalendar()
   const { session } = useAuth()
   const navigate = useNavigate()
   const [response, setResponse] = useState(null)
@@ -127,7 +129,7 @@ export default function DashboardPage() {
       orders: orders.length,
       eppDue,
     }
-  }, [state,evidence.files])
+  }, [state,evidence.files,operationalCalendar])
 
   const verificationAlert = derived.alerts.find(item => item.advisory && /Verificación pendiente|No se pudo verificar|No verificable con tus permisos/.test(item.msg || ''))
   const priorities = [

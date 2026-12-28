@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { formatChileDate } from '../services/chile-format.js'
@@ -22,6 +23,8 @@ function workerHasIssue(worker){if(!worker)return false;if(worker.bloqueado||wor
 function urgencyFor(item){const value=norm(item.urgencia||item.estado);if(value.includes('venc')||value.includes('crit')||value.includes('bloq'))return'critical';if(value.includes('proxim')||value.includes('pend')||value.includes('alert'))return'warning';return'info'}
 
 export default function CentroOperativoPage(){
+  const operationalCalendar = useOperationalCalendar()
+
  const navigate=useNavigate();const[response,setResponse]=useState(null);const[loading,setLoading]=useState(true);const[error,setError]=useState('');const[ok,setOk]=useState('');const[tab,setTab]=useState('libro');const[saving,setSaving]=useState(false);const[logForm,setLogForm]=useState({mantId:'',fecha:today(),hh:'',personas:'',avance:'',riesgos:''});const[capaForm,setCapaForm]=useState({source:'',title:'',owner:'',due:'',rootCause:'',action:''})
  async function load(){setLoading(true);setError('');try{setResponse(await api.get('/state'))}catch(cause){setError(cause.message||'No fue posible cargar el Centro Operativo.')}finally{setLoading(false)}}
  useEffect(()=>{load()},[])
@@ -43,7 +46,7 @@ export default function CentroOperativoPage(){
   if(!eppOk)gaps.push('Falta EPP')
   const blocked=relatedWorkers.some(workerHasIssue)||['cancelada','bloqueado','bloqueada'].includes(norm(project.estado));const status=blocked?'No habilitada':gaps.length?'Pendiente':'Lista para ejecutar'
   return{project,relatedWorkers,relatedAlerts,gaps,blocked,status,required}
- }),[projects,assignments,workers,alerts,stays,vehicles,eppDeliveries])
+ }),[projects,assignments,workers,alerts,stays,vehicles,eppDeliveries, operationalCalendar])
  const readyCount=serviceRows.filter(item=>item.status==='Lista para ejecutar').length,pendingCount=serviceRows.filter(item=>item.status==='Pendiente').length,restrictedCount=serviceRows.filter(item=>item.status==='No habilitada').length,openCapa=capaActions.filter(item=>!['cerrada','cerrado','resuelta','resuelto'].includes(norm(item.status||item.estado))).length
  function gapRoute(item){const routes={'Falta dotación':`/app/reclutamiento?proyecto=${item.project.id}`,'Alertas pendientes':'/app/alertas','Falta alojamiento':'/app/hoteleria','Falta vehículo':'/app/vehiculos','Falta EPP':'/app/epp'};navigate(routes[item.gaps[0]]||`/app/servicios/${item.project.id}`)}
 
