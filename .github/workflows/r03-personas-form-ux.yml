@@ -6,9 +6,11 @@ on:
       - 'nexo-v2/src/components/ui/EmailInput.jsx'
       - 'nexo-v2/src/pages/NuevoTrabajadorPage.jsx'
       - 'nexo-v2/src/pages/ProspectosPage.jsx'
+      - 'nexo-v2/src/styles/prospectos.css'
       - 'nexo-v2/src/services/useConfirmation.js'
       - 'nexo-v2/e2e/qa-worker-form.spec.js'
       - 'nexo-v2/e2e/opportunity-draft.spec.js'
+      - 'nexo-v2/e2e/opportunity-board-layout.spec.js'
       - '.github/workflows/r03-personas-form-ux.yml'
   workflow_dispatch:
 
@@ -39,6 +41,7 @@ jobs:
           pnpm exec playwright test
           e2e/qa-worker-form.spec.js
           e2e/opportunity-draft.spec.js
+          e2e/opportunity-board-layout.spec.js
           e2e/email-input.spec.js
           e2e/prospect-rut.spec.js
           --workers=1
