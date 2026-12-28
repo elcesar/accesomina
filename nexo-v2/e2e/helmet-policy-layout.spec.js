@@ -11,7 +11,7 @@ for (const width of [375, 768, 1024, 1440]) {
       if (path === '/api/auth/me') return json({ user: { id: 'qa', role: 'client_admin', nombre: 'QA' }, tenant: { id: 'qa', name: 'Empresa QA' }, csrfToken: 'qa' })
       if (path === '/api/settings') return json({ settings: { branding: { theme: 'light' } } })
       if (path === '/api/subscription') return json({ legacy: true, canOperate: true })
-      if (path === '/api/state') return json({ state: { trabajadores: [], minas: [{id:'c1',nombre:'Cliente QA'}], mantenciones: [{id:'o1',nombre:'Orden QA'}], helmetColors: [{code:'BLANCO',label:'Blanco',active:true}], helmetPolicies: [{id:'p1',scope:'tenant',active:true,requireColor:true,requireSize:true,allowedColorCodes:[]}] }, moduleVersions: {} })
+      if (path === '/api/state') return json({ state: { trabajadores: [], minas: [{id:'c1',nombre:'Cliente QA'}], mantenciones: [{id:'o1',nombre:'Orden QA'}], helmetColors: [{code:'BLANCO',label:'Blanco',active:true}], helmetPolicies: [{id:'p1',scope:'tenant',active:true,requireColor:true,requireSize:true,allowedColorCodes:[]}] }, moduleVersions: { helmetColors: 0, helmetPolicies: 0 } })
       return json({})
     })
     await page.goto('/app/epp')
@@ -76,7 +76,7 @@ test('error al guardar conserva cambios y no cierra el diálogo', async ({ page 
     if (path === '/api/auth/me') return json({ user: { id: 'qa', role: 'client_admin' }, tenant: { id: 'qa', name: 'Empresa QA' }, csrfToken: 'qa' })
     if (path === '/api/settings') return json({ settings: {} })
     if (path === '/api/subscription') return json({ legacy: true, canOperate: true })
-    if (path === '/api/state') return json({ state: { trabajadores: [], minas: [], mantenciones: [] }, moduleVersions: {} })
+    if (path === '/api/state') return json({ state: { trabajadores: [], minas: [], mantenciones: [], helmetColors: [], helmetPolicies: [] }, moduleVersions: { helmetColors: 0, helmetPolicies: 0 } })
     return json({})
   })
   await page.goto('/app/epp')
@@ -97,7 +97,7 @@ test('no descarta un color escrito sin agregar', async ({ page }) => {
     const req=route.request(), path=new URL(req.url()).pathname, json=(body,status=200)=>route.fulfill({status,json:body})
     if(!['GET','HEAD'].includes(req.method())) { writes.push(path); return json({},403) }
     if(path==='/api/auth/me') return json({user:{id:'qa',role:'client_admin'},tenant:{id:'qa',name:'Empresa QA'}})
-    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[]},moduleVersions:{}})
+    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[],helmetColors:[],helmetPolicies:[]},moduleVersions:{helmetColors:0,helmetPolicies:0}})
     if(path==='/api/subscription') return json({legacy:true,canOperate:true})
     return json({})
   })
@@ -118,7 +118,7 @@ test('durante el guardado se conservan bloqueados los controles y el cierre', as
     const req=route.request(), path=new URL(req.url()).pathname, json=(body,status=200)=>route.fulfill({status,json:body})
     if(req.method()==='PUT') { await new Promise(resolve=>{finish=resolve}); return json({error:'TEST_FAILURE'},500) }
     if(path==='/api/auth/me') return json({user:{id:'qa',role:'client_admin'},tenant:{id:'qa',name:'Empresa QA'}})
-    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[]},moduleVersions:{}})
+    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[],helmetColors:[],helmetPolicies:[]},moduleVersions:{helmetColors:0,helmetPolicies:0}})
     if(path==='/api/subscription') return json({legacy:true,canOperate:true})
     return json({})
   })
@@ -163,7 +163,7 @@ test('guardar entrega cambios simulados y cierra correctamente', async ({ page }
     const req=route.request(),path=new URL(req.url()).pathname,json=(body,status=200)=>route.fulfill({status,json:body})
     if(req.method()==='PUT') { writes.push(req.postDataJSON()); return json({}) }
     if(path==='/api/auth/me') return json({user:{id:'qa',role:'client_admin'},tenant:{id:'qa',name:'Empresa QA'}})
-    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[]},moduleVersions:{helmetColors:2,helmetPolicies:3}})
+    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[],helmetColors:[],helmetPolicies:[]},moduleVersions:{helmetColors:2,helmetPolicies:3}})
     if(path==='/api/subscription') return json({legacy:true,canOperate:true})
     return json({})
   })
@@ -188,7 +188,7 @@ test('consulta puede leer la política sin editarla', async ({ page }) => {
     const req=route.request(),path=new URL(req.url()).pathname,json=(body,status=200)=>route.fulfill({status,json:body})
     if(!['GET','HEAD'].includes(req.method())) { writes.push(path); return json({},403) }
     if(path==='/api/auth/me') return json({user:{id:'qa',role:'consulta'},tenant:{id:'qa',name:'Empresa QA'}})
-    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[]},moduleVersions:{}})
+    if(path==='/api/state') return json({state:{trabajadores:[],minas:[],mantenciones:[],helmetColors:[],helmetPolicies:[]},moduleVersions:{helmetColors:0,helmetPolicies:0}})
     if(path==='/api/subscription') return json({legacy:true,canOperate:true})
     return json({})
   })
