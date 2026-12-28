@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { localDate } from '../services/calendar-date.js'
@@ -29,6 +30,8 @@ const stayState = stay => {
 const isRestricted = worker => worker?.bloqueado === true || ['bloqueado', 'restringido'].includes(normalize(worker?.disponibilidad)) || ['bloqueado', 'restringido'].includes(normalize(worker?.operationalStatus))
 
 export default function AlojamientosPage() {
+  const operationalCalendar = useOperationalCalendar()
+
   const { session } = useAuth()
   const canManageHotels = hotelEditors.has(session?.user?.role)
   const canAssign = assignmentEditors.has(session?.user?.role)
@@ -87,7 +90,7 @@ export default function AlojamientosPage() {
     if (!stayDraft.mantId) return []
     const ids = new Set(assignments.filter(a => String(a.mantId) === String(stayDraft.mantId)).map(a => String(a.trabId)))
     return workers.filter(worker => ids.has(String(worker.id)) && !isRestricted(worker))
-  }, [assignments, workers, stayDraft.mantId])
+  }, [assignments, workers, stayDraft.mantId, operationalCalendar])
 
   const updateHotel = key => event => setHotelDraft(current => ({ ...current, [key]: event.target.value }))
   const updateStay = key => event => setStayDraft(current => ({ ...current, [key]: event.target.value }))

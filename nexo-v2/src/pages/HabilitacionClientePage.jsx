@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { COMPLIANCE_FILTERS, complianceStatus } from '../services/semantic-status.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
@@ -21,6 +22,8 @@ function rows(v){return Array.isArray(v)?v:[]}
 function accId(tipo,id,minaId){return `acc_${tipo}_${id}_${minaId}`}
 
 export default function HabilitacionClientePage(){
+  const operationalCalendar = useOperationalCalendar()
+
   const [response,setResponse]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState('')
   const [clientFilter,setClientFilter]=useState(''),[typeFilter,setTypeFilter]=useState(''),[statusFilter,setStatusFilter]=useState(''),[flowFilter,setFlowFilter]=useState('')
   const fileRef=useRef(null), uploadRef=useRef(null)
@@ -36,7 +39,7 @@ export default function HabilitacionClientePage(){
     vehicles.forEach(v=>{const mids=rows(v.minaIds);mids.forEach(mid=>out.push({tipo:'vehiculo',id:String(v.id),minaId:String(mid),nombre:v.nombre||v.patente||v.serie||'Vehículo/equipo',detalle:v.patente||v.serie||v.tipo||''}))})
     orders.forEach(o=>{if(o.minaId)out.push({tipo:'proyecto',id:String(o.id),minaId:String(o.minaId),nombre:o.codigo||o.nombre||o.name||'Orden de servicio',detalle:o.descripcion||o.estado||''})})
     return out.map(x=>({ ...x, rec:records.find(r=>r.id===accId(x.tipo,x.id,x.minaId)|| (r.tipo===x.tipo&&String(r.refId||r.objetoId||r.entidadId)===x.id&&String(r.minaId)===x.minaId)) || {id:accId(x.tipo,x.id,x.minaId),tipo:x.tipo,refId:x.id,minaId:x.minaId,estado:'pendiente',responsable:'',plazo:'',observacion:'',evidenceName:'',evidenceUrl:''}}))
-  },[clients,workers,vehicles,orders,assignments,records,state])
+  },[clients,workers,vehicles,orders,assignments,records,state, operationalCalendar])
   const filtered=derived.filter(r=>(!clientFilter||r.minaId===clientFilter)&&(!typeFilter||r.tipo===typeFilter)&&(!statusFilter||accreditationCompliance(r.rec).key===statusFilter)&&(!flowFilter||r.rec.estado===flowFilter))
   const approved=filtered.filter(r=>accreditationCompliance(r.rec).key==='ok').length, pct=filtered.length?Math.round(approved/filtered.length*100):0
 
