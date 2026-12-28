@@ -195,10 +195,30 @@ async function parseError(res) {
   })
 }
 
-// Only the auth bootstrap may discover the identity represented by the
-// current cookie. Other API results are scoped to the session at dispatch.
-function requestScope(path) {
-  return ['/auth/me', '/auth/login'].includes(path.split('?')[0]) ? null : sessionScope.capture()
+// /auth/me authenticates the current cookie to bootstrap the session. The
+// remaining exact method/path pairs are public on the server, including
+// one-time invitation/reset tokens that identify their own account. None
+// should be invalidated by another cookie's bootstrap or receive its CSRF.
+// Keep protected auth operations (logout, MFA, change-password) scoped.
+const SESSION_INDEPENDENT_REQUESTS = new Set([
+  'GET /auth/me',
+  'GET /auth/config',
+  'POST /auth/login',
+  'POST /auth/register',
+  'POST /auth/forgot-password',
+  'POST /auth/reset-password/verify',
+  'POST /auth/reset-password',
+  'POST /auth/invitations/verify',
+  'POST /auth/invitations/accept',
+  'POST /contact',
+  'GET /plans',
+  'POST /plans/recommend',
+  'POST /commercial-requests',
+])
+
+function requestScope(path, method) {
+  const key = method + ' ' + path.split('?')[0]
+  return SESSION_INDEPENDENT_REQUESTS.has(key) ? null : sessionScope.capture()
 }
 
 function ensureCurrent(scope) {
@@ -227,9 +247,9 @@ async function handleResponse(res, scope) {
 async function request(path, options = {}) {
   const { feedback, successMessage, ...fetchOptions } = options
   const headers = { 'Content-Type': 'application/json', ...fetchOptions.headers }
-  const scope = requestScope(path)
-  if (csrfToken && scope) headers['x-csrf-token'] = csrfToken
   const method=options.method||'GET'
+  const scope = requestScope(path, method)
+  if (csrfToken && scope) headers['x-csrf-token'] = csrfToken
   const notify = isMutation(path, method, options.feedback)
   if(notify)publishEvent('nexo:mutation-started')
   let res
@@ -253,9 +273,9 @@ async function upload(path, file, fields = {}, options = {}) {
     if (value !== undefined && value !== null) body.append(key, String(value))
   })
 
-  const scope = requestScope(path)
+  const scope = requestScope(path, 'POST')
   const headers = {}
-  if (csrfToken) headers['x-csrf-token'] = csrfToken
+  if (csrfToken && scope) headers['x-csrf-token'] = csrfToken
 
   const notify = isMutation(path, 'POST', options.feedback)
   if (notify) publishEvent('nexo:mutation-started')

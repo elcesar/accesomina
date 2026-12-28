@@ -104,3 +104,109 @@ test('server read pin rejects cookie changes without changing the write CSRF con
   assert.equal(hasReadSessionMismatch('GET', undefined, 'csrf-B'), false)
   assert.equal(hasReadSessionMismatch('PUT', 'csrf-A', 'csrf-B'), false)
 })
+
+test('invitation verification started before auth bootstrap survives discovering another session', async () => {
+  const originalFetch = globalThis.fetch
+  const delayed = deferred()
+  const calls = []
+  try {
+    sessionScope.invalidate()
+    setCsrf(null)
+    globalThis.fetch = async (path, options) => {
+      calls.push({ path, headers: options.headers })
+      return delayed.promise
+    }
+    const verifying = api.post('/auth/invitations/verify', { tenant: 'invited-tenant', token: 'qa-invitation' })
+    sessionScope.accept(session('existing-tenant', 'csrf-existing'))
+    setCsrf('csrf-existing')
+    delayed.resolve(json({ companyName: 'Empresa QA invitada' }))
+    assert.deepEqual(await verifying, { companyName: 'Empresa QA invitada' })
+    assert.equal(calls[0].headers['x-csrf-token'], undefined)
+    assert.equal(sessionScope.capture().tenantId, 'existing-tenant')
+  } finally {
+    globalThis.fetch = originalFetch
+    setCsrf(null)
+    sessionScope.invalidate()
+  }
+})
+
+test('one-time invitation acceptance keeps its confirmed result even if the cookie session changes', async () => {
+  const originalFetch = globalThis.fetch
+  const delayed = deferred()
+  const calls = []
+  try {
+    sessionScope.accept(session('A', 'csrf-a'))
+    setCsrf('csrf-a')
+    globalThis.fetch = async (path, options) => {
+      calls.push({ path, headers: options.headers })
+      return delayed.promise
+    }
+    const accepting = api.post('/auth/invitations/accept', { tenant: 'invited-tenant', token: 'qa-invitation' })
+    sessionScope.accept(session('B', 'csrf-b'))
+    setCsrf('csrf-b')
+    delayed.resolve(new Response(null, { status: 204 }))
+    assert.equal(await accepting, null)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].headers['x-csrf-token'], undefined)
+    assert.equal(sessionScope.capture().tenantId, 'B')
+  } finally {
+    globalThis.fetch = originalFetch
+    setCsrf(null)
+    sessionScope.invalidate()
+  }
+})
+
+test('expired invitation reports its original error, not a stale unrelated cookie session', async () => {
+  const originalFetch = globalThis.fetch
+  const delayed = deferred()
+  try {
+    sessionScope.accept(session('A', 'csrf-a'))
+    setCsrf('csrf-a')
+    globalThis.fetch = async () => delayed.promise
+    const verifying = api.post('/auth/invitations/verify', { tenant: 'invited-tenant', token: 'expired-qa' })
+    sessionScope.invalidate()
+    setCsrf(null)
+    delayed.resolve(new Response(JSON.stringify({ error: 'INVITATION_INVALID_OR_EXPIRED' }), {
+      status: 400, headers: { 'content-type': 'application/json' },
+    }))
+    await assert.rejects(verifying, { code: 'INVITATION_INVALID_OR_EXPIRED', status: 400 })
+  } finally {
+    globalThis.fetch = originalFetch
+    setCsrf(null)
+    sessionScope.invalidate()
+  }
+})
+
+test('public reset, registration and contact routes are unpinned; private auth actions remain pinned', async () => {
+  const originalFetch = globalThis.fetch
+  const calls = []
+  try {
+    sessionScope.accept(session('A', 'csrf-a'))
+    setCsrf('csrf-a')
+    globalThis.fetch = async (path, options) => {
+      calls.push({ path, method: options.method, csrf: options.headers['x-csrf-token'] })
+      return json({})
+    }
+    await api.get('/auth/config')
+    await api.post('/auth/register', {})
+    await api.post('/auth/forgot-password', {})
+    await api.post('/auth/reset-password/verify', {})
+    await api.post('/auth/reset-password', {})
+    await api.post('/contact', {})
+    await api.get('/plans')
+    await api.post('/plans/recommend', {})
+    await api.post('/commercial-requests', {})
+    await api.post('/auth/logout')
+    await api.post('/auth/change-password', {})
+    await api.post('/auth/mfa/enable', {})
+    await api.get('/users')
+    // An unknown endpoint/verb under a public prefix is not itself public.
+    await api.get('/auth/invitations/verify')
+    assert.ok(calls.slice(0, 9).every(call => call.csrf === undefined))
+    assert.ok(calls.slice(9).every(call => call.csrf === 'csrf-a'))
+  } finally {
+    globalThis.fetch = originalFetch
+    setCsrf(null)
+    sessionScope.invalidate()
+  }
+})
