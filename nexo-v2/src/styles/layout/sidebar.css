@@ -49,6 +49,7 @@
 
 .nk-sidebar-nav {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: var(--nk-space-3) var(--nk-space-2);
   display: grid;
@@ -57,6 +58,7 @@
 }
 
 .nk-side-group {
+  min-width: 0;
   display: grid;
   gap: var(--nk-space-1);
   border: var(--nk-stroke-thin) solid var(--nk-line);
@@ -80,6 +82,7 @@
 
 .nk-side-group-title {
   width: 100%;
+  min-width: 0;
   min-height: var(--nk-row-comfortable);
   display: flex;
   align-items: center;
@@ -96,6 +99,11 @@
   transition:
     background-color var(--nk-motion-normal) var(--nk-motion-curve),
     color var(--nk-motion-normal) var(--nk-motion-curve);
+}
+
+.nk-side-group-title > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .nk-side-group-title:hover {
@@ -125,6 +133,7 @@
 }
 
 .nk-side-group-items {
+  min-width: 0;
   display: grid;
   gap: var(--nk-space-1);
   padding: var(--nk-space-1);
@@ -135,6 +144,7 @@
 
 .nk-side-link,
 .nk-sidebar-action {
+  min-width: 0;
   min-height: var(--nk-control-min);
   display: flex;
   align-items: center;
@@ -170,12 +180,12 @@
 .nk-side-link-label {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .nk-side-badge {
+  flex-shrink: 0;
   min-width: var(--nk-space-5);
   height: var(--nk-space-5);
   display: inline-flex;
