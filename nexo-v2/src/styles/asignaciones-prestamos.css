@@ -11,6 +11,7 @@
 .nk-assign-table-card{overflow:hidden}.nk-assign-table-card .nk-table-wrapper{width:100%;overflow-x:auto}
 .nk-assign-table{width:100%;table-layout:fixed}.nk-assign-table th:nth-child(1){width:23%}.nk-assign-table th:nth-child(2){width:18%}.nk-assign-table th:nth-child(3){width:18%}.nk-assign-table th:nth-child(4){width:9%}.nk-assign-table th:nth-child(5){width:12%}.nk-assign-table th:nth-child(6){width:12%}.nk-assign-table th:nth-child(7){width:8%}
 .nk-assign-table th,.nk-assign-table td{padding:8px 9px;vertical-align:middle;min-width:0}.nk-assign-table tbody tr:hover td{background:var(--surf-2)}
+.nk-assign-table-card .nk-assign-table th{white-space:normal;overflow-wrap:break-word}
 .nk-assign-primary{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nk-assign-secondary{display:block;margin-top:3px;color:var(--mut);font-size:var(--nk-text-base);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nk-assign-due{display:flex;flex-direction:column;gap:4px}.nk-assign-empty{text-align:center;color:var(--mut);padding:var(--space-6)!important}
 .nk-assign-editor{padding:var(--space-4)}.nk-assign-editor-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin-bottom:var(--space-3)}.nk-assign-editor-head h2{margin:0;font-size:1.1rem}

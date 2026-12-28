@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
     const path = new URL(route.request().url()).pathname
     const data = path === '/api/auth/me'
       ? { user: { id: 'qa', name: 'QA Accesibilidad', role: 'domian_admin' }, tenant: { id: 'qa-company', name: 'Empresa QA' } }
-      : path === '/api/settings' ? { settings: {} }
+      : path === '/api/settings' ? { tenantId: 'qa-company', settings: {} }
       : path === '/api/state' ? { state: {}, moduleVersions: {} }
       : ['/api/users','/api/audit','/api/work-books/entries'].includes(path) ? []
       : path === '/api/tenants' ? { tenants: [] }

@@ -170,3 +170,4 @@ export async function runSubscriptionNotificationTick({ queryTenants = query, pr
   for (const tenant of tenants.rows) await processTenant(tenant.id);
   return tenants.rows.length;
 }
+

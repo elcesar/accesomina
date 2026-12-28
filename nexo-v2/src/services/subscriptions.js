@@ -2,6 +2,9 @@ export const subscriptionStates = { ACTIVE: 'Activa', GRACE_PERIOD: 'Período de
 export const requestStates = { NEW: 'Nueva', REQUESTED: 'Solicitada', UNDER_REVIEW: 'En revisión', APPROVED: 'Aprobada', SCHEDULED: 'Programada', EXECUTED: 'Ejecutada', REJECTED: 'Rechazada', CANCELLED: 'Cancelada', EXPIRED: 'Vencida', EXECUTION_FAILED: 'Requiere reintento' }
 export const requestTypes = { INITIAL: 'Contratación inicial', UPGRADE: 'Mejora de plan', DOWNGRADE: 'Reducción de plan', RENEWAL: 'Renovación', PACKAGES: 'Capacidad adicional' }
 export const requestPlanCode = request => request.planCode || request.proposal?.plan?.code || request.requestedPlanCode || ''
+// Paid continuity uses the historical FREE code; the commercial phase
+// (rather than the code alone) determines whether documents are required.
+export const requestNeedsPaidDocuments = request => requestPlanCode(request) !== 'FREE' || request?.proposal?.commercialPhase === 'PAID' || request?.commercialPhase === 'PAID'
 export const requestPlanName = request => request.planName || request.proposal?.plan?.name || requestPlanCode(request)
 export const money = (value, currency = 'CLP') => new Intl.NumberFormat('es-CL', { style: 'currency', currency, maximumFractionDigits: currency === 'CLP' ? 0 : 2 }).format(Number(value || 0))
 export const count = value => new Intl.NumberFormat('es-CL').format(Number(value || 0))
@@ -59,6 +62,14 @@ export const postTrialTerms = plan => {
   const price = plan.priceVisibility === 'QUOTE' ? null : formatUfCents(plan.postTrialPriceUfCents)
   return price ? `Después del período gratuito: ${price} netas al mes + IVA, sujeto a solicitud y aprobación. Sin cobro automático.` : 'Después del período gratuito, la continuidad requiere solicitud y aprobación. El precio se confirma en la cotización; no hay cobro automático.'
 }
+// Keep accepted snapshot conditions separate from a later catalogue offer.
+export const currentTrialOfferTerms = (contract, activePlan) => {
+  if (!isTrialContract(contract) || !hasPaidContinuity(activePlan)) return null
+  const historical = contract.snapshot?.plan
+  const terms = postTrialTerms(activePlan)
+  if (!terms || (historical?.versionId === activePlan.versionId && historical?.versionId && postTrialTerms(historical) === terms)) return null
+  return `Oferta vigente de ${activePlan.name || 'continuidad'} (no modifica tu contrato actual): ${terms}`
+}
 export const contractUfPrice = contract => {
   const snapshot = contract?.snapshot || {}
   if ((contract?.commercialCurrency || snapshot.commercialCurrency || snapshot.pricingBasis) !== 'UF') return null
@@ -81,6 +92,7 @@ export const requestKey = () => globalThis.crypto?.randomUUID?.() || `request-${
 export const isCompanyAdministrator = session => ['client_admin', 'domian_admin'].includes(session?.user?.role)
 export function errorMessage(error) {
   const messages = {
+    SUBSCRIPTION_TRIAL_CONTINUITY_DATE: 'La continuidad pagada debe comenzar después de la gratuidad y nunca antes de la aprobación ni de la programación. Revisa la fecha efectiva.',
     SUBSCRIPTION_DOCUMENT_METADATA: 'Completa monto neto, fecha de emisión, estado y responsable del documento comercial.',
     SUBSCRIPTION_DOCUMENT_NOT_CURRENT: 'Los documentos en borrador o anulados no permiten activar la contratación.',
     SUBSCRIPTION_DOCUMENT_DATE: 'Revisa la fecha de emisión: debe ser anterior o igual a la aceptación y no estar en el futuro.',
@@ -148,3 +160,4 @@ export function selectedPackages(values, packages = []) {
 export function packageSelectionTotals(values, packages = []) {
   return packages.reduce((total, item) => ({ workers: total.workers + Number(item.workersQuantity || 0) * Number(values[item.code] || 0), price: total.price + planPrice(item) * Number(values[item.code] || 0) }), { workers: 0, price: 0 })
 }
+

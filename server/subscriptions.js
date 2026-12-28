@@ -2,7 +2,7 @@ import { pool, query, withTenant } from './db.js';
 import { appendAudit } from './audit.js';
 import { isValidRut, normalizeRut, sha256 } from './security.js';
 import { scheduleSubscriptionNotifications } from './subscription-notifications.js';
-import { isUfPrice, sumUfPrices, isTrialOffer, isTrialContract, assertManualClpQuote } from './subscription-money.js';
+import { isUfPrice, sumUfPrices, isTrialOffer, isTrialContract, assertManualClpQuote, trialContinuityStartAllowed, isTrialPaidRenewal } from './subscription-money.js';
 import { publicCatalogReady } from './subscription-readiness.js';
 
 export const SUBSCRIPTION_PLAN_CODES = ['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY'];
@@ -209,7 +209,7 @@ function nonpaymentHoldView(row,{includeDetails=false,now=new Date()}={}) {
 }
 function safeAuditValue(value) {
  if(!value||typeof value!=='object')return null;
- const fields=['code','name','version','planCode','status','contractId','reason','effectiveAt','startsAt','endsAt','type','requiresPaidActivation','workerLimit','workersQuantity','monthlyPrice','totalCapacity','trialMonths','active','displayOrder','workersAtRequest','description','ctaText','publicVisible','recommended','priceVisibility','taxRate','graceDays','warningPercent','criticalPercent','repeatable','stackable','maxQuantity','referenceFingerprint'];
+ const fields=['code','name','version','planCode','status','contractId','reason','effectiveAt','startsAt','endsAt','type','requiresPaidActivation','workerLimit','workersQuantity','monthlyPrice','pricingBasis','monthlyPriceUfCents','postTrialPriceUfCents','totalCapacity','trialMonths','active','displayOrder','workersAtRequest','description','ctaText','publicVisible','recommended','priceVisibility','taxRate','graceDays','warningPercent','criticalPercent','repeatable','stackable','maxQuantity','referenceFingerprint'];
  const result=Object.fromEntries(fields.filter(k=>['string','number','boolean'].includes(typeof value[k])||value[k]===null).map(k=>[k,value[k]]));
  for(const field of ['publicFeatures','allowedUpgradeTargets'])if(Array.isArray(value[field]))result[field]=value[field].filter(v=>typeof v==='string');
  return result;
@@ -517,9 +517,10 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  const used=countSubscriptionWorkers(await readWorkers(client,tenantId));
  if(used>request.proposal.totalCapacity)fail('SUBSCRIPTION_DOWNGRADE_CAPACITY',`La dotación actual (${used}) supera la capacidad acordada (${request.proposal.totalCapacity}).`,409,{used,limit:request.proposal.totalCapacity});
  const start=new Date(request.effective_at);
+ if(!trialContinuityStartAllowed(request,current,start))fail('SUBSCRIPTION_TRIAL_CONTINUITY_DATE','La continuidad pagada no puede comenzar antes del fin gratuito ni de la aprobación. Cancela y vuelve a tramitar la fecha.',409);
  const offer=request.proposal.pricingBasis==='UF'?{...request.proposal,monthlyNetPrice:request.documents.quote.netAmount,currency:'CLP',commercialCurrency:'UF',conversionMethod:'MANUAL_QUOTE_UNVERIFIED'}:request.proposal;
  const contract=await createContract(client,{tenantId,userId:userId||request.approved_by,offer,start,now,
-  anchorDay:request.type==='RENEWAL'?current?.anchor_day:undefined});
+  anchorDay:request.type==='RENEWAL'&&!(isTrialPaidRenewal(request,current)&&start.getTime()>new Date(current.ends_at).getTime())?current?.anchor_day:undefined});
  if(activatesPendingInitial){
   const activated=(await client.query("UPDATE tenants SET status='active',updated_at=now() WHERE id=$1 AND status='pending' RETURNING id,status",[tenantId])).rows[0];
   if(!activated)fail('SUBSCRIPTION_COMPANY_DISABLED','No fue posible habilitar la empresa tras ejecutar la contratación inicial.',409);
@@ -561,6 +562,7 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
   effective=new Date(input.effectiveAt);
   const current=await currentContract(client,tenantId);
   if(current?.id!==request.source_contract_id&&!(current===null&&request.source_contract_id===null))fail('SUBSCRIPTION_SOURCE_CHANGED','La suscripción cambió y requiere revisión.');
+  if(!trialContinuityStartAllowed(request,current,effective,now))fail('SUBSCRIPTION_TRIAL_CONTINUITY_DATE','La continuidad pagada debe comenzar al finalizar la gratuidad y no antes de la aprobación ni de la programación.',400);
   if(current&&request.type==='RENEWAL'&&new Date(now)<new Date(current.ends_at)&&effective.getTime()!==new Date(current.ends_at).getTime())fail('SUBSCRIPTION_RENEWAL_ANCHOR','La renovación anticipada comienza al terminar el período actual.');
   const reduction=current&&(request.type==='DOWNGRADE'||request.proposal.totalCapacity<current.snapshot.totalCapacity);
   if(reduction&&effective<new Date(current.ends_at))fail('SUBSCRIPTION_DOWNGRADE_DATE','La reducción se aplica al terminar el período contratado.');
@@ -700,3 +702,4 @@ export async function publishSubscriptionCatalogBatch(client,{entries,retireLega
  if(!publicCatalogReady(current,{enforceTransitionPolicy:true}))fail('SUBSCRIPTION_CATALOG_BATCH_INVALID','No fue posible confirmar el catálogo completo.',409);
  return current;
 }
+

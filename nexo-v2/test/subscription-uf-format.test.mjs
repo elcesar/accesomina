@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatUfCents, offerPrice, selectionPrice, recommendationPrice, postTrialTerms, isPublicCatalogComplete } from '../src/services/subscriptions.js'
+import { formatUfCents, offerPrice, selectionPrice, recommendationPrice, postTrialTerms, isPublicCatalogComplete, currentTrialOfferTerms, requestNeedsPaidDocuments } from '../src/services/subscriptions.js'
 
 test('UF uses integer hundredths and preserves fractional prices without a peso symbol', () => {
   assert.equal(formatUfCents(470), '4,7 UF')
@@ -40,4 +40,23 @@ test('public catalog remains closed unless all approved offers are present', () 
   assert.equal(isPublicCatalogComplete({ plans, packages: packages.slice(1) }), false)
   assert.equal(isPublicCatalogComplete({ plans, packages: [...packages, { ...packages[0], code: 'EXTRA_500' }] }), false)
   assert.equal(isPublicCatalogComplete({ plans: plans.map(item => item.code === 'FREE' ? { ...item, postTrialPriceUfCents: null } : item), packages }), false)
+})
+
+
+test('historical Free distinguishes the current Semilla offer without changing its snapshot', () => {
+  const snapshot = { plan: { code: 'FREE', name: 'Free', versionId: 'old', monthlyPrice: 0, trialMonths: 6 } }
+  const contract = { planCode: 'FREE', commercialPhase: 'TRIAL', snapshot }
+  const current = { code: 'FREE', name: 'Semilla', versionId: 'new', postTrialPriceUfCents: 200, priceVisibility: 'PUBLISHED' }
+  const old = JSON.stringify(snapshot)
+  assert.match(currentTrialOfferTerms(contract, current), /Oferta vigente de Semilla.*no modifica tu contrato actual.*2 UF/)
+  assert.equal(JSON.stringify(snapshot), old)
+  assert.equal(currentTrialOfferTerms(contract, null), null)
+  assert.doesNotMatch(currentTrialOfferTerms(contract, { ...current, priceVisibility: 'QUOTE' }), /2 UF/)
+  assert.equal(currentTrialOfferTerms({ ...contract, commercialPhase: 'PAID' }, current), null)
+  assert.equal(currentTrialOfferTerms({ ...contract, snapshot: { plan: current } }, current), null)
+})
+test('paid Semilla uses paid document validation despite internal FREE code', () => {
+  assert.equal(requestNeedsPaidDocuments({ proposal: { plan: { code: 'FREE' }, commercialPhase: 'PAID' } }), true)
+  assert.equal(requestNeedsPaidDocuments({ planCode: 'FREE', commercialPhase: 'TRIAL' }), false)
+  assert.equal(requestNeedsPaidDocuments({ planCode: 'LA_UNION' }), true)
 })

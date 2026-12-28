@@ -35,3 +35,4 @@ ALTER TABLE subscription_contract_packages DROP CONSTRAINT IF EXISTS subscriptio
 ALTER TABLE subscription_contract_packages ADD CONSTRAINT subscription_contract_packages_pricing_check
  CHECK ((monthly_price IS NOT NULL AND monthly_price>0 AND monthly_price_uf_cents IS NULL)
   OR (monthly_price IS NULL AND monthly_price_uf_cents IS NOT NULL AND monthly_price_uf_cents BETWEEN 1 AND 100000000000));
+

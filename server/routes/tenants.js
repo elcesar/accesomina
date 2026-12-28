@@ -5,11 +5,13 @@ import { appendAudit } from '../audit.js';
 import { allowRoles } from '../middleware.js';
 import { hashPassword, isValidRut, normalizeEmail, normalizeRut, randomToken, sha256 } from '../security.js';
 import { tenantErasureService } from '../tenant-erasure-service.js';
+import { createUploadIntentReviewRouter } from './upload-intent-review.js';
 import { deliverAccountApproval } from '../account-approval-email.js';
 import { activateInitialSubscription, createSubscriptionRequest, lockSubscriptionTenant } from '../subscriptions.js';
 
 export const tenantsRouter=Router();
 tenantsRouter.use(allowRoles('domian_admin'));
+tenantsRouter.use('/:tenantId/upload-intents', createUploadIntentReviewRouter());
 
 const plans={esencial:{users:3,workers:30,storage:1024},gestion:{users:8,workers:100,storage:5120},operaciones:{users:15,workers:250,storage:10240},integral:{users:30,workers:1000,storage:51200}};
 const text=value=>String(value??'').trim();
@@ -184,3 +186,4 @@ tenantsRouter.post('/erasure-cleanup/:fingerprint',async(req,res)=>{
 tenantsRouter.delete('/:id',async(req,res)=>{const before=await tenantOr404(req.params.id,res);if(!before)return;if(before.is_domian_admin)return res.status(409).json({error:'DOMIAN_ACCOUNT_PROTECTED'});const row=(await query("UPDATE tenants SET status='deleted',updated_at=now() WHERE id=$1 RETURNING id,company_name,status,updated_at",[req.params.id])).rows[0];await query('UPDATE user_sessions SET revoked_at=now() WHERE tenant_id=$1',[req.params.id]);await withTenant(req.params.id,client=>appendAudit(client,{tenantId:req.params.id,userId:req.auth.userId,entityType:'tenant',entityId:req.params.id,action:'tenant.deleted',oldValue:before,newValue:row}));res.json(row);});
 
 tenantsRouter.post('/:id/reset-admin-password',async(req,res)=>{const tenant=await tenantOr404(req.params.id,res);if(!tenant)return;if(tenant.is_domian_admin)return res.status(409).json({error:'DOMIAN_ACCOUNT_PROTECTED'});if(tenant.status==='deleted')return res.status(409).json({error:'TENANT_DELETED'});const temporary=`${randomToken(12)}Aa1`,credentials=await hashPassword(temporary);const user=await withTenant(req.params.id,async client=>{const before=(await client.query("SELECT id,email,full_name,role,active FROM app_users WHERE tenant_id=$1 AND role='client_admin' ORDER BY active DESC,created_at LIMIT 1",[req.params.id])).rows[0];if(!before)return null;const updated=(await client.query('UPDATE app_users SET password_hash=$1,password_salt=$2,must_change_password=true,active=true,failed_login_count=0,locked_until=NULL,updated_at=now() WHERE id=$3 RETURNING id,email,full_name,role,active',[credentials.hash,credentials.salt,before.id])).rows[0];await client.query('UPDATE user_sessions SET revoked_at=now() WHERE tenant_id=$1',[req.params.id]);await appendAudit(client,{tenantId:req.params.id,userId:req.auth.userId,entityType:'user',entityId:updated.id,action:'user.password_reset_by_domian',oldValue:{email:before.email,active:before.active},newValue:{mustChangePassword:true,active:true,sessionsRevoked:true}});return updated;});if(!user)return res.status(404).json({error:'TENANT_ADMIN_NOT_FOUND'});res.json({tenant:{id:tenant.id,name:tenant.company_name},user,temporaryPassword:temporary,mustChangePassword:true});});
+

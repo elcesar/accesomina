@@ -26,3 +26,4 @@ export function publicCatalogReady(catalog, {enforceTransitionPolicy=false}={}) 
  }
  return true;
 }
+

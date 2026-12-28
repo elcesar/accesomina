@@ -23,3 +23,4 @@ test('future coherent catalogue updates do not remain bound to initial capacity 
  assert.equal(publicCatalogReady(c),true);
  assert.equal(publicCatalogReady(c,{enforceTransitionPolicy:true}),false);
 });
+

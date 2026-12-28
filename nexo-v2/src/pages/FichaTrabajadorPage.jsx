@@ -1,7 +1,10 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
+import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
+import { verifiedDocumentStatus, verifiedRequirementStatus } from '../services/verified-document-status.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { formatChileDate } from '../services/chile-format.js'
-import { documentStatus, workerComplianceRequirements, workerComplianceSummary, workerRequirementStatus } from '../services/worker-document-status.js'
+import { workerComplianceRequirements } from '../services/worker-document-status.js'
 import { localDate } from '../services/calendar-date.js'
 import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -81,8 +84,13 @@ function Field({ label, hint, htmlFor, children }) {
   const list=Children.toArray(children)
   const index=list.findIndex(child=>isValidElement(child)&&(['input','select','textarea'].includes(child.type)||[PhoneInput,EmailInput,BirthDateInput].includes(child.type)))
   const inputId=htmlFor||list[index]?.props?.id||generatedId
-  const controls=list.map((child,i)=>i===index?cloneElement(child,{id:inputId}):child)
-  return <div className="nk-field"><label className="nk-label" htmlFor={inputId}>{label}</label>{controls}{hint && <p className="nk-person-field-hint">{hint}</p>}</div>
+  const hintId=`${generatedId}-hint`
+  const controls=list.map((child,i)=>{
+    if(i!==index) return child
+    const describedBy=[child.props['aria-describedby'],hint && hintId].filter(Boolean).join(' ') || undefined
+    return cloneElement(child,{id:inputId,'aria-describedby':describedBy})
+  })
+  return <div className="nk-field"><label className="nk-label" htmlFor={inputId}>{label}</label>{controls}{hint && <p id={hintId} className="nk-person-field-hint">{hint}</p>}</div>
 }
 
 function CardSection({ title, subtitle, action, children }) {
@@ -126,9 +134,9 @@ function DataTab({ worker, emailError, clientes, proyectos, contratos, asignacio
         </> : <>
           <span className={`nk-badge ${relationship === 'fijo' ? 'nk-badge-none' : relationship === 'proyecto' ? 'nk-badge-warn' : 'nk-badge-ok'}`}>Relación laboral: {relationshipLabel}</span>
           <span className={`nk-badge ${['asignado', 'vacaciones', 'regularizacion'].includes(availability) ? 'nk-badge-warn' : 'nk-badge-ok'}`}>Disponibilidad: {availabilityLabel}</span>
-          <ActionButton disabledReason="La persona ya se encuentra disponible." className="nk-button nk-button-secondary" type="button" onClick={onMakeAvailable} disabled={availability === 'disponible'}>Dejar disponible</ActionButton>
-          <button className="nk-button nk-button-secondary" type="button" onClick={onMakeFixed}>Convertir en fijo</button>
-          <button className="nk-button nk-button-quiet" type="button" onClick={onRestrict}><IconBan size={15} /> No habilitar</button>
+          <ActionButton disabledReason="La persona ya se encuentra disponible." className="nk-button nk-button-secondary" type="button" data-readonly-mutation onClick={onMakeAvailable} disabled={availability === 'disponible'}>Dejar disponible</ActionButton>
+          <button className="nk-button nk-button-secondary" type="button" data-readonly-mutation onClick={onMakeFixed}>Convertir en fijo</button>
+          <button className="nk-button nk-button-quiet" type="button" data-readonly-mutation onClick={onRestrict}><IconBan size={15} /> No habilitar</button>
         </>}
       </div>
       {!isRestricted && activeAssignments.length > 0 && <p className="nk-person-text-sub">La asignación modifica la disponibilidad, no la relación laboral. Para devolver la persona al pool se retiran sus asignaciones operacionales y quedan registradas en el historial.</p>}
@@ -160,8 +168,8 @@ function DataTab({ worker, emailError, clientes, proyectos, contratos, asignacio
     <CardSection title="Perfil operacional" subtitle="El cargo contractual, el rol operacional y la especialidad cumplen propósitos distintos."><div className="nk-person-grid">
       <Field label="Cargo contractual" hint="Puesto indicado en el contrato de trabajo."><input className="nk-input" value={worker.cargo || ''} onChange={e => onChange('cargo', e.target.value)} /></Field>
       <Field label="Rol operacional" hint="Función o responsabilidad opcional desempeñada en la operación."><input className="nk-input" value={worker.rol || ''} onChange={e => onChange('rol', e.target.value)} /></Field>
-      <Field label="Especialidad" hint="Se utiliza para dotación, requisitos y cobertura."><select aria-label="Seleccionar — Ficha Trabajador" className="nk-select" value={worker.especialidad || ''} onChange={e => onChange('especialidad', e.target.value)}><option value="">Seleccionar</option>{worker.especialidad && !WORKER_SPECIALTIES.some(item => item.value === worker.especialidad) && <option value={worker.especialidad}>{worker.especialidad}</option>}{WORKER_SPECIALTIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></Field>
-      <Field label="Evaluación de desempeño" hint="Escala única MESA-03. Se registra después del alta de la persona; los valores históricos no se convierten automáticamente."><select aria-label="Evaluación de desempeño — Ficha Trabajador" className="nk-select" value={worker.calificacion || ''} onChange={e => onChange('calificacion', e.target.value)}>{WORKER_PERFORMANCE_RATINGS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}{worker.calificacion && !isCanonicalWorkerRating(worker.calificacion) && <option value={worker.calificacion}>Valor histórico sin equivalencia: {worker.calificacion}</option>}</select></Field>
+      <Field label="Especialidad" hint="Se utiliza para dotación, requisitos y cobertura."><select data-readonly-edit aria-label="Seleccionar — Ficha Trabajador" className="nk-select" value={worker.especialidad || ''} onChange={e => onChange('especialidad', e.target.value)}><option value="">Seleccionar</option>{worker.especialidad && !WORKER_SPECIALTIES.some(item => item.value === worker.especialidad) && <option value={worker.especialidad}>{worker.especialidad}</option>}{WORKER_SPECIALTIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></Field>
+      <Field label="Evaluación de desempeño" hint="Selecciona la evaluación de desempeño. Los valores históricos se conservan sin cambios hasta que selecciones una nueva evaluación."><select aria-label="Evaluación de desempeño — Ficha Trabajador" className="nk-select" value={worker.calificacion || ''} onChange={e => onChange('calificacion', e.target.value)}>{WORKER_PERFORMANCE_RATINGS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}{worker.calificacion && !isCanonicalWorkerRating(worker.calificacion) && <option value={worker.calificacion}>Valor histórico sin equivalencia: {worker.calificacion}</option>}</select></Field>
       <Field label="Jornada habitual"><select className="nk-select" value={worker.regimen || '5x2'} onChange={e => onChange('regimen', e.target.value)}>{worker.regimen && !isCanonicalWorkerRegimen(worker.regimen) && <option value={worker.regimen}>{workerRegimenLabel(worker.regimen)} (valor histórico)</option>}{WORKER_REGIMENS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></Field>
       <div className="nk-person-grid-wide"><Field label="Clientes habilitados"><div className="nk-person-chip-list">{clientes.length === 0 ? <div className="nk-person-text-sub"><EmptyState title="Todavía no hay clientes configurados." /></div> : clientes.map(c => { const active = (worker.mineras || []).includes(c.id); return <label key={c.id} className={`nk-person-choice ${active ? 'active' : ''}`}><input type="checkbox" checked={active} onChange={e => { const current = worker.mineras || []; onChange('mineras', e.target.checked ? [...current, c.id] : current.filter(id => id !== c.id)) }} />{c.nombre}</label> })}</div></Field></div>
     </div><div className="nk-person-save-bar"><SaveButton saving={saving} onClick={onSave} /></div></CardSection>
@@ -178,7 +186,7 @@ async function removeWorkerFile(fileId) {
   return api.delete(`/files/${encodeURIComponent(fileId)}`)
 }
 
-function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
+function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError, evidence }) {
   const fileRef = useRef(null)
   const checklistFileRef = useRef(null)
   const documentNameRef = useRef(null)
@@ -314,13 +322,14 @@ function DocsTab({ worker, tabKey, onAppendItem, onRemoveItem, onError }) {
     <CardSection title="Requisitos de documentos y aptitudes" subtitle="Requisitos base y por especialidad. Los faltantes pueden cargarse directamente desde esta tabla.">
       <input ref={checklistFileRef} type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xlsx" onChange={uploadRequirement} />
       <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 3</caption><thead><tr><th scope="col">Requisito</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Fuente</th><th scope="col" /></tr></thead><tbody>
-        {reqsFiltrados.map((req, i) => { const st = workerRequirementStatus(worker, req); const isUploading = uploading && pendingRequirement?.type === req.type && pendingRequirement?.name === req.name; const evidenceRule = documentRule(req.type, req.name, req.documentType); return <tr key={`${req.type}-${req.name}-${i}`}><td className="nk-person-text-strong">{documentDisplayName(req)}</td><td>{req.documentType ? documentTypeLabel(req) : (ITEM_TYPES[req.type] || req.type)}</td><td><span className={`nk-badge ${st.className}`}>{st.label}</span></td><td className="nk-person-text-muted">{st.source}</td><td>{!st.ok && <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => chooseRequirementFile(req)}>{isUploading ? <IconLoader2 size={14} className="animate-spin" /> : <IconPaperclip size={14} />}{isUploading ? 'Cargando…' : evidenceRule.twoSided ? 'Completar' : 'Cargar'}</ActionButton>}</td></tr> })}
+        {reqsFiltrados.map((req, i) => { const st = verifiedRequirementStatus(worker, req, evidence.files); const isUploading = uploading && pendingRequirement?.type === req.type && pendingRequirement?.name === req.name; const evidenceRule = documentRule(req.type, req.name, req.documentType); return <tr key={`${req.type}-${req.name}-${i}`}><td className="nk-person-text-strong">{documentDisplayName(req)}</td><td>{req.documentType ? documentTypeLabel(req) : (ITEM_TYPES[req.type] || req.type)}</td><td><span className={`nk-badge ${st.className}`}>{st.label}</span></td><td className="nk-person-text-muted">{st.source}</td><td>{!st.ok && !['Verificación pendiente','No se pudo verificar','No verificable con tus permisos'].includes(st.label) && <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} data-readonly-mutation onClick={() => chooseRequirementFile(req)}>{isUploading ? <IconLoader2 size={14} className="animate-spin" /> : <IconPaperclip size={14} />}{isUploading ? 'Cargando…' : evidenceRule.twoSided ? 'Completar' : 'Cargar'}</ActionButton>}</td></tr> })}
       </tbody></table></div>
     </CardSection>
 
-    <CardSection title={tabKey === 'cursos' ? `Formación registrada (${docs.length})` : `Documentos cargados (${docs.length})`} subtitle="Los archivos nuevos pueden descargarse directamente desde la ficha.">
+    <CardSection title={tabKey === 'cursos' ? `Formación registrada (${docs.length})` : `Documentos cargados (${docs.length})`} subtitle="Los estados consideran la disponibilidad verificada de los archivos.">
+      <button type="button" className="nk-button nk-button-quiet" onClick={evidence.retry}>Verificar archivos nuevamente</button>
       <div ref={documentListRef} tabIndex={-1} role="group" aria-label={tabKey === 'cursos' ? 'Formación registrada' : 'Documentos cargados'}>
-      {docs.length === 0 ? <div className="nk-empty"><IconFileText size={30} strokeWidth={1.3} /><div className="nk-empty-title"><EmptyState title="Todavía no hay registros cargados." /></div></div> : <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 4</caption><thead><tr><th scope="col">Tipo</th><th scope="col">Nombre</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Archivo</th><th scope="col" /></tr></thead><tbody>{docs.map((d, i) => { const status = documentStatus(d); const files = Array.isArray(d.files) ? d.files : []; return <tr key={d.id || i}><td><span className="nk-badge nk-badge-none">{documentTypeLabel(d)}</span></td><td><strong>{documentDisplayName(d)}</strong>{d.notes && <div className="nk-person-text-sub">{d.notes}</div>}</td><td>{formatChileDate(d.vence || '—')}</td><td><span className={`nk-badge ${status.className}`}>{status.label}</span></td><td>{files.length ? <div className="nk-actions">{files.map(file => <a key={file.fileId} className="nk-button nk-button-quiet" href={`/api/files/${file.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{file.side === 'front' ? 'Anverso' : 'Reverso'}</a>)}</div> : d.fileId ? <a className="nk-button nk-button-quiet" href={`/api/files/${d.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{d.fileName || 'Descargar'}</a> : d.fileName ? <span className="nk-person-text-muted" title="Registro antiguo: el archivo físico no fue almacenado">{d.fileName} · no disponible</span> : <span className="nk-person-text-sub">Sin archivo</span>}</td><td><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => solicitarEliminacion(d)}>Eliminar</ActionButton></td></tr> })}</tbody></table></div>}
+      {docs.length === 0 ? <div className="nk-empty"><IconFileText size={30} strokeWidth={1.3} /><div className="nk-empty-title"><EmptyState title="Todavía no hay registros cargados." /></div></div> : <div className="nk-table-wrapper nk-person-table"><table className="nk-table"><caption className="nk-visually-hidden">Ficha de persona — tabla 4</caption><thead><tr><th scope="col">Tipo</th><th scope="col">Nombre</th><th scope="col">Vence</th><th scope="col">Estado</th><th scope="col">Archivo</th><th scope="col" /></tr></thead><tbody>{docs.map((d, i) => { const status = verifiedDocumentStatus(d,evidence.files); const files = Array.isArray(d.files) ? d.files : []; return <tr key={d.id || i}><td><span className="nk-badge nk-badge-none">{documentTypeLabel(d)}</span></td><td><strong>{documentDisplayName(d)}</strong>{d.notes && <div className="nk-person-text-sub">{d.notes}</div>}</td><td>{formatChileDate(d.vence || '—')}</td><td><span className={`nk-badge ${status.className}`}>{status.label}</span></td><td>{files.length ? <div className="nk-actions">{files.map(file => <a key={file.fileId} className="nk-button nk-button-quiet" href={`/api/files/${file.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{file.side === 'front' ? 'Anverso' : 'Reverso'}</a>)}</div> : d.fileId ? <a className="nk-button nk-button-quiet" href={`/api/files/${d.fileId}`}><IconDownload size={14} strokeWidth={1.7} />{d.fileName || 'Descargar'}</a> : d.fileName ? <span className="nk-person-text-muted" title="Registro antiguo: el archivo físico no fue almacenado">{d.fileName} · no disponible</span> : <span className="nk-person-text-sub">Sin archivo</span>}</td><td><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-quiet" type="button" disabled={uploading} onClick={() => solicitarEliminacion(d)}>Eliminar</ActionButton></td></tr> })}</tbody></table></div>}
       </div>
 
     </CardSection>
@@ -396,10 +405,12 @@ function HistoryTab({ worker, proyectos, clientes }) {
 }
 
 export default function FichaTrabajadorPage() {
+  useOperationalCalendar()
   const { id } = useParams()
   const navigate = useNavigate()
   const [stateData, setStateData] = useState(null)
   const [worker, setWorker] = useState(null)
+  const evidence = useEvidenceAvailability(worker)
   const [workerRevision, setWorkerRevision] = useState(null)
   const originalProfileRef = useRef(null)
   const [assignments, setAssignments] = useState([])
@@ -608,21 +619,25 @@ export default function FichaTrabajadorPage() {
 
   if (!stateData) return <div className="nk-person-state"><IconLoader2 size={28} className="animate-spin" /><span>Cargando ficha…</span></div>
   if (!worker) return <div className="nk-person-state">Persona no encontrada.</div>
-  const pct = workerComplianceSummary(worker).percentage; const clientes = stateData?.minas || []; const proyectos = stateData?.mantenciones || []; const contratos = stateData?.contratos || []; const deliveries = stateData?.eppDeliveries || []
+  const checks = workerComplianceRequirements(worker).map(req => verifiedRequirementStatus(worker, req, evidence.files))
+  const checking = checks.some(status => status.label === 'Verificación pendiente')
+  const checkError = checks.some(status => status.label === 'No se pudo verificar')
+  const checkForbidden = checks.some(status => status.label === 'No verificable con tus permisos')
+  const pct = checks.length ? Math.round(checks.filter(status => status.ok).length / checks.length * 100) : 0; const clientes = stateData?.minas || []; const proyectos = stateData?.mantenciones || []; const contratos = stateData?.contratos || []; const deliveries = stateData?.eppDeliveries || []
   const restrictions = stateData?.restricted || []
   const isRestricted = operationalStatus(worker, assignments, restrictions, proyectos) === 'restringido'
   const availability = operationalStatus(worker, assignments, restrictions, proyectos)
 
   return <div className="nk-person-page">
-    <header className="nk-person-header"><div className="nk-person-header-top"><div className="nk-person-identity"><button className="nk-person-back" type="button" onClick={() => navigate('/app/trabajadores')}><IconArrowLeft size={15} strokeWidth={1.7} /> Personas</button><span className="nk-person-divider">/</span><div className="nk-person-avatar">{initials(worker.nombre)}</div><div><h1>{worker.nombre}</h1><p>{worker.rut} · {worker.cargo || 'Sin cargo contractual'}</p></div></div><div className="nk-person-header-actions"><BadgeDisp value={availability} /><span className={`nk-badge nk-badge-${statusClass(pct)}`}>{pct}% habilitado</span>{worker.tel && <a className="nk-button nk-button-secondary" href={`https://wa.me/${worker.tel.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer"><IconBrandWhatsapp size={15} /> WhatsApp</a>}</div></div><div className="nk-person-progress"><div className={`nk-person-progress-fill ${statusClass(pct)}`} style={{ width: `${pct}%` }} /></div><div className="nk-tabs nk-person-tabs">{TABS.map(({ key, label, icon: Icon }) => <button key={key} className={`nk-tab ${tab === key ? 'active' : ''}`} type="button" onClick={() => setTab(key)}><Icon size={14} strokeWidth={1.7} /> {label}</button>)}</div></header>
+    <header className="nk-person-header"><div className="nk-person-header-top"><div className="nk-person-identity"><button className="nk-person-back" type="button" onClick={() => navigate('/app/trabajadores')}><IconArrowLeft size={15} strokeWidth={1.7} /> Personas</button><span className="nk-person-divider">/</span><div className="nk-person-avatar">{initials(worker.nombre)}</div><div><h1>{worker.nombre}</h1><p>{worker.rut} · {worker.cargo || 'Sin cargo contractual'}</p></div></div><div className="nk-person-header-actions"><BadgeDisp value={availability} /><span className={`nk-badge ${checking || checkError || checkForbidden ? 'nk-badge-warn' : `nk-badge-${statusClass(pct)}`}`}>{checking ? 'Verificación pendiente' : checkForbidden ? 'No verificable con tus permisos' : checkError ? 'No se pudo verificar' : `${pct}% habilitado`}</span>{worker.tel && <a className="nk-button nk-button-secondary" href={`https://wa.me/${worker.tel.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer"><IconBrandWhatsapp size={15} /> WhatsApp</a>}</div></div>{!checking && !checkError && !checkForbidden && <div className="nk-person-progress"><div className={`nk-person-progress-fill ${statusClass(pct)}`} style={{ width: `${pct}%` }} /></div>}<div className="nk-tabs nk-person-tabs">{TABS.map(({ key, label, icon: Icon }) => <button key={key} className={`nk-tab ${tab === key ? 'active' : ''}`} type="button" onClick={() => setTab(key)}><Icon size={14} strokeWidth={1.7} /> {label}</button>)}</div></header>
     {(error || ok) && <div className={`nk-person-feedback ${error ? 'error' : 'ok'}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'}>{error ? <IconAlertTriangle size={15} /> : <IconCheck size={15} />}<span>{error || ok}</span><button type="button" onClick={() => { setError(null); setOk(null) }} aria-label="Cerrar"><IconX size={14} /></button></div>}
     <main className="nk-person-content">
       {tab === 'datos' && <>
         <DataTab worker={worker} emailError={emailError} clientes={clientes} proyectos={proyectos} contratos={contratos} asignaciones={assignments} restrictions={restrictions} saving={saving} onChange={onChange} onSave={handleSave} onAsignar={handleAsignar} onRetirar={handleRetirar} isRestricted={isRestricted} onMakeFixed={handleMakeFixed} onMakeAvailable={handleMakeAvailable} onRestrict={() => setRestricting(true)} onLiftRestriction={handleLiftRestriction} />
         {restricting && <CardSection title="No habilitar persona" subtitle="La no habilitación suspende asignaciones operacionales y exige un motivo."><div className="nk-person-grid"><Field label="Motivo"><input aria-label="Motivo operacional, documental o preventivo" className="nk-input" value={restrictionReason} onChange={event => setRestrictionReason(event.target.value)} placeholder="Motivo operacional, documental o preventivo" /></Field></div><div className="nk-actions"><button className="nk-button nk-button-secondary" type="button" onClick={() => { setRestricting(false); setRestrictionReason('') }}>Cancelar</button><ActionButton disabledReason="Ingresa un motivo antes de registrar la no habilitación." className="nk-button nk-button-primary" type="button" onClick={handleRestrict} disabled={saving || !restrictionReason.trim()}><IconBan size={15} /> Registrar no habilitación</ActionButton></div></CardSection>}
       </>}
-      {tab === 'docs' && <DocsTab worker={worker} tabKey="docs" onAppendItem={appendDocument} onRemoveItem={removeDocument} onError={setError} />}
-      {tab === 'cursos' && <DocsTab worker={worker} tabKey="cursos" onAppendItem={appendDocument} onRemoveItem={removeDocument} onError={setError} />}
+      {tab === 'docs' && <DocsTab worker={worker} evidence={evidence} tabKey="docs" onAppendItem={appendDocument} onRemoveItem={removeDocument} onError={setError} />}
+      {tab === 'cursos' && <DocsTab worker={worker} evidence={evidence} tabKey="cursos" onAppendItem={appendDocument} onRemoveItem={removeDocument} onError={setError} />}
       {tab === 'epp' && <EppTab worker={worker} saving={saving} onChange={onChange} onSave={handleSave} deliveries={deliveries} state={stateData} />}
       {tab === 'historial' && <HistoryTab worker={worker} proyectos={proyectos} clientes={clientes} />}
     </main>

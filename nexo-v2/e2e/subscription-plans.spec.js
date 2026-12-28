@@ -174,10 +174,14 @@ test('publicación conjunta exige borradores completos y retira bolsa anterior e
 test('tras prueba gratuita se solicita continuidad pagada sin activar ni cobrar', async ({ page }) => {
   const summary = fixtureSummary({ code: 'FREE' })
   summary.contract.commercialPhase = 'TRIAL'
+  summary.contract.snapshot = { plan: { ...fixtureCatalog().plans[0] } }
+  const historical = JSON.stringify(summary.contract.snapshot)
   const state = await fixture(page, { role: 'client_admin', summary })
-  Object.assign(state.catalog.plans.find(item => item.code === 'FREE'), { postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' })
+  Object.assign(state.catalog.plans.find(item => item.code === 'FREE'), { name: 'Semilla QA', versionId: 'FREE-v2', postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' })
   await page.goto('/app/mi-plan')
   await page.getByRole('dialog').getByRole('button', { name: 'Continuar', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Free', exact: true })).toBeVisible()
+  await expect(page.getByText(/Oferta vigente de Semilla QA.*no modifica tu contrato actual/)).toContainText('3,21 UF')
   await page.getByLabel('Tipo de solicitud').selectOption('RENEWAL')
   await expect(page.locator('#subscription-request-plan')).toHaveValue('FREE')
   await expect(page.locator('.nk-subscription-request-form .nk-plan-total')).toContainText('3,21 UF')
@@ -187,6 +191,7 @@ test('tras prueba gratuita se solicita continuidad pagada sin activar ni cobrar'
   await expect(page.getByText('Solicitud registrada. Nexo Klar revisará')).toBeVisible()
   expect(state.summary.requests[0]).toMatchObject({ type: 'RENEWAL', planCode: 'FREE', status: 'REQUESTED' })
   expect(state.summary.contract.commercialPhase).toBe('TRIAL')
+  expect(JSON.stringify(state.summary.contract.snapshot)).toBe(historical)
 })
 
 test('continuidad por cotizar sigue solicitándose sin mostrar importe oculto', async ({ page }) => {
@@ -275,43 +280,8 @@ test('administración solicita reemplazo de paquete histórico sólo con confirm
   expect(state.summary.contract.id).toBe('contract-qa')
 })
 
-test('publicación de catálogo UF completo y bloqueo de catálogo incompleto', async ({ page }) => {
-  test.skip(process.env.VITE_PUBLIC_PLANS_APPROVED !== 'true', 'Requiere habilitación local explícita de la página pública')
-  const state = await fixture(page)
-  state.catalog.plans.forEach((plan, index) => Object.assign(plan, index ? { name: `Plan QA ${index}`, pricingBasis: 'UF', monthlyPriceUfCents: 123, monthlyPrice: null, currency: 'UF', priceVisibility: 'PUBLISHED' } : { name: 'Plan QA gratuito', postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' }))
-  state.catalog.packages = ['EXTRA_100', 'EXTRA_200', 'EXTRA_400', 'EXTRA_800', 'EXTRA_1600'].map((code, index) => ({ code, name: `Paquete QA ${index}`, workersQuantity: Number(code.slice(6)), pricingBasis: 'UF', monthlyPriceUfCents: 123, currency: 'UF', active: true, state: 'PUBLISHED', priceVisibility: 'PUBLISHED', maxQuantity: 1 }))
-  await page.goto('/planes')
-  await expect(page.locator('[data-plan-code]')).toHaveCount(5)
-  await expect(page.locator('[data-plan-code="PURRANQUE"]')).toContainText('1,23 UF')
-  await expect(page.locator('[data-plan-code="FREE"]')).toContainText('3,21 UF')
-  state.catalog.packages.pop()
-  await page.reload()
-  await expect(page.locator('[data-plan-code]')).toHaveCount(0)
-  await expect(page.getByRole('alert')).toContainText('Los planes no están disponibles')
-})
-
-for (const width of [375, 768, 1024, 1440]) {
-  test(`catálogo UF público completo mantiene las ofertas visibles a ${width}px`, async ({ page }) => {
-    test.skip(process.env.VITE_PUBLIC_PLANS_APPROVED !== 'true', 'Requiere habilitar el catálogo en el entorno aislado de QA')
-    await page.setViewportSize({ width, height: 1000 })
-    const state = await fixture(page)
-    state.catalog.plans.forEach((plan, index) => Object.assign(plan, index
-      ? { name: `Plan QA ${index}`, pricingBasis: 'UF', monthlyPriceUfCents: 123, monthlyPrice: null, currency: 'UF', priceVisibility: 'PUBLISHED' }
-      : { name: 'Plan QA gratuito', postTrialPriceUfCents: 321, priceVisibility: 'PUBLISHED' }))
-    state.catalog.packages = ['EXTRA_100', 'EXTRA_200', 'EXTRA_400', 'EXTRA_800', 'EXTRA_1600'].map((code, index) => ({
-      code, name: `Paquete QA ${index}`, workersQuantity: Number(code.slice(6)), pricingBasis: 'UF',
-      monthlyPriceUfCents: 123, currency: 'UF', active: true, state: 'PUBLISHED', priceVisibility: 'PUBLISHED', maxQuantity: 1,
-    }))
-    await page.goto('/planes')
-    await expect(page.getByRole('heading', { name: 'Un plan para cada etapa de tu empresa' })).toBeVisible()
-    await expect(page.locator('[data-plan-code]')).toHaveCount(5)
-    await expect(page.locator('[data-plan-code="FREE"]')).toContainText('3,21 UF')
-    await expect(page.locator('[data-plan-code="PURRANQUE"]')).toContainText('1,23 UF')
-    await expect(page.getByText('Libro de Obra y Gestor de Oportunidades').first()).toBeVisible()
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  })
-}
-
+// The public informational page is covered by public-commercial-hold.spec.js
+// on main (#590). Operational catalog fixtures must not replace that page.
 for (const width of [375, 768, 1024, 1440]) {
   test.skip(`planes públicos, formulario y recomendador a ${width}px (ocultos por decisión comercial #341)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 })
@@ -492,3 +462,4 @@ test('una recomendación inferior prepara reducción en vez de una mejora invál
   await expect(page.getByLabel('Tipo de solicitud')).toHaveValue('DOWNGRADE')
   await expect(page.locator('#subscription-request-plan')).toHaveValue('LA_UNION')
 })
+

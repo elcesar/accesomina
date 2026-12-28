@@ -7,6 +7,7 @@ import Sidebar, { portalTitleForPath } from './Sidebar.jsx'
 import Header from './Header.jsx'
 import ReadOnlySurface from './ReadOnlySurface.jsx'
 import { api } from '../../services/api.js'
+import { sessionScope } from '../../services/session-scope.js'
 import { applyTenantBranding } from '../../services/theme.js'
 import { pageDomain } from '../../config/page-domains.js'
 import { ModuleAccessProvider, useModuleAccess } from '../../services/module-access.jsx'
@@ -14,12 +15,13 @@ import { moduleForPath } from '../../services/module-access.js'
 import { useAuth } from '../../services/auth.jsx'
 import { SubscriptionProvider, useSubscription } from '../../services/subscription.jsx'
 import { FreePlanNotice } from '../ui/SubscriptionComponents.jsx'
+import { requiresExplicitModuleGrant } from '../../../../shared/role-access.js'
 import { isTrialContract } from '../../services/subscriptions.js'
 import '../../styles/layout/app-layout.css'
 
 function ModuleOutlet() {
   const { pathname } = useLocation()
-  const { loading, isEnabled, readOnly } = useModuleAccess()
+  const { loading, modules, isEnabled, readOnly } = useModuleAccess()
   const { session } = useAuth()
   const { summary, loading: subscriptionLoading, error: subscriptionError, refresh, administration, administrationLoading, administrationError, refreshAdministration } = useSubscription()
   const moduleKey = moduleForPath(pathname)
@@ -38,8 +40,8 @@ function ModuleOutlet() {
   if (subscriptionError && !summary) return <section className="nk-module-page"><p role="alert">No fue posible verificar el estado de tu plan. {subscriptionError}</p><button className="nk-button nk-button-secondary" onClick={refresh}>Reintentar plan</button></section>
   const separateCode = pathname.startsWith('/app/libro-obra') ? 'libroObra' : pathname.startsWith('/app/oportunidades') ? 'oportunidades' : null
   const separateService = separateCode && summary?.separateServices?.[separateCode]
-  const separateAllowed = separateService?.enabled && (!separateService.endsAt || Date.parse(separateService.endsAt) > Date.now())
-  if (summary?.managed && separateCode && !separateAllowed && !isNexoAdmin) {
+  const separateAllowed = separateService?.enabled && (!separateService.endsAt || Date.parse(separateService.endsAt) > Date.now()) && (!requiresExplicitModuleGrant(session?.user?.role, moduleKey) || separateService.hasContractReference === true)
+  if ((summary?.managed || requiresExplicitModuleGrant(session?.user?.role, moduleKey)) && separateCode && !separateAllowed) {
     return <ErrorPage as="section" title="Este servicio requiere contratación independiente" description="Libro de Obra y Gestor de Oportunidades tienen condiciones propias. Consulta a tu administrador para habilitar el servicio." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app/mi-plan">Ver mi plan</Link>} />
   }
   if (summary?.managed && summary.canOperate === false && pathname !== '/app/mi-plan' && !pathname.startsWith('/app/administracion-') && !separateAllowed && !retainedRead) {
@@ -54,7 +56,11 @@ function ModuleOutlet() {
     return <ErrorPage as="section" code="Error 403" title="No tienes permiso para acceder" description="Esta vista está disponible sólo para administradores de la empresa. Solicita acceso a tu administrador." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app">Ir al panel</Link>} />
   }
   if (moduleKey && !isEnabled(moduleKey)) {
-    return <section className="nk-module-page"><div className="nk-module-empty" role="alert"><b>Módulo no habilitado</b><span>Este módulo no está disponible para esta empresa. Solicita su habilitación desde Configuración de la empresa.</span></div></section>
+    const companyDisabled = !isNexoAdmin && modules?.[moduleKey] === false
+    const reason = companyDisabled
+      ? 'Este módulo no está habilitado para tu empresa.'
+      : 'Este módulo no está asignado a tu cuenta o tu perfil no permite el acceso.'
+    return <section className="nk-module-page"><div className="nk-module-empty" role="alert"><b>Módulo no habilitado</b><span>{reason} Si necesitas acceso, solicita ayuda al administrador de tu empresa.</span></div></section>
   }
   if ((['configuracion', 'usuarios', 'bitacora', 'privacidad'].includes(moduleKey) || pathname === '/app/transferencia') && !isCompanyAdmin) {
     return <ErrorPage as="section" code="Error 403" title="No tienes permiso para acceder" description="Esta vista está disponible sólo para administradores de la empresa. Solicita acceso a tu administrador." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app">Ir al panel</Link>} />
@@ -91,11 +97,14 @@ function AppLayoutContent() {
     }
 
     const loadBranding = async () => {
+      const scope = sessionScope.capture()
       try {
         const data = await api.get('/settings')
+        if (!sessionScope.isSettingsCurrent(scope)) return
         applyBranding(data?.settings?.branding || {})
         if (active) setModules(data?.settings?.modules || {})
       } catch {
+        if (!sessionScope.isSettingsCurrent(scope)) return
         applyBranding({ theme: 'light' })
         if (active) setModules({})
       } finally {
@@ -169,4 +178,8 @@ function AppLayoutContent() {
   )
 }
 
-export default function AppLayout() { return <SubscriptionProvider><AppLayoutContent /></SubscriptionProvider> }
+export default function AppLayout() {
+  const { sessionEpoch } = useAuth()
+  return <SubscriptionProvider key={sessionEpoch}><AppLayoutContent /></SubscriptionProvider>
+}
+

@@ -8,6 +8,7 @@ import { isValidRut, isValidChilePhone, normalizeEmail, normalizeRut, sha256 } f
 import { filesRouter, subscriptionDocumentsContext } from './files.js';
 import { listSubscriptionNotifications } from '../subscription-notifications.js';
 import { requireSubscriptionAdmin,requireSubscriptionCapability } from '../subscription-permissions.js';
+import { hasServiceContractReference } from '../../shared/role-access.js';
 import { publicCatalogReady } from '../subscription-readiness.js';
 import { createSubscriptionRequest,getSubscriptionAuditPage,getSubscriptionCatalog,getPublicSubscriptionCatalog,getSubscriptionSummary,lockSubscriptionTenant,
  publicSubscriptionRecommendation,reactivateSubscriptionAfterPayment,recommendSubscription,requestView,resolvePackageComposition,saveSubscriptionCatalogVersion,publishSubscriptionCatalogBatch,subscriptionError,subscriptionProposal,sanitizePublicSubscriptionCatalog,
@@ -44,10 +45,23 @@ function customerAudit(page){
  const clean=value=>value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([key])=>!['monthlyPrice','monthlyPriceUfCents','postTrialPriceUfCents'].includes(key))):value;
  return {...page,events:(page.events||[]).map(event=>event.entityType==='subscription_catalog'?{...event,oldValue:clean(event.oldValue),newValue:clean(event.newValue)}:event)};
 }
+// Company and operational users only need service status, not the agreement's
+// private reference or arbitrary historical metadata stored alongside it.
+// Global administrators retain the full reference through the protected
+// /subscriptions/admin/companies/:id endpoint.
+function customerServices(services) {
+ const result={};
+ for(const code of ['libroObra','oportunidades']) {
+  const service=services?.[code];
+  if(!service||typeof service!=='object'||Array.isArray(service))continue;
+  result[code]={enabled:service.enabled===true,endsAt:typeof service.endsAt==='string'?service.endsAt:null,hasContractReference:hasServiceContractReference(service)};
+ }
+ return result;
+}
 
-// The public commercial model is not approved (#341).
-// Keep the unapproved catalogue inaccessible without an authenticated session.
-const PUBLIC_COMMERCIAL_OFFERS_APPROVED = process.env.PUBLIC_PLANS_APPROVED === 'true';
+// The commercial page (#590) is independent of authenticated catalogue publication.
+// #590 publishes an informational page only; the catalog and lead API remain closed.
+const PUBLIC_COMMERCIAL_OFFERS_APPROVED = false;
 const publicOfferUnavailable = (req,res) => res.status(404).json({error:'PUBLIC_PLANS_NOT_AVAILABLE'});
 const requireApprovedPublicOffers = (req,res,next) => PUBLIC_COMMERCIAL_OFFERS_APPROVED ? next() : publicOfferUnavailable(req,res);
 publicPlansRouter.get('/plans',requireApprovedPublicOffers,wrap(async(req,res)=>{
@@ -108,6 +122,7 @@ subscriptionRouter.get('/subscription',wrap(async(req,res)=>{
  if(!canManage)summary.requests=[];
  else if(summary.requests)summary.requests=summary.requests.map(customerRequest);
  if(summary.audit)summary.audit=customerAudit({events:summary.audit}).events;
+ summary.separateServices=customerServices(summary.separateServices);
  res.set('Cache-Control','private, no-store');res.json({...summary,permissions:{canManage}});
 }));
 const auditPageQuery=z.object({cursor:z.string().max(512).optional(),limit:z.coerce.number().int().min(1).max(200).default(200)}).strict();
@@ -278,3 +293,4 @@ async function delegateFiles(req,res,next,download=false){
 }
 subscriptionRouter.post('/subscriptions/admin/companies/:id/documents',requireSubscriptionCapability('requests.documents'),(req,res,next)=>delegateFiles(req,res,next));
 subscriptionRouter.get('/subscriptions/admin/companies/:id/documents/:fileId',(req,res,next)=>delegateFiles(req,res,next,true));
+

@@ -34,3 +34,19 @@ export function assertManualClpQuote(proposal, quote) {
  if (!Number.isSafeInteger(proposal?.monthlyNetPrice) || proposal.monthlyNetPrice !== quote.netAmount) throw new RangeError('CLP quote mismatch');
  return quote.netAmount;
 }
+
+
+
+// A paid continuity of the initial free trial is never retroactive. A
+// previously valid scheduled start may be executed late by the lifecycle job.
+export function isTrialPaidRenewal(request, contract) {
+ return request?.type === 'RENEWAL' && request.proposal?.commercialPhase === 'PAID' && isTrialContract(contract);
+}
+export function trialContinuityStartAllowed(request, contract, effectiveAt, schedulingAt) {
+ if (!isTrialPaidRenewal(request, contract)) return true;
+ const timestamp = value => value == null ? NaN : new Date(value).getTime();
+ const effective = timestamp(effectiveAt), trialEnd = timestamp(contract.ends_at ?? contract.endsAt);
+ const approved = timestamp(request.approved_at ?? request.approvedAt);
+ if (![effective, trialEnd, approved].every(Number.isFinite) || effective < trialEnd || effective < approved) return false;
+ return schedulingAt === undefined || (Number.isFinite(timestamp(schedulingAt)) && effective >= timestamp(schedulingAt));
+}

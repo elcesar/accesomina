@@ -371,3 +371,35 @@ test('historic CLP package snapshot survives newer UF offers and package retirem
  const historical=(await db.query('SELECT snapshot FROM subscription_contracts WHERE id=$1',[oldId])).rows[0];
  assert.equal(JSON.stringify(historical.snapshot),oldSnapshot);
 });
+
+
+test('historical Free stays unchanged; late paid continuity rejects backdated scheduling/execution and starts a new period at the authorized date',async()=>{
+ const old=await free(),snapshot=JSON.stringify(old.contract.snapshot);
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'FREE',name:'Semilla QA',action:'publish',postTrialPriceUfCents:200}}));
+ const historical=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));
+ assert.equal(historical.contract.planName,'Free');
+ assert.equal(JSON.stringify(historical.contract.snapshot),snapshot);
+ const expired=new Date(old.contract.endsAt),approval=new Date(expired.getTime()+86400000),effective=new Date(approval.getTime()+86400000);
+ const renewal=await tx(c=>createSubscriptionRequest(c,{tenantId:TENANT,userId:ADMIN,input:{type:'RENEWAL',planCode:'FREE',reason:'Continuidad QA',idempotencyKey:'late-renewal-qa-'+(++sequence)},now:approval}));
+ assert.equal(renewal.proposal.commercialPhase,'PAID');
+ assert.equal(renewal.proposal.monthlyNetPriceUfCents,200);
+ await transition(renewal.id,{action:'review'},approval);
+ await transition(renewal.id,{action:'approve'},approval);
+ const docs=await documents();docs.quote.netAmount=150000;docs.quote.acceptedAt=approval.toISOString();
+ await assert.rejects(()=>transition(renewal.id,{action:'schedule',effectiveAt:expired.toISOString(),documents:docs},approval),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});
+ const scheduledAt=new Date(approval.getTime()+3600000);
+ await assert.rejects(()=>transition(renewal.id,{action:'schedule',effectiveAt:approval.toISOString(),documents:docs},scheduledAt),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});
+ await transition(renewal.id,{action:'schedule',effectiveAt:effective.toISOString(),documents:docs},scheduledAt);
+ // Simulate an invalid persisted schedule created before this correction.
+ await db.query('UPDATE subscription_requests SET effective_at=$2 WHERE id=$1',[renewal.id,expired.toISOString()]);
+ await assert.rejects(()=>transition(renewal.id,{action:'execute'},effective),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});
+ assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:effective}))).contract.id,old.contract.id);
+ await db.query('UPDATE subscription_requests SET effective_at=$2 WHERE id=$1',[renewal.id,effective.toISOString()]);
+ const lateWorker=new Date(effective.getTime()+3600000);
+ await transition(renewal.id,{action:'execute'},lateWorker);
+ const after=await tx(c=>getSubscriptionSummary(c,TENANT,{now:lateWorker}));
+ assert.equal(after.contract.startsAt,effective.toISOString());assert.equal(after.contract.commercialPhase,'PAID');
+ assert.equal(after.contract.monthlyNetPrice,150000);
+ assert.equal(after.contract.endsAt,(await calendarMonthsAfter(db,effective,1,'America/Santiago')).toISOString());
+ assert.equal(JSON.stringify((await db.query('SELECT snapshot FROM subscription_contracts WHERE id=$1',[old.contract.id])).rows[0].snapshot),snapshot);
+});

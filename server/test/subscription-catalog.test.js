@@ -310,3 +310,4 @@ test('catalogue transition publishes atomically with stale, permission and rollb
  assert.ok(after.plans.filter(p=>p.code!=='FREE').every(p=>p.pricingBasis==='UF'));
  assert.ok(after.packages.every(p=>p.pricingBasis==='UF'));assert.equal(after.packages.some(p=>p.code==='EXTRA_500'),false);
 });
+

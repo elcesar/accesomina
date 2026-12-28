@@ -8,7 +8,9 @@ const baseState=()=>({
   trabajadores:[{id:'w1',rut:'14.567.890-0',nombre:'Persona'}],
   minas:[{id:'m1',nombre:'Cliente'}],
   contratos:[{id:'c1',minaId:'m1'}],
-  mantenciones:[{id:'p1',minaId:'m1',contratoId:'c1',inicio:'2026-01-01',termino:'2026-12-31'}],
+  mantenciones:[{id:'p1',minaId:'m1',contratoId:'c1',estado:'activo'}],
+  asignaciones:[{id:'a1',trabId:'w1',mantId:'p1',estado:'confirmado'}],
+  helmetColors:[{code:'azul',label:'Azul',active:true}],
 });
 
 test('new EPP delivery uses the canonical server contract',()=>{
@@ -26,7 +28,7 @@ test('legacy EPP delivery fields are normalized before validating the full tenan
   const state=normalizeTenantState({...baseState(),contratos:[{id:'c1',minaId:'m1'},{id:'c2',minaId:'m1',numero:'CTR-002'}],eppDeliveries:[{id:'legacy-1',trabId:'w1',orderId:'p1',inventoryId:'helmet',nombre:'Casco',quantity:1,fechaEntrega:'2026-09-24',condition:'Buen estado'}]});
   assert.equal(state.eppDeliveries[0].workerId,'w1');
   assert.equal(state.eppDeliveries[0].condition,'reutilizado-inspeccionado');
-  assert.doesNotThrow(()=>validateTenantState(state));
+  assert.doesNotThrow(()=>validateTenantState(state,{previousState:structuredClone(state)}));
 });
 
 test('legacy EPP records keep an unknown project reference without blocking other saves',()=>{
@@ -36,5 +38,5 @@ test('legacy EPP records keep an unknown project reference without blocking othe
   assert.equal(delivery.legacyProjectReference,'legacy-order-445');
   assert.equal(delivery.condition,'no_registrada');
   assert.equal(delivery.deliveryStatus,'no_registrado');
-  assert.doesNotThrow(()=>validateTenantState(state));
+  assert.doesNotThrow(()=>validateTenantState(state,{previousState:structuredClone(state)}));
 });
