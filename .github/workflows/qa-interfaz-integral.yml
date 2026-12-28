@@ -1,0 +1,48 @@
+name: QA interfaz integral
+
+on:
+  pull_request:
+    paths:
+      - 'nexo-v2/src/**'
+      - 'shared/**'
+      - 'nexo-v2/package.json'
+      - 'nexo-v2/pnpm-lock.yaml'
+      - 'nexo-v2/playwright.config.js'
+      - 'nexo-v2/e2e/user-invitations.spec.js'
+      - 'nexo-v2/e2e/people-list-regression.spec.js'
+      - 'nexo-v2/e2e/reports-regression.spec.js'
+      - 'nexo-v2/e2e/tenant-erasure-hold-regression.spec.js'
+      - 'nexo-v2/e2e/calendar-reactivity-589.spec.js'
+      - 'nexo-v2/e2e/operational-session-589.spec.js'
+      - 'nexo-v2/e2e/settings-feedback.spec.js'
+      - 'nexo-v2/e2e/fixtures/operational-session-harness.*'
+      - 'nexo-v2/e2e/fixtures/calendar-reactivity-harness.*'
+      - '.github/workflows/qa-interfaz-integral.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qa-interfaz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: nexo-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run build
+      - run: pnpm exec playwright test e2e/user-invitations.spec.js e2e/people-list-regression.spec.js e2e/reports-regression.spec.js e2e/tenant-erasure-hold-regression.spec.js e2e/calendar-reactivity-589.spec.js e2e/operational-session-589.spec.js e2e/settings-feedback.spec.js --workers=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-interfaz-integral-report
+          path: nexo-v2/playwright-report
+          retention-days: 7

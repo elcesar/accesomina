@@ -3,8 +3,8 @@ test('D-068 disables pending integrations and permits file logo and primary colo
  let saved
  await page.route('**/api/**',route=>{
   const path=new URL(route.request().url()).pathname
-  if(path==='/api/settings'&&route.request().method()==='PUT'){saved=route.request().postDataJSON();return route.fulfill({json:saved})}
-  return route.fulfill({json:path==='/api/auth/me'?{user:{role:'client_admin'},tenant:{id:'qa'}}:path==='/api/users'?[]:path==='/api/settings'?{settings:{}}:{}})
+  if(path==='/api/settings'&&route.request().method()==='PUT'){saved=route.request().postDataJSON();return route.fulfill({json:{...saved,tenantId:'qa'}})}
+  return route.fulfill({json:path==='/api/auth/me'?{user:{role:'client_admin'},tenant:{id:'qa'}}:path==='/api/users'?[]:path==='/api/settings'?{tenantId:'qa',settings:{}}:{}})
  })
  await page.goto('/app/configuracion')
  await expect(page.getByRole('button',{name:'Guardar WhatsApp'})).toBeDisabled()

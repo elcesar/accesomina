@@ -22,6 +22,7 @@ async function mockPeople(page) {
     if (path === '/api/auth/me') return json({ user: { id: 'qa-admin', role: 'client_admin', nombre: 'Administrador QA' }, tenant: { id: 'qa-tenant', name: 'Empresa QA' } })
     if (path === '/api/settings') return json({ settings: {} })
     if (path === '/api/state') return json({ state, moduleVersions: { trabajadores: 1 } })
+    if (path === '/api/state/records/trabajadores/qa-person') return json({ record: state.trabajadores[0], revision: 1 })
     return json({})
   })
   await page.goto('/app/trabajadores')

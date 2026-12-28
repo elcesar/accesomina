@@ -18,7 +18,7 @@ test('Alertas recalcula al cruzar medianoche sin recargar la página',async({pag
   await page.route('**/api/**',route=>{
     const path=new URL(route.request().url()).pathname
     let data={}
-    if(path==='/api/auth/me')data={user:{id:'qa-admin',role:'client_admin'},tenant:{id:'qa-tenant'}}
+    if(path==='/api/auth/me')data={user:{id:'qa-admin',role:'client_admin'},tenant:{id:'qa-tenant',operationalTimeZone:'America/Santiago'},csrfToken:'qa-session'}
     else if(path==='/api/settings')data={settings:{}}
     else if(path==='/api/state')data={state:{trabajadores:[worker],alertas:[]},moduleVersions:{}}
     else if(path==='/api/files/evidence-availability')data={files:{'11111111-1111-4111-8111-111111111111':'available'}}
@@ -50,4 +50,23 @@ test('al volver a primer plano recalcula después de una suspensión prolongada'
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
   await expect(page.getByTestId('calendar')).toHaveText('America/Santiago|2026-12-21')
   await expect(page.getByLabel('Texto sin guardar')).toHaveValue('Borrador QA')
+})
+
+
+test('calibración de equipos cambia al día siguiente sin navegar', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-20T02:59:30Z') })
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = path === '/api/auth/me'
+      ? { user: { id: 'qa-admin', role: 'client_admin' }, tenant: { id: 'qa-tenant', operationalTimeZone: 'America/Santiago' }, csrfToken: 'qa-session' }
+      : path === '/api/settings' ? { tenantId: 'qa-tenant', settings: {} }
+      : path === '/api/state' ? { state: { inventoryItems: [{ id: 'qa-equipment', name: 'Equipo ficticio', category: 'equipos', stock: 1, calibrationDue: '2026-12-19' }] }, moduleVersions: {} }
+      : {}
+    return route.fulfill({ json: data })
+  })
+  await page.goto('/app/equipos-instrumentos')
+  await expect(page.locator('tbody')).toContainText('Calibración vigente')
+  await page.clock.runFor(31000)
+  await expect(page.locator('tbody')).toContainText('Calibración vencida')
+  await expect(page.locator('tbody')).not.toContainText('Calibración vigente')
 })

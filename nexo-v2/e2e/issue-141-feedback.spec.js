@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
     const body = path === '/api/auth/me'
       ? { user: { id: 'qa', role: 'client_admin', permissions: { modules: {} } }, tenant: { id: 'qa', name: 'QA' } }
       : path === '/api/settings'
-        ? { settings: { modules: {}, branding: {}, alerts: { warningDays: 30, criticalDays: 7 }, catalogs: {} } }
+        ? (request.method() === 'PUT' ? { ...request.postDataJSON(), tenantId: 'qa' } : { tenantId: 'qa', settings: { modules: {}, branding: {}, alerts: { warningDays: 30, criticalDays: 7 }, catalogs: {} } })
         : path === '/api/users' ? [] : path === '/api/state' ? { state: {}, moduleVersions: {} } : {}
     await route.fulfill({ status: request.headers()['x-qa-fail'] ? 503 : 200, json: body })
   })
