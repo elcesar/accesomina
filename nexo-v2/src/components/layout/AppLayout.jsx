@@ -7,6 +7,7 @@ import Sidebar, { portalTitleForPath } from './Sidebar.jsx'
 import Header from './Header.jsx'
 import ReadOnlySurface from './ReadOnlySurface.jsx'
 import { api } from '../../services/api.js'
+import { sessionScope } from '../../services/session-scope.js'
 import { applyTenantBranding } from '../../services/theme.js'
 import { pageDomain } from '../../config/page-domains.js'
 import { ModuleAccessProvider, useModuleAccess } from '../../services/module-access.jsx'
@@ -95,11 +96,14 @@ function AppLayoutContent() {
     }
 
     const loadBranding = async () => {
+      const scope = sessionScope.capture()
       try {
         const data = await api.get('/settings')
+        if (!sessionScope.isSettingsCurrent(scope)) return
         applyBranding(data?.settings?.branding || {})
         if (active) setModules(data?.settings?.modules || {})
       } catch {
+        if (!sessionScope.isSettingsCurrent(scope)) return
         applyBranding({ theme: 'light' })
         if (active) setModules({})
       } finally {
@@ -173,4 +177,7 @@ function AppLayoutContent() {
   )
 }
 
-export default function AppLayout() { return <SubscriptionProvider><AppLayoutContent /></SubscriptionProvider> }
+export default function AppLayout() {
+  const { sessionEpoch } = useAuth()
+  return <SubscriptionProvider key={sessionEpoch}><AppLayoutContent /></SubscriptionProvider>
+}
