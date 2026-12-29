@@ -37,7 +37,7 @@ const customerOffer=offer=>!offer?offer:offer.code==='FREE'?{...offer,monthlyPri
 function customerRequest(request){
  if(!request||request.status==='EXECUTED'||!request.proposal)return request;
  const proposal=request.proposal;
- const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>[key,value&&typeof value==='object'&&'netAmount' in value?{...value,netAmount:null}:value])):request.documents;
+ const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>[key,value&&typeof value==='object'&&!Array.isArray(value)?{...value,...('netAmount' in value?{netAmount:null}:{}),...('scheduledNetAmount' in value?{scheduledNetAmount:null}:{})}:value])):request.documents;
  const showUf=proposal.pricingBasis==='UF'&&proposal.plan?.priceVisibility==='PUBLISHED'&&(proposal.packages||[]).every(p=>p.priceVisibility==='PUBLISHED');
  return {...request,documents,proposal:{...proposal,plan:customerOffer(proposal.plan),packages:(proposal.packages||[]).map(customerOffer),monthlyNetPrice:null,monthlyNetPriceUfCents:showUf?proposal.monthlyNetPriceUfCents:null}};
 }
