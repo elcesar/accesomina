@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
+import { OPPORTUNITY_COLLECTIONS } from '../../shared/opportunity-domain.js'
 
 const { pool } = await import('../db.js')
 const { stateRouter } = await import('../routes/state.js')
@@ -106,4 +107,59 @@ test('helmet snapshots reject malformed version values, even for mixed-module wr
   assert.equal(after.body.moduleVersions.helmetPolicies,before.body.moduleVersions.helmetPolicies)
   assert.deepEqual(after.body.state.minas,before.body.state.minas)
   assert.equal(after.body.moduleVersions.minas,before.body.moduleVersions.minas)
+})
+
+test('a stale helmet save rolls back provisional module rows and audit',async()=>{
+  const qaTenant=randomUUID(),qaUser=randomUUID()
+  await db.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status) VALUES($1,$2,'Empresa conflicto QA','76123457-9','qa-conflicto@example.test','active')",[qaTenant,`qa-${qaTenant}`])
+  await db.query("INSERT INTO app_users(id,tenant_id,email,full_name,role) VALUES($1,$2,'qa-conflicto@example.test','Administrador QA','client_admin')",[qaUser,qaTenant])
+  await db.query("INSERT INTO tenant_module_state(tenant_id,module_key,data,version) VALUES($1,'helmetColors','[]'::jsonb,1)",[qaTenant])
+  const rows=()=>db.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 ORDER BY module_key',[qaTenant])
+  const audits=()=>db.query('SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1',[qaTenant])
+  const before=await rows(),auditBefore=await audits()
+  const conflict=await invoke('/modules','put',{
+    auth:{...admin(),tenantId:qaTenant,userId:qaUser},
+    body:{helmetSnapshotVersion:1,reason:'QA conflicto',changes:{helmetColors:{version:0,data:[]},helmetPolicies:{version:0,data:[]}}},
+  })
+  assert.equal(conflict.statusCode,409)
+  assert.equal(conflict.body.error,'MODULE_VERSION_CONFLICT')
+  assert.equal(conflict.body.message,'A changed module must be reloaded before saving.')
+  assert.deepEqual((await rows()).rows,before.rows,'a rejected request must not create the previously missing helmetPolicies row')
+  assert.deepEqual((await audits()).rows,auditBefore.rows,'a rejected request must not write audit events')
+})
+
+test('an unrelated database failure still rolls back and propagates',async t=>{
+  const originalConnect=pool.connect.bind(pool)
+  const fault=new Error('QA_FAULT_IN_STATE_READ')
+  t.mock.method(pool,'connect',async()=>{
+    const client=await originalConnect()
+    return {
+      query(sql,params){
+        if(sql.startsWith('SELECT module_key,data,version FROM tenant_module_state'))throw fault
+        return client.query(sql,params)
+      },
+      release(error){return client.release(error)},
+    }
+  })
+  const before=await db.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 ORDER BY module_key',[tenantId])
+  await assert.rejects(invoke('/modules','put',{body:{helmetSnapshotVersion:1,changes:{helmetColors:{version:0,data:[]}}}}),error=>error===fault)
+  const after=await db.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 ORDER BY module_key',[tenantId])
+  assert.deepEqual(after.rows,before.rows)
+})
+
+test('stale opportunity versions also roll back provisional module rows',async()=>{
+  const qaTenant=randomUUID(),qaUser=randomUUID()
+  await db.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status) VALUES($1,$2,'Empresa oportunidad QA','76123458-7','qa-oportunidad@example.test','active')",[qaTenant,`qa-${qaTenant}`])
+  await db.query("INSERT INTO app_users(id,tenant_id,email,full_name,role) VALUES($1,$2,'qa-oportunidad@example.test','Administrador QA','client_admin')",[qaUser,qaTenant])
+  await db.query("INSERT INTO tenant_module_state(tenant_id,module_key,data,version) VALUES($1,'minas','[]'::jsonb,1)",[qaTenant])
+  const rows=()=>db.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 ORDER BY module_key',[qaTenant])
+  const before=await rows()
+  const opportunityVersions=Object.fromEntries(OPPORTUNITY_COLLECTIONS.map((key,index)=>[key,index===0?1:0]))
+  const conflict=await invoke('/modules','put',{
+    auth:{...admin(),tenantId:qaTenant,userId:qaUser},
+    body:{changes:{[OPPORTUNITY_COLLECTIONS[0]]:{version:0,data:[]}},opportunityVersions},
+  })
+  assert.equal(conflict.statusCode,409)
+  assert.equal(conflict.body.error,'MODULE_VERSION_CONFLICT')
+  assert.deepEqual((await rows()).rows,before.rows)
 })
