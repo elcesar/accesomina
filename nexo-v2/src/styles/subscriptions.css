@@ -115,3 +115,7 @@
 .nk-catalog-wide { grid-column: 1 / -1; min-width: 0; }
 .nk-subscription-expiry { padding: 1rem; margin-block: 1rem; border: 1px solid var(--line); border-radius: var(--nk-radius-control, 8px); background: var(--state-warn-bg); color: var(--state-warn-ink); }
 .nk-subscription-expiry p { margin-block: .5rem; }
+/* Textos auxiliares y subtítulos de las pantallas comerciales usan la escala del sistema. */
+.nk-subscription-page small,
+.nk-subscription-admin small { font-size: var(--nk-text-base); }
+.nk-subscription-admin h3 { font-size: var(--nk-text-xl); }
