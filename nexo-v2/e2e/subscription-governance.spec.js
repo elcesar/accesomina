@@ -152,11 +152,11 @@ test('suspensión por no pago exige confirmación y reactivación separada en la
   expect(reactivation.payload).toMatchObject({ reason: 'Pago confirmado QA', regularizationReference: 'PAGO-QA-001', confirmation: 'REACTIVAR' })
 })
 
-test('Operaciones sólo consulta el estado de no pago y no las referencias comerciales', async ({ page }) => {
+test('Operaciones solo consulta el estado de no pago y no las referencias comerciales', async ({ page }) => {
   await fixture(page, { profile: 'OPERATIONS', nonpayment: true, held: true })
   await page.goto('/app/administracion-planes?vista=empresas&empresa=company-qa')
   await page.getByText('Suspensión por no pago', { exact: true }).click()
   await expect(page.getByText('FAC-PRIVADA-QA-001', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Factura vencida QA', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('Tu perfil sólo puede consultar el estado. La reactivación corresponde al Administrador de Nexo Klar.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tu perfil solo puede consultar el estado. La reactivación corresponde al Administrador de Nexo Klar.', { exact: true })).toBeVisible()
 })

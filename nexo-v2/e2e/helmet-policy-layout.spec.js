@@ -194,7 +194,7 @@ test('consulta puede leer la política sin editarla', async ({ page }) => {
   })
   await page.goto('/app/epp')
   const section=page.getByRole('region',{name:'Política de cascos'})
-  await expect(section.getByText('Sólo Prevención o administración puede modificar esta política.')).toBeVisible()
+  await expect(section.getByText('Solo Prevención o administración puede modificar esta política.')).toBeVisible()
   await expect(section.getByRole('button',{name:'Configurar casco'})).toHaveCount(0)
   expect(writes).toEqual([])
 })

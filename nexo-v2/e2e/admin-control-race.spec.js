@@ -3,8 +3,8 @@ import { test, expect } from '@playwright/test'
 const A = '11111111-1111-4111-8111-111111111111'
 const B = '22222222-2222-4222-8222-222222222222'
 const companies = [
-  { id: A, company_name: 'Empresa QA A', rut: '11.111.111-1', status: 'active', is_domian_admin: false },
-  { id: B, company_name: 'Empresa QA B', rut: '22.222.222-2', status: 'active', is_domian_admin: false },
+  { id: A, company_name: 'Empresa QA A', active_users: 1, rut: '11.111.111-1', status: 'active', is_domian_admin: false },
+  { id: B, company_name: 'Empresa QA B', active_users: 2, rut: '22.222.222-2', status: 'active', is_domian_admin: false },
 ]
 const profile = id => ({ tenant_id: id, plan_code: 'esencial', monthly_price_clp: id === A ? 1111 : 2222, setup_price_clp: 0, included_users: 3, included_workers: 10, storage_limit_mb: 100, payment_status: 'cortesia', lifecycle_status: 'activo' })
 const control = id => ({
@@ -415,4 +415,14 @@ test('un respaldo válido de la empresa abierta conserva la descarga y el aviso 
   await expect(dialog).toContainText('Respaldo descargado y registrado en la bitácora.')
   expect(await page.evaluate(() => window.__qaDownloads)).toBe(1)
   expect(await page.evaluate(() => window.__qaGlobalSuccess)).toBe(0)
+})
+
+
+test('concordancia de usuarios en listado y detalle', async ({ page }) => {
+  await mockPortal(page)
+  await page.goto('/app/administracion-clientes')
+  await expect(page.getByRole('row').filter({ hasText: 'Empresa QA A' })).toContainText('1 usuario activo')
+  await expect(page.getByRole('row').filter({ hasText: 'Empresa QA B' })).toContainText('2 usuarios activos')
+  const dialog = await openCompany(page, 'Empresa QA A')
+  await expect(dialog).toContainText('1 usuario activo')
 })
