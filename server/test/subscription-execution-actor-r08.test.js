@@ -1,8 +1,9 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { createSubscriptionRequest, executeSubscriptionRequest, getSubscriptionAuditPage, transitionSubscriptionRequest } from '../subscriptions.js';
+import { createSubscriptionRequest, getSubscriptionAuditPage, processDueSubscriptionRequests, transitionSubscriptionRequest } from '../subscriptions.js';
+import { pool } from '../db.js';
 
 test('audita documentos sin revocar aprobación y atribuye la ejecución programada al sistema', async () => {
  const db = new PGlite();
@@ -30,11 +31,14 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   assert.ok(audit);assert.equal(audit.new_value.documents.quote.number,'QA-quote');
   assert.notEqual(audit.old_value.documents.quote?.number,'QA-quote');
   await transition(scheduler,{action:'schedule',effectiveAt:now.toISOString()});
-  await executeSubscriptionRequest(db,{tenantId:tenant,requestId:req.id,now});
+  mock.method(pool,'connect',async()=>({query:(...args)=>db.query(...args),release:()=>{}}));
+  const processed=await processDueSubscriptionRequests(tenant,{now});
+  assert.deepEqual(processed,{executed:1,failed:0});
+  assert.deepEqual(await processDueSubscriptionRequests(tenant,{now}),{executed:0,failed:0});
   const event=(await db.query("SELECT user_id,new_value FROM audit_log WHERE action='subscription.changed' AND tenant_id=$1",[tenant])).rows[0];
   assert.equal(event.user_id,null);assert.equal(event.new_value.approvedBy,approver);assert.equal(event.new_value.scheduledBy,scheduler);
   const history=await getSubscriptionAuditPage(db,tenant);
   const execution=history.events.find(item=>item.action==='subscription.changed');
   assert.equal(execution.actorName,'Sistema');assert.equal(execution.newValue.approvedBy,approver);assert.equal(execution.newValue.scheduledBy,scheduler);
- } finally { await db.close(); }
+ } finally { mock.restoreAll(); await db.close(); }
 });
