@@ -1,14 +1,14 @@
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
-async function setup(page, { role = 'rrhh', bookStatus = 403, licensed = false, failState = false } = {}) {
+async function setup(page, { role = 'rrhh', bookStatus = 403, licensed = false, failState = false, companyBookAllowed = false } = {}) {
   let currentBookStatus = bookStatus
   let stateFails = failState
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
     const json = (body, status = 200) => route.fulfill({ json: body, status })
     if (path === '/api/auth/me') return json({ user: { id: 'qa-user', role, permissions: { modules: {} } }, tenant: { id: 'qa-tenant', name: 'Empresa QA' }, csrfToken: 'qa' })
-    if (path === '/api/settings') return json({ settings: { branding: {}, modules: { libroObra: false } } })
+    if (path === '/api/settings') return json({ settings: { branding: {}, modules: { libroObra: companyBookAllowed } } })
     if (path === '/api/subscription') return json(licensed ? { managed: true, canOperate: true, separateServices: { libroObra: { enabled: true, hasContractReference: true } } } : { managed: false, canOperate: true })
     if (path === '/api/subscriptions/admin/access') return json({ capabilities: ['read'] })
     if (path === '/api/state') {
@@ -47,7 +47,7 @@ for (const width of [390, 1440]) {
 }
 
 test('error técnico de Libro de Obra se informa y permite reintentar sin ocultar otros reportes', async ({ page }) => {
-  const fixture = await setup(page, { role: 'client_admin', bookStatus: 500 })
+  const fixture = await setup(page, { role: 'client_admin', bookStatus: 500, companyBookAllowed: true })
   await page.goto('/app/reportes')
   await expect(page.getByRole('alert').filter({ hasText: 'No fue posible cargar Libro de Obra' })).toBeVisible()
   await page.getByRole('tab', { name: /Reportes de clientes, contratos y proyectos/ }).click()

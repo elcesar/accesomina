@@ -60,7 +60,7 @@ function ModuleOutlet() {
     const reason = companyDisabled
       ? 'Este módulo no está habilitado para tu empresa.'
       : 'Este módulo no está asignado a tu cuenta o tu perfil no permite el acceso.'
-    return <section className="nk-module-page"><div className="nk-module-empty" role="alert"><b>Módulo no habilitado</b><span>{reason} Si necesitas acceso, solicita ayuda al administrador de tu empresa.</span></div></section>
+    return <section className="nk-module-page"><div className="nk-module-empty" role="alert"><h1 className="nk-module-empty-title">Módulo no habilitado</h1><span>{reason} Si necesitas acceso, solicita ayuda al administrador de tu empresa.</span></div></section>
   }
   if ((['configuracion', 'usuarios', 'bitacora', 'privacidad'].includes(moduleKey) || pathname === '/app/transferencia') && !isCompanyAdmin) {
     return <ErrorPage as="section" code="Error 403" title="No tienes permiso para acceder" description="Esta vista está disponible sólo para administradores de la empresa. Solicita acceso a tu administrador." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app">Ir al panel</Link>} />

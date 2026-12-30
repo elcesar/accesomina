@@ -1,8 +1,12 @@
 import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
+import { useModuleAccess } from '../services/module-access.jsx'
+import { useSubscription } from '../services/subscription.jsx'
+import { useAuth } from '../services/auth.jsx'
+import { requiresExplicitModuleGrant } from '../../../shared/role-access.js'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { localDate } from '../services/calendar-date.js'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconCategory, IconChartBar, IconDownload, IconFiles, IconRefresh, IconStack2 } from '@tabler/icons-react'
 import { api } from '../services/api.js'
 import { operationalAlerts } from '../services/operational-alerts.js'
@@ -102,27 +106,37 @@ function downloadCsv(category, collections, onlyKey) {
 
 export default function ReportesPage() {
   const operationalCalendar = useOperationalCalendar()
+  const { isEnabled } = useModuleAccess()
+  const { summary } = useSubscription()
+  const { session } = useAuth()
+  const explicitGrantRequired = requiresExplicitModuleGrant(session?.user?.role, 'libroObra')
+  const bookService = summary?.separateServices?.libroObra
+  const serviceAvailable = Boolean(bookService?.enabled && (!bookService.endsAt || Date.parse(bookService.endsAt) > Date.now()) && (!explicitGrantRequired || bookService.hasContractReference === true))
+  const canReadBook = isEnabled('libroObra') && (!(summary?.managed || explicitGrantRequired) || serviceAvailable)
   const [state, setState] = useState({})
   const [categoryId, setCategoryId] = useState('ejecutivos')
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
   const [bookStatus, setBookStatus] = useState('loading')
+  const loadEpoch = useRef(0)
 
   const load = async () => {
+    const epoch = ++loadEpoch.current
     setLoading(true); setNotice(''); setBookStatus('loading')
     try {
-      const [stateResult, bookResult] = await Promise.allSettled([api.get('/state'), api.get('/work-books/entries')])
+      const [stateResult, bookResult] = await Promise.allSettled([api.get('/state'), canReadBook ? api.get('/work-books/entries') : Promise.resolve(null)])
+      if (epoch !== loadEpoch.current) return
       if (stateResult.status === 'rejected') throw stateResult.reason
       const result = stateResult.value
-      const bookStatus = bookResult.status === 'fulfilled' ? 'available' : bookResult.reason?.status === 403 ? 'denied' : 'error'
+      const bookStatus = !canReadBook ? 'denied' : bookResult.status === 'fulfilled' ? 'available' : bookResult.reason?.status === 403 ? 'denied' : 'error'
       setBookStatus(bookStatus)
       setState({ ...(result?.state || result || {}), workBookEntries: bookResult.status === 'fulfilled' ? rows(bookResult.value) : [] })
     }
-    catch (error) { setState({}); setBookStatus('error'); setNotice(error?.message || 'No fue posible cargar la información.') }
-    finally { setLoading(false) }
+    catch (error) { if (epoch === loadEpoch.current) { setState({}); setBookStatus('error'); setNotice(error?.message || 'No fue posible cargar la información.') } }
+    finally { if (epoch === loadEpoch.current) setLoading(false) }
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => { load(); return () => { loadEpoch.current += 1 } }, [canReadBook, session?.user?.id, session?.tenant?.id])
 
   const evidence = useEvidenceAvailability(rows(state.trabajadores))
   const selected = CATEGORIES.find(item => item.id === categoryId) || CATEGORIES[0]
