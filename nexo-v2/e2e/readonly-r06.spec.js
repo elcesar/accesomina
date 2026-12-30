@@ -61,7 +61,7 @@ test('consulta mantiene visibles y bloqueadas las acciones de escritura señalad
   await expect(page.locator('select[data-readonly-edit]')).toBeDisabled()
   await page.goto('/app/habilitacion-cliente')
   await expect(page.getByRole('button', { name: 'Cargar' }).first()).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Link' }).first()).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Agregar enlace' }).first()).toBeDisabled()
   await expect(page.getByRole('combobox', { name: 'Filtrar por clientes' })).toBeEnabled()
   expect(writes).toEqual([])
 })
