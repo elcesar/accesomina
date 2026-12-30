@@ -122,7 +122,7 @@ function RequestEditor({ request, tenantId, company, currentContract, onSaved, c
       if (Object.keys(attached).length && !['cancel', 'reject', 'execute'].includes(action)) values.documents = attached
       const result = await api.patch(`${prefix}/companies/${tenantId}/requests/${request.id}`, values, { feedback: false }); key.current = requestKey(); const executionNotice = action === 'execute' && request.type === 'INITIAL' && result.tenantActivated ? (result.invitation?.status === 'sent' ? 'La contratación inicial se ejecutó y se envió la invitación para crear la contraseña del administrador.' : 'La contratación inicial se ejecutó, pero no se pudo entregar la invitación. Reenvíala desde Usuarios y permisos o restablece el acceso antes de informar a la empresa.') : ''; await onSaved(executionNotice)
     }
-    catch (error) { setFailure(errorMessage(error)) }
+    catch (error) { setFailure(error?.code === 'SUBSCRIPTION_NOT_DUE' ? (request.effectiveAt ? `El cambio se podrá ejecutar desde ${dateTime(request.effectiveAt)}. Actualiza la solicitud si cambió la fecha acordada.` : 'Todavía no se cumple la fecha acordada. Actualiza la solicitud y revisa su fecha efectiva.') : errorMessage(error)) }
     finally { setBusy(false) }
   }
   const submit = event => {
@@ -147,7 +147,8 @@ function RequestEditor({ request, tenantId, company, currentContract, onSaved, c
         const doc = documents[kind], old = previous[kind] || {}
         const changed = doc.number !== (old.number || '') || doc.fileId !== fileIdOf(old)
         const metadata = doc.netAmount !== '' || doc.issuedAt || doc.status || doc.responsible || doc.observations
-        if ((doc.number || doc.fileId) && (changed || metadata)) {
+        const requiredNew = action === 'schedule' && paid && !old.number && !fileIdOf(old)
+        if ((doc.number || doc.fileId || requiredNew) && (changed || metadata || requiredNew)) {
           if (doc.netAmount === '' || !Number.isSafeInteger(Number(doc.netAmount)) || Number(doc.netAmount) < 0 || Number(doc.netAmount) > 1e12) errors[`${kind}-netAmount`] = 'Ingresa el monto neto en CLP, sin decimales, entre 0 y 1.000.000.000.000.'
           if (!/^\d{4}-\d{2}-\d{2}$/.test(doc.issuedAt) || Number.isNaN(Date.parse(doc.issuedAt))) errors[`${kind}-issuedAt`] = 'Registra la fecha de emisión del documento.'
           if (!['DRAFT', 'ISSUED', 'ACCEPTED', 'PAID', 'CANCELLED'].includes(doc.status)) errors[`${kind}-status`] = 'Selecciona el estado documental.'

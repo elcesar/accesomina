@@ -18,7 +18,7 @@ const fixtureSummary = ({ code = 'LA_UNION', status = 'ACTIVE', legacy = false, 
   const plan = fixtureCatalog().plans.find(item => item.code === code)
   return { legacy, managed: !legacy, canOperate: legacy || status !== 'SUSPENDED', freeEligible: !legacy, daysRemaining: code === 'FREE' ? 120 : null, contract: legacy ? null : { id: 'contract-qa', planCode: plan.code, planName: plan.name, status, workerLimit: plan.workerLimit, monthlyNetPrice: plan.monthlyPrice, currency: 'CLP', startsAt: '2026-11-05T10:00:00Z', endsAt: code === 'FREE' ? '2027-05-05T10:00:00Z' : '2026-12-05T10:00:00Z' }, capacity: { base: plan.workerLimit, additional: 0, total: plan.workerLimit, used, available: plan.workerLimit - used, overCapacity: 0 }, packages: [], requests: [], separateServices: { libroObra: { enabled: false }, oportunidades: { enabled: false } } }
 }
-async function fixture(page, { role = null, summary = fixtureSummary(), stalePrice = false, quotePricing = false } = {}) {
+async function fixture(page, { role = null, summary = fixtureSummary(), stalePrice = false, quotePricing = false, notDue = false } = {}) {
   const catalog = fixtureCatalog()
   if (quotePricing) {
     for (const item of catalog.plans) if (item.code !== 'FREE') Object.assign(item, { monthlyPrice: null, priceVisibility: 'QUOTE' })
@@ -56,6 +56,7 @@ async function fixture(page, { role = null, summary = fixtureSummary(), stalePri
     if (path === '/api/subscriptions/admin/companies/company-qa/requests' && method === 'POST') { state.summary.requests.push({ id: 'request-qa', ...payload, status: 'REQUESTED' }); return json({ request: state.summary.requests.at(-1) }, 201) }
     if (path === '/api/subscriptions/admin/companies/company-qa/documents') { state.uploads++; return json({ id: `file-qa-${state.uploads}`, original_name: 'Documento QA.pdf' }, 201) }
     if (/\/api\/subscriptions\/admin\/companies\/company-qa\/requests\//.test(path)) {
+      if (notDue && payload.action === 'execute') return json({ error: 'SUBSCRIPTION_NOT_DUE', message: 'Todavía no se cumple la fecha acordada.' }, 409)
       const item = state.summary.requests.find(row => row.id === path.split('/').at(-1)); Object.assign(item, { documents: payload.documents, effectiveAt: payload.effectiveAt, status: ({ review: 'UNDER_REVIEW', approve: 'APPROVED', schedule: 'SCHEDULED', execute: 'EXECUTED', reject: 'REJECTED', cancel: 'CANCELLED' })[payload.action] || item.status }); return json({ request: item })
     }
     if (path === '/api/subscriptions/admin/companies/company-qa/services') { state.summary.separateServices = payload.services; return json({ services: payload.services }) }
@@ -411,6 +412,11 @@ test('administración publica versión sin reescribir contrato y valida document
   await page.locator('#request-request-qa-reason').fill('Programación QA aprobada.')
   await page.getByRole('button', { name: 'Programar', exact: true }).click()
   await expect(page.locator('#request-request-qa-quote-number')).toBeFocused()
+  for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
+    await expect(page.locator(`#request-request-qa-${kind}-number`)).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.locator(`#request-request-qa-${kind}-file`)).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.locator(`#request-request-qa-${kind}-responsible`)).toHaveAttribute('aria-invalid', 'true')
+  }
   expect(state.calls.filter(item => item.method === 'PATCH')).toHaveLength(0)
   for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
     await page.locator(`#request-request-qa-${kind}-number`).fill(`${kind}-QA-001`)
@@ -463,3 +469,16 @@ test('una recomendación inferior prepara reducción en vez de una mejora invál
   await expect(page.locator('#subscription-request-plan')).toHaveValue('LA_UNION')
 })
 
+
+test('ejecución anticipada explica la fecha efectiva en lugar de error genérico', async ({ page }) => {
+  const summary = fixtureSummary()
+  summary.requests = [{ id: 'request-qa', tenantId: 'company-qa', type: 'UPGRADE', planCode: 'PURRANQUE', status: 'SCHEDULED', effectiveAt: '2035-12-29T21:18:00.000Z', documents: { quote: { number: 'Q-1', fileId: 'quote-qa', acceptedAt: '2026-01-01T00:00:00Z' }, purchaseOrder: { number: 'OC-1', fileId: 'order-qa' }, invoice: { number: 'F-1', fileId: 'invoice-qa' } }, proposal: { monthlyNetPrice: 2000, currency: 'CLP' } }]
+  const state = await fixture(page, { role: 'domian_admin', summary, notDue: true })
+  await page.goto('/app/administracion-planes?empresa=company-qa')
+  await page.locator('#request-request-qa-reason').fill('Ejecutar cambio QA')
+  await page.getByRole('button', { name: 'Ejecutar cambio', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Ejecutar cambio', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toContainText('2035')
+  expect(state.summary.requests[0].status).toBe('SCHEDULED')
+})
