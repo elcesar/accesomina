@@ -31,7 +31,8 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   assert.ok(audit);assert.equal(audit.new_value.documents.quote.number,'QA-quote');
   assert.notEqual(audit.old_value.documents.quote?.number,'QA-quote');
   await transition(scheduler,{action:'schedule',effectiveAt:now.toISOString()});
-  mock.method(pool,'connect',async()=>({query:(...args)=>db.query(...args),release:()=>{}}));
+  let failNextExecution=false;
+  mock.method(pool,'connect',async()=>({query:(sql,...args)=>{if(failNextExecution&&String(sql).includes('SELECT status FROM tenants')){failNextExecution=false;throw Object.assign(new Error('QA simulated failure'),{code:'QA_FAILURE'});}return db.query(sql,...args)},release:()=>{}}));
   const processed=await processDueSubscriptionRequests(tenant,{now});
   assert.deepEqual(processed,{executed:1,failed:0});
   assert.deepEqual(await processDueSubscriptionRequests(tenant,{now}),{executed:0,failed:0});
@@ -40,5 +41,26 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   const history=await getSubscriptionAuditPage(db,tenant);
   const execution=history.events.find(item=>item.action==='subscription.changed');
   assert.equal(execution.actorName,'Sistema');assert.equal(execution.newValue.approvedBy,approver);assert.equal(execution.newValue.scheduledBy,scheduler);
+  // A failed scheduled attempt is not duplicated; the explicit manual retry
+  // records its real actor, while preserving approval and scheduling actors.
+  const second='33333333-3333-4333-8333-333333333333';
+  await db.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin) VALUES($1,'qa-second','Otra QA','77.777.777-7','qa2@example.test','active',false)",[second]);
+  await db.query("INSERT INTO tenant_module_state(tenant_id,module_key,data) VALUES($1,'trabajadores','[]')",[second]);
+  const req2=await createSubscriptionRequest(db,{tenantId:second,userId:requester,input:{type:'INITIAL',planCode:'LA_UNION',reason:'Solicitud ficticia segunda',idempotencyKey:'qa-auditoria-r08-second'},now});
+  const change2=(userId,input)=>transitionSubscriptionRequest(db,{tenantId:second,requestId:req2.id,userId,input:{reason:'Validación QA',...input},now});
+  await change2(approver,{action:'review'});await change2(approver,{action:'approve'});
+  const docs2={};
+  for(const name of ['quote','purchaseOrder','invoice']){
+   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[second,requester,`qa2/${name}`])).rows[0];
+   docs2[name]={number:`QA2-${name}`,fileId:file.id,netAmount:req2.proposal.monthlyNetPrice,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Ficticio',...(name==='quote'?{acceptedAt:now.toISOString()}:{})};
+  }
+  await change2(scheduler,{action:'schedule',documents:docs2,effectiveAt:now.toISOString()});
+  failNextExecution=true;
+  assert.deepEqual(await processDueSubscriptionRequests(second,{now}),{executed:0,failed:1});
+  assert.equal((await db.query('SELECT status FROM subscription_requests WHERE id=$1',[req2.id])).rows[0].status,'EXECUTION_FAILED');
+  await change2(scheduler,{action:'execute'});
+  const manual=(await db.query("SELECT user_id,new_value FROM audit_log WHERE action='subscription.changed' AND tenant_id=$1",[second])).rows[0];
+  assert.equal(manual.user_id,scheduler);assert.equal(manual.new_value.approvedBy,approver);assert.equal(manual.new_value.scheduledBy,scheduler);
+
  } finally { mock.restoreAll(); await db.close(); }
 });
