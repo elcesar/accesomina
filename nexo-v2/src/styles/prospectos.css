@@ -59,3 +59,10 @@
 .nk-follow-list{display:flex;flex-direction:column;gap:var(--nk-space-2);margin-top:var(--nk-space-4);max-height:calc(var(--nk-space-20) * 3);overflow:auto}
 .nk-follow-list>div{border:var(--nk-stroke-thin) solid var(--nk-line);border-radius:var(--nk-radius-md);padding:var(--nk-space-2);display:flex;flex-direction:column;gap:var(--nk-space-1)}
 .nk-follow-list span,.nk-follow-list small{font:var(--nk-font-caption);color:var(--nk-ink-2)}
+
+@media (max-width: 767px) {
+  .nk-opportunity-table .nk-row-actions button {
+    min-width: var(--nk-touch-min);
+    min-height: var(--nk-touch-min);
+  }
+}
