@@ -13,12 +13,13 @@ async function mockReports(page, { failInitially = false } = {}) {
     if (path === '/api/auth/me') return json({ user: { id: 'qa-admin', role: 'client_admin', nombre: 'Administrador QA' }, tenant: { id: 'qa-tenant', name: 'Empresa QA' } })
     if (path === '/api/settings') return json({ settings: {} })
     if (path === '/api/state') {
-      if (fail) { fail = false; return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'SERVER_ERROR' }) }) }
+      if (fail) { return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'SERVER_ERROR' }) }) }
       return json({ state })
     }
     if (path === '/api/work-books/entries') return json([])
     return json({})
   })
+  return { recover: () => { fail = false } }
 }
 
 test('Reportes abre y todas las categorías conservan la navegación', async ({ page }) => {
@@ -54,9 +55,10 @@ test('las restricciones se cuentan y se exportan en personas y cumplimiento', as
 })
 
 test('un fallo de carga muestra el error y permite reintentar sin perder el menú', async ({ page }) => {
-  await mockReports(page, { failInitially: true })
+  const backend = await mockReports(page, { failInitially: true })
   await page.goto('/app/reportes')
   await expect(page.locator('.nk-form-message')).toBeVisible()
+  backend.recover()
   await page.getByRole('button', { name: 'Actualizar', exact: true }).click()
   await expect(page.locator('.nk-form-message')).toHaveCount(0)
   await page.getByRole('tab', { name: /Reportes de trabajadores/ }).click()
