@@ -35,16 +35,16 @@ beforeEach(async()=>{
 const tx=fn=>withTenant(TENANT,fn),workers=n=>Array.from({length:n},(_,i)=>({id:`worker-${i}`,rut:`invalid-${i}`,nombre:`Persona ${i}`}));
 async function setWorkers(n){await db.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[TENANT,JSON.stringify(workers(n))]);}
 async function free(now=NOW){return tx(client=>activateFreeSubscription(client,{tenantId:TENANT,userId:ADMIN,now}));}
-async function documents(tenantId=TENANT){
+async function documents(tenantId=TENANT,requestId=null){
  const result={};
- for(const name of ['quote','purchaseOrder','invoice']){const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenantId,tenantId===TENANT?ADMIN:null,`qa/subscription/${++sequence}`])).rows[0];result[name]={number:`QA-${name}-${sequence}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt:NOW.toISOString()}:{})};}
+ for(const name of ['quote','purchaseOrder','invoice']){const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenantId,tenantId===TENANT?ADMIN:null,`qa/subscription/${++sequence}`])).rows[0];if(requestId)await db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[tenantId,requestId,file.id,SUPER]);result[name]={number:`QA-${name}-${sequence}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt:NOW.toISOString()}:{})};}
  return result;
 }
 async function request(input={}){return tx(client=>createSubscriptionRequest(client,{tenantId:TENANT,userId:ADMIN,input:{type:'INITIAL',planCode:'LA_UNION',reason:'Solicitud QA',idempotencyKey:`request-qa-${++sequence}`,...input},now:NOW}));}
 async function transition(requestId,input,now=NOW){return tx(client=>transitionSubscriptionRequest(client,{tenantId:TENANT,requestId,userId:SUPER,input:{reason:'Decisión QA',...input},now}));}
 async function schedule(row,{effectiveAt=NOW,docs,immediateChangeTerms}={}){
  await transition(row.id,{action:'review'});await transition(row.id,{action:'approve'});
- const supplied=docs||await documents();if(!docs)supplied.quote.netAmount=row.proposal.monthlyNetPrice;
+ const supplied=docs||await documents(TENANT,row.id);if(!docs)supplied.quote.netAmount=row.proposal.monthlyNetPrice;
  return transition(row.id,{action:'schedule',effectiveAt:effectiveAt.toISOString(),documents:supplied,...(immediateChangeTerms?{immediateChangeTerms}:{})});
 }
 async function paid(code='LA_UNION',packages=[]){const row=await request({planCode:code,packages});await schedule(row);await transition(row.id,{action:'execute'});return tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));}
@@ -116,7 +116,7 @@ test('workflow requires review, approval, private documents, acceptance and an e
  const r=await request();await assert.rejects(()=>transition(r.id,{action:'execute'}),{code:'SUBSCRIPTION_REQUEST_STATE'});
  await transition(r.id,{action:'review'});await transition(r.id,{action:'approve'});
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString()}),{code:'SUBSCRIPTION_DOCUMENT_REQUIRED'});
- const docs=await documents();delete docs.quote.acceptedAt;
+ const docs=await documents(TENANT,r.id);delete docs.quote.acceptedAt;
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:docs}),{code:'SUBSCRIPTION_ACCEPTANCE_REQUIRED'});
  docs.quote.acceptedAt=new Date(NOW.getTime()+86400000).toISOString();
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:docs}),{code:'SUBSCRIPTION_ACCEPTANCE_REQUIRED'});
@@ -127,7 +127,7 @@ test('workflow requires review, approval, private documents, acceptance and an e
 test('foreign, deleted and uncleared commercial attachments cannot satisfy activation evidence',async()=>{
  const r=await request(),docs=await documents(OTHER);await transition(r.id,{action:'review'});await transition(r.id,{action:'approve'});
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:docs}),{code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
- const own=await documents();await db.query("UPDATE file_objects SET malware_status='pending' WHERE id=$1",[own.invoice.fileId]);
+ const own=await documents(TENANT,r.id);await db.query("UPDATE file_objects SET malware_status='pending' WHERE id=$1",[own.invoice.fileId]);
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:own}),{code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
 });
 test('downgrade rechecks workers after approval without deleting data or releasing capacity by inhabilitation',async()=>{
@@ -147,7 +147,7 @@ test('paid grace is calendar-based, exact at end and never extended by a late li
  assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT))).contract.graceEndsAt,s.contract.graceEndsAt);
 });
 test('monthly renewal anchors the original day across February and cancels obsolete reminders atomically',async()=>{
- const start=new Date('2027-01-31T13:00:00Z');const r=await request();await transition(r.id,{action:'review'},start);await transition(r.id,{action:'approve'},start);await transition(r.id,{action:'schedule',effectiveAt:start.toISOString(),documents:await documents()},start);await transition(r.id,{action:'execute'},start);
+ const start=new Date('2027-01-31T13:00:00Z');const r=await request();await transition(r.id,{action:'review'},start);await transition(r.id,{action:'approve'},start);await transition(r.id,{action:'schedule',effectiveAt:start.toISOString(),documents:await documents(TENANT,r.id)},start);await transition(r.id,{action:'execute'},start);
  const original=await tx(c=>getSubscriptionSummary(c,TENANT,{now:start}));assert.equal(original.contract.endsAt,'2027-02-28T13:00:00.000Z');
  const renewal=await request({type:'RENEWAL'}),effective=new Date(original.contract.endsAt);await schedule(renewal,{effectiveAt:effective});await transition(renewal.id,{action:'execute'},effective);
  const renewed=await tx(c=>getSubscriptionSummary(c,TENANT,{now:effective}));assert.equal(renewed.contract.endsAt,'2027-03-31T13:00:00.000Z');assert.notEqual(renewed.contract.id,original.contract.id);
@@ -265,6 +265,7 @@ test('a pending paid initial request activates the tenant only after the authori
  const docs={};
  for(const name of ['quote','purchaseOrder','invoice']){
   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','pending-initial','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[pendingTenant,pendingAdmin,`qa/pending/${name}`])).rows[0];
+  await db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[pendingTenant,created.id,file.id,SUPER]);
   docs[name]={number:`PENDING-${name}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento QA',...(name==='quote'?{acceptedAt:NOW.toISOString()}: {})};
  }
  const act=input=>withTenant(pendingTenant,client=>transitionSubscriptionRequest(client,{tenantId:pendingTenant,requestId:created.id,userId:SUPER,input:{reason:'Decisión independiente QA',...input},now:NOW}));
@@ -301,7 +302,7 @@ test('manual paid renewal of trial requires independent approval and retains UF 
  await transition(renewal.id,{action:'review'});
  await assert.rejects(()=>tx(c=>transitionSubscriptionRequest(c,{tenantId:TENANT,requestId:renewal.id,userId:ADMIN,input:{action:'approve',reason:'QA independiente'},now:NOW})),{code:'SUBSCRIPTION_SELF_APPROVAL_DENIED'});
  await transition(renewal.id,{action:'approve'});
- const docs=await documents();docs.quote.netAmount=12345;
+ const docs=await documents(TENANT,renewal.id);docs.quote.netAmount=12345;
  await transition(renewal.id,{action:'schedule',effectiveAt:trial.contract.endsAt,documents:docs});
  await assert.rejects(()=>transition(renewal.id,{action:'execute'}),{code:'SUBSCRIPTION_NOT_DUE'});
  const due=new Date(trial.contract.endsAt);
@@ -360,7 +361,7 @@ test('historic CLP package snapshot survives newer UF offers and package retirem
  await transition(change.id,{action:'review'});
  await assert.rejects(()=>tx(c=>transitionSubscriptionRequest(c,{tenantId:TENANT,requestId:change.id,userId:ADMIN,input:{action:'approve',reason:'QA propia no válida'},now:NOW})),{code:'SUBSCRIPTION_SELF_APPROVAL_DENIED'});
  await transition(change.id,{action:'approve'});
- const docs=await documents();docs.quote.netAmount=12345;const due=new Date(after.contract.endsAt);
+ const docs=await documents(TENANT,change.id);docs.quote.netAmount=12345;const due=new Date(after.contract.endsAt);
  await transition(change.id,{action:'schedule',effectiveAt:due.toISOString(),documents:docs});
  unchanged=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));assert.equal(unchanged.contract.id,oldId);
  await assert.rejects(()=>transition(change.id,{action:'execute'}),{code:'SUBSCRIPTION_NOT_DUE'});
@@ -385,7 +386,7 @@ test('historical Free stays unchanged; late paid continuity rejects backdated sc
  assert.equal(renewal.proposal.monthlyNetPriceUfCents,200);
  await transition(renewal.id,{action:'review'},approval);
  await transition(renewal.id,{action:'approve'},approval);
- const docs=await documents();docs.quote.netAmount=150000;docs.quote.acceptedAt=approval.toISOString();
+ const docs=await documents(TENANT,renewal.id);docs.quote.netAmount=150000;docs.quote.acceptedAt=approval.toISOString();
  await assert.rejects(()=>transition(renewal.id,{action:'schedule',effectiveAt:expired.toISOString(),documents:docs},approval),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});
  const scheduledAt=new Date(approval.getTime()+3600000);
  await assert.rejects(()=>transition(renewal.id,{action:'schedule',effectiveAt:approval.toISOString(),documents:docs},scheduledAt),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});

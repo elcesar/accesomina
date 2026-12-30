@@ -472,7 +472,9 @@ async function requireDocumentLinks(client,tenantId,requestId,documents) {
  for(const name of ['quote','purchaseOrder','invoice']) {
   const document=documents?.[name];
   const fileId=historicalDocumentFileId(document);
-  if(document && (!fileId || !await hasSubscriptionDocumentLink(client,{tenantId,requestId,fileId})))
+  if(document && (!fileId || !(await client.query("SELECT id FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean'",[fileId,tenantId])).rows[0]))
+   fail('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','Un documento comercial no está disponible en esta empresa.',409);
+  if(document && !await hasSubscriptionDocumentLink(client,{tenantId,requestId,fileId}))
    fail('SUBSCRIPTION_DOCUMENT_LINK_REQUIRED','Revisa y vuelve a cargar el archivo de esta solicitud antes de continuar.',409);
  }
 }

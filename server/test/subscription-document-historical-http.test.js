@@ -1,9 +1,20 @@
-import test from 'node:test';
+import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createSubscriptionQaApp } from './subscriptions-http.test.js';
+import os from 'node:os';
+
+// The HTTP fixture imports a frozen configuration: isolate local files before
+// loading it, and do not register the fixture's unrelated test cases here.
+const uploadDir=await fs.mkdtemp(path.join(os.tmpdir(),'nexo-629-docs-'));
+process.env.LOCAL_UPLOAD_DIR=uploadDir;
+process.env.FILE_STORAGE='local';
+const previousMode=process.env.SUBSCRIPTIONS_FIXTURE_SERVER;
+process.env.SUBSCRIPTIONS_FIXTURE_SERVER='1';
+const { createSubscriptionQaApp }=await import('./subscriptions-http.test.js');
+if(previousMode===undefined)delete process.env.SUBSCRIPTIONS_FIXTURE_SERVER;else process.env.SUBSCRIPTIONS_FIXTURE_SERVER=previousMode;
+after(async()=>{await fs.rm(uploadDir,{recursive:true,force:true});});
 
 test('scheduled legacy documents remain blocked until exact historical bytes are uploaded and verified',async()=>{
  const f=await createSubscriptionQaApp();
