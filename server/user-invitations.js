@@ -37,8 +37,18 @@ export async function createUserInvitation(client, { tenantId, userId, requested
   return { token, url, ...row };
 }
 
-export async function deliverUserInvitation({ email,fullName,companyName,companyRut,url,smtpConfig=config.smtp,createTransport=nodemailer.createTransport,timeoutMs=25_000 }) {
+export async function deliverUserInvitation({ email,fullName,companyName,companyRut,url,role,smtpConfig=config.smtp,createTransport=nodemailer.createTransport,timeoutMs=25_000 }) {
   if (!passwordResetSmtpReadiness(smtpConfig).configured) return { delivered:false,reason:'SMTP_NOT_CONFIGURED' };
+  const globalAdministrator = role === 'domian_admin';
+  const introduction = globalAdministrator
+    ? 'Te dieron acceso a la administración global de Nexo Klar.'
+    : `Te dieron acceso a ${companyName || 'tu empresa'} en Nexo Klar.`;
+  const introductionHtml = globalAdministrator
+    ? 'Te dieron acceso a la administración global de Nexo Klar.'
+    : `Te dieron acceso a <strong>${escapeHtml(companyName || 'tu empresa')}</strong> en Nexo Klar.`;
+  const support = globalAdministrator
+    ? 'Si no esperabas esta invitación, contacta al equipo de Nexo Klar.'
+    : 'Si no esperabas esta invitación, contacta al administrador de tu empresa.';
   let timer,smtp;
   try {
     smtp = createTransport({ host:smtpConfig.host,port:Number(smtpConfig.port),secure:smtpConfig.secure===true,
@@ -48,8 +58,8 @@ export async function deliverUserInvitation({ email,fullName,companyName,company
       reject(Object.assign(new Error('SMTP invitation deadline exceeded'),{code:'ETIMEDOUT'}));
     },timeoutMs);});
     const result = await Promise.race([deadline,smtp.sendMail({ from:smtpConfig.from,to:email,subject:'Tu acceso a Nexo Klar',
-      text:`Hola ${fullName || ''},\n\nTe dieron acceso a ${companyName || 'tu empresa'} en Nexo Klar.\nRUT de la empresa: ${companyRut}\nCorreo de acceso: ${email}\n\nCrea tu contraseña personal con este enlace de un solo uso, válido durante 24 horas:\n${url}\n\nDespués ingresa con el RUT de la empresa, tu correo y tu contraseña. La plataforma te guiará para configurar la doble autenticación. Si no esperabas esta invitación, contacta al administrador de tu empresa.`,
-      html:`<p>Hola ${escapeHtml(fullName)},</p><p>Te dieron acceso a <strong>${escapeHtml(companyName || 'tu empresa')}</strong> en Nexo Klar.</p><p>RUT de la empresa: ${escapeHtml(companyRut)}<br>Correo de acceso: ${escapeHtml(email)}</p><p><a href="${escapeHtml(url)}">Crear mi contraseña personal</a></p><p>El enlace es de un solo uso y vence en 24 horas. Después ingresa con el RUT de la empresa, tu correo y tu contraseña. La plataforma te guiará para configurar la doble autenticación.</p><p>Si no esperabas esta invitación, contacta al administrador de tu empresa.</p>` })]);
+      text:`Hola ${fullName || ''},\n\n${introduction}\nRUT de la empresa: ${companyRut}\nCorreo de acceso: ${email}\n\nCrea tu contraseña personal con este enlace de un solo uso, válido durante 24 horas:\n${url}\n\nDespués ingresa con el RUT de la empresa, tu correo y tu contraseña. La plataforma te guiará para configurar la doble autenticación. ${support}`,
+      html:`<p>Hola ${escapeHtml(fullName)},</p><p>${introductionHtml}</p><p>RUT de la empresa: ${escapeHtml(companyRut)}<br>Correo de acceso: ${escapeHtml(email)}</p><p><a href="${escapeHtml(url)}">Crear mi contraseña personal</a></p><p>El enlace es de un solo uso y vence en 24 horas. Después ingresa con el RUT de la empresa, tu correo y tu contraseña. La plataforma te guiará para configurar la doble autenticación.</p><p>${support}</p>` })]);
     const recipient = String(email).trim().toLowerCase();
     if (!Array.isArray(result?.accepted) || !result.accepted.some(address => String(address).trim().toLowerCase() === recipient)) return {delivered:false,reason:'DELIVERY_FAILED'};
     return { delivered:true };
@@ -63,7 +73,7 @@ export function logInvitationEvent({ requestId='' }, logger=console.error) {
 }
 
 export async function sendAndRecordUserInvitation({ tenantId,user,invitation,companyName,companyRut,requestedBy,requestId='',deliver=deliverUserInvitation }) {
-  const delivery = await deliver({email:user.email,fullName:user.full_name,companyName,companyRut,url:invitation.url});
+  const delivery = await deliver({email:user.email,fullName:user.full_name,role:user.role,companyName,companyRut,url:invitation.url});
   const reason = delivery.delivered ? null : FAILURE_CODES.has(delivery.reason) ? delivery.reason : 'DELIVERY_FAILED';
   try {
     return await withTenant(tenantId,async client => {
