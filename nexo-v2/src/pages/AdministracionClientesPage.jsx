@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { IconDownload, IconKey, IconRefresh, IconSettings, IconX } from '@tabler/icons-react'
 import { api } from '../services/api.js'
+import { isValidRut } from '../services/rut.js'
 import { useAuth } from '../services/auth.jsx'
 import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { useConfirmation } from '../services/useConfirmation.js'
@@ -66,6 +67,7 @@ export default function AdministracionClientesPage() {
   const [cleanups, setCleanups] = useState([]); const [cleanupsLoading, setCleanupsLoading] = useState(true); const [cleanupError, setCleanupError] = useState(''); const [cleanupMessage, setCleanupMessage] = useState('')
   const [tenantLoadError, setTenantLoadError] = useState(''); const [retryingCleanup, setRetryingCleanup] = useState('')
   const [subscriptionCatalog, setSubscriptionCatalog] = useState(null); const [newCompany, setNewCompany] = useState(emptyNewCompany)
+  const [companyFieldErrors, setCompanyFieldErrors] = useState({})
   const [creatingCompany, setCreatingCompany] = useState(false); const [newCompanyError, setNewCompanyError] = useState(''); const [createdCompany, setCreatedCompany] = useState(null)
   const [erasureError, setErasureError] = useState(''); const [erasureUncertain, setErasureUncertain] = useState(false); const [erasureFieldError, setErasureFieldError] = useState(false)
   const erasureRunning = useRef(false); const cleanupRunning = useRef(false); const loadSequence = useRef(0); const tenantListSequence = useRef(0); const tenantCreationRequest = useRef(null); const erasureDialogRef = useRef(null); const erasureConfirmationRef = useRef(null); const cleanupHeadingRef = useRef(null)
@@ -117,9 +119,26 @@ export default function AdministracionClientesPage() {
     return () => { document.removeEventListener('keydown', keydown); if (opener?.isConnected) opener.focus(); else cleanupHeadingRef.current?.focus() }
   }, [tenantToErase])
   const setValue = (key, value) => setForm(current => ({ ...current, [key]: value }))
-  const setNewCompanyValue = (key, value) => setNewCompany(current => ({ ...current, [key]: value }))
+  const setNewCompanyValue = (key, value) => {
+    setNewCompany(current => ({ ...current, [key]: value }))
+    setCompanyFieldErrors(current => ({ ...current, [key]: '' }))
+  }
+  const validateCompanyField = (key, value) => {
+    const text = String(value || '').trim()
+    if (!text) return 'Este campo es obligatorio.'
+    if (key === 'rut' && !isValidRut(text)) return 'Ingresa un RUT de empresa válido.'
+    if ((key === 'companyName' || key === 'adminName') && text.length < 3) return 'Ingresa al menos 3 caracteres.'
+    if (key === 'email' && !/^\S+@\S+\.\S+$/.test(text)) return 'Ingresa un correo válido.'
+    return ''
+  }
+  const validateCompanyOnBlur = key => setCompanyFieldErrors(current => ({ ...current, [key]: validateCompanyField(key, newCompany[key]) }))
   const createCompany = event => {
     event.preventDefault(); if (creatingCompany) return
+    const fields = ['companyName', 'rut', 'adminName', 'email', 'phone', 'planCode']
+    const errors = Object.fromEntries(fields.map(key => [key, validateCompanyField(key, newCompany[key])]))
+    setCompanyFieldErrors(errors)
+    const firstInvalid = fields.find(key => errors[key])
+    if (firstInvalid) { document.getElementById(`new-company-${firstInvalid}`)?.focus(); return }
     const plans = currentPublishedPlans(subscriptionCatalog), selectedPlan = plans.find(plan => plan.code === newCompany.planCode)
     if (!selectedPlan) { setNewCompanyError('Selecciona un plan vigente antes de crear la empresa.'); return }
     const selectedPackages = []
@@ -148,7 +167,7 @@ export default function AdministracionClientesPage() {
         const payload = { ...preparedPayload, idempotencyKey: tenantCreationRequest.current || (tenantCreationRequest.current = tenantCreationRequestKey()) }
         try {
           const result = await api.post('/tenants', payload, { feedback: false })
-          setCreatedCompany(result); setNewCompany(emptyNewCompany); tenantCreationRequest.current = null
+          setCreatedCompany(result); setNewCompany(emptyNewCompany); setCompanyFieldErrors({}); tenantCreationRequest.current = null
           if (result?.idempotentReplay) {
             setMessage(result.accessRecoveryRequired
               ? 'La empresa ya se había creado en un intento anterior. Por seguridad no se vuelve a mostrar la credencial temporal: usa Restablecer acceso si debes entregarle un nuevo acceso al administrador.'
@@ -346,14 +365,14 @@ export default function AdministracionClientesPage() {
     {tenantLoadError && <p className="nk-field-error" role="alert">{tenantLoadError}</p>}
     <section className="nk-module-card nk-admin-clients-card" aria-labelledby="new-company-title">
       <header className="nk-admin-clients-card-head"><div><h2 id="new-company-title">Crear empresa y seleccionar plan inicial</h2><p>El plan gratuito queda disponible para configurar. Un plan pagado crea una contratación inicial pendiente: no habilita acceso ni envía una invitación hasta que Comercial y Operaciones la revisen, documenten, programen y ejecuten.</p></div></header>
-      <form className="nk-admin-control-form" onSubmit={createCompany}>
+      <form className="nk-admin-control-form" onSubmit={createCompany} noValidate>
         <div className="nk-form-grid">
-          <label><span>Razón social</span><input className="nk-input" value={newCompany.companyName} onChange={event => setNewCompanyValue('companyName', event.target.value)} autoComplete="organization" disabled={creatingCompany} required /></label>
-          <label><span>RUT de empresa</span><input className="nk-input" value={newCompany.rut} onChange={event => setNewCompanyValue('rut', event.target.value)} autoComplete="off" disabled={creatingCompany} required /></label>
-          <label><span>Nombre del administrador</span><input className="nk-input" value={newCompany.adminName} onChange={event => setNewCompanyValue('adminName', event.target.value)} autoComplete="name" disabled={creatingCompany} required /></label>
-          <label><span>Correo del administrador</span><input className="nk-input" type="email" value={newCompany.email} onChange={event => setNewCompanyValue('email', event.target.value)} autoComplete="email" disabled={creatingCompany} required /></label>
-          <label><span>Teléfono</span><input className="nk-input" value={newCompany.phone} onChange={event => setNewCompanyValue('phone', event.target.value)} autoComplete="tel" disabled={creatingCompany} required /></label>
-          <label><span>Plan inicial</span><select className="nk-input" value={newCompany.planCode} onChange={event => setNewCompany(current => ({ ...current, planCode: event.target.value, packageQuantities: {} }))} disabled={creatingCompany || !selectablePlans.length} required>{selectablePlans.map(plan => <option key={plan.versionId} value={plan.code}>{plan.name} · {plan.code === 'FREE' ? '6 meses sin costo' : 'contratación comercial'}</option>)}</select></label>{selectedInitialPlan?.code === 'PUERTO_OCTAY' && selectablePackages.map(item => <label key={item.versionId}><span>{item.name} (opcional, máximo {item.maxQuantity})</span><input className="nk-input" type="number" min="0" max={item.maxQuantity} step="1" placeholder="0" value={newCompany.packageQuantities?.[item.code] ?? ''} onChange={event => setNewCompany(current => ({ ...current, packageQuantities: { ...current.packageQuantities, [item.code]: event.target.value } }))} disabled={creatingCompany} /></label>)}
+          <label><span>Razón social (obligatorio)</span><input id="new-company-companyName" className="nk-input" type="text" value={newCompany.companyName} onChange={event => setNewCompanyValue('companyName', event.target.value)} onBlur={() => validateCompanyOnBlur('companyName')} autoComplete="organization" disabled={creatingCompany} required aria-invalid={companyFieldErrors.companyName ? 'true' : undefined} aria-describedby={companyFieldErrors.companyName ? 'new-company-companyName-error' : undefined} />{companyFieldErrors.companyName && <span id="new-company-companyName-error" className="nk-field-error">{companyFieldErrors.companyName}</span>}</label>
+          <label><span>RUT de empresa (obligatorio)</span><input id="new-company-rut" className="nk-input" type="text" value={newCompany.rut} onChange={event => setNewCompanyValue('rut', event.target.value)} onBlur={() => validateCompanyOnBlur('rut')} autoComplete="off" disabled={creatingCompany} required aria-invalid={companyFieldErrors.rut ? 'true' : undefined} aria-describedby={companyFieldErrors.rut ? 'new-company-rut-error' : undefined} />{companyFieldErrors.rut && <span id="new-company-rut-error" className="nk-field-error">{companyFieldErrors.rut}</span>}</label>
+          <label><span>Nombre del administrador (obligatorio)</span><input id="new-company-adminName" className="nk-input" type="text" value={newCompany.adminName} onChange={event => setNewCompanyValue('adminName', event.target.value)} onBlur={() => validateCompanyOnBlur('adminName')} autoComplete="name" disabled={creatingCompany} required aria-invalid={companyFieldErrors.adminName ? 'true' : undefined} aria-describedby={companyFieldErrors.adminName ? 'new-company-adminName-error' : undefined} />{companyFieldErrors.adminName && <span id="new-company-adminName-error" className="nk-field-error">{companyFieldErrors.adminName}</span>}</label>
+          <label><span>Correo del administrador (obligatorio)</span><input id="new-company-email" className="nk-input" type="email" value={newCompany.email} onChange={event => setNewCompanyValue('email', event.target.value)} onBlur={() => validateCompanyOnBlur('email')} autoComplete="email" disabled={creatingCompany} required aria-invalid={companyFieldErrors.email ? 'true' : undefined} aria-describedby={companyFieldErrors.email ? 'new-company-email-error' : undefined} />{companyFieldErrors.email && <span id="new-company-email-error" className="nk-field-error">{companyFieldErrors.email}</span>}</label>
+          <label><span>Teléfono (obligatorio)</span><input id="new-company-phone" className="nk-input" type="text" value={newCompany.phone} onChange={event => setNewCompanyValue('phone', event.target.value)} onBlur={() => validateCompanyOnBlur('phone')} autoComplete="tel" disabled={creatingCompany} required aria-invalid={companyFieldErrors.phone ? 'true' : undefined} aria-describedby={companyFieldErrors.phone ? 'new-company-phone-error' : undefined} />{companyFieldErrors.phone && <span id="new-company-phone-error" className="nk-field-error">{companyFieldErrors.phone}</span>}</label>
+          <label><span>Plan inicial (obligatorio)</span><select id="new-company-planCode" className="nk-input" value={newCompany.planCode} onChange={event => { setNewCompanyValue('planCode', event.target.value); setNewCompany(current => ({ ...current, packageQuantities: {} })) }} disabled={creatingCompany || !selectablePlans.length} required aria-invalid={companyFieldErrors.planCode ? 'true' : undefined} aria-describedby={companyFieldErrors.planCode ? 'new-company-planCode-error' : undefined}>{selectablePlans.map(plan => <option key={plan.versionId} value={plan.code}>{plan.name} · {plan.code === 'FREE' ? '6 meses sin costo' : 'contratación comercial'}</option>)}</select>{companyFieldErrors.planCode && <span id="new-company-planCode-error" className="nk-field-error">{companyFieldErrors.planCode}</span>}</label>{selectedInitialPlan?.code === 'PUERTO_OCTAY' && selectablePackages.map(item => <label key={item.versionId}><span>{item.name} (opcional, máximo {item.maxQuantity})</span><input className="nk-input" type="number" min="0" max={item.maxQuantity} step="1" placeholder="0" value={newCompany.packageQuantities?.[item.code] ?? ''} onChange={event => setNewCompany(current => ({ ...current, packageQuantities: { ...current.packageQuantities, [item.code]: event.target.value } }))} disabled={creatingCompany} /></label>)}
         </div>
         {selectedInitialPlan && <p className="nk-form-message" role="status">{selectedInitialPlan.code === 'FREE' ? `Se aplicará ${selectedInitialPlan.name} desde el catálogo vigente. Podrás entregar las credenciales de configuración al finalizar.` : 'Se usará la versión vigente de ' + selectedInitialPlan.name + '. El servidor fijará precio, cupos y condiciones; este formulario no los puede modificar.'}</p>}
         {newCompanyError && <p className="nk-field-error" role="alert">{newCompanyError}</p>}
