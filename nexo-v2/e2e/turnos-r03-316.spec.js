@@ -302,3 +302,40 @@ test('el reintento global no desbloquea un conflicto sin versión válida de tur
   expect(fixture.writes).toHaveLength(2)
   expect(fixture.writes[1].changes.turnos.version).toBe(2)
 })
+
+for (const width of [375, 1440]) test(`el diálogo de jornada conserva foco y cierra con Escape (${width}px)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  const fixture = await mockTurnos(page)
+  await openModal(page, { selectRequired: false })
+  const dialog = page.getByRole('dialog', { name: 'Programar jornada' })
+  const close = dialog.getByRole('button', { name: 'Cerrar', exact: true })
+  const cancel = dialog.getByRole('button', { name: 'Cancelar', exact: true })
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Programar turno', exact: true })).toBeFocused()
+  expect(fixture.writes).toHaveLength(0)
+})
+
+test('Escape no cierra la jornada mientras el guardado sigue en curso', async ({ page }) => {
+  await mockTurnos(page)
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route('**/api/state/modules', async route => {
+    await gate
+    return route.fulfill({ json: { moduleVersions: { turnos: 2 } } })
+  })
+  await openModal(page)
+  await page.getByRole('button', { name: 'Guardar jornada', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Programar jornada' })
+  await expect(dialog).toHaveAttribute('aria-busy', 'true')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Programar turno', exact: true })).toBeFocused()
+})

@@ -96,12 +96,35 @@ function ModalNuevoTurno({ trabajadores, mantenciones, canSchedule, saving, reco
   const canSave = canSchedule && !conflictBlocked && !recovering && missingFields.length === 0
   const busy = saving || recovering
   const busyReason = recovering ? RECOVERING_REASON : SAVING_REASON
+  const dialogRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const opener = document.activeElement
+    dialogRef.current?.querySelector('button:not([disabled])')?.focus()
+    return () => { if (opener?.isConnected) opener.focus() }
+  }, [])
+  useEffect(() => {
+    const keydown = event => {
+      if (event.key === 'Escape') { event.preventDefault(); if (!busy) onCloseRef.current(); return }
+      if (event.key !== 'Tab') return
+      const nodes = [...(dialogRef.current?.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])') || [])].filter(node => node.getClientRects().length && !node.matches(':disabled'))
+      if (!nodes.length) { event.preventDefault(); dialogRef.current?.focus(); return }
+      const first = nodes[0], last = nodes[nodes.length - 1], active = document.activeElement
+      if (event.shiftKey && (active === first || active === dialogRef.current)) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus() }
+      else if (!dialogRef.current?.contains(active)) { event.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', keydown, true)
+    return () => document.removeEventListener('keydown', keydown, true)
+  }, [busy])
   const disabledReason = !canSchedule ? PERMISSION_REASON : busy ? busyReason : conflictBlocked ? CONFLICT_BLOCKED_REASON : `Completa ${missingFields.join(', ')} antes de guardar la jornada.`
   const close = () => { if (!busy) onClose() }
 
   return (
     <div className="nk-dialog-backdrop" role="presentation" onMouseDown={e => e.target === e.currentTarget && close()}>
-      <div className="nk-dialog" role="dialog" aria-modal="true" aria-labelledby="nuevo-turno-title" aria-busy={busy}>
+      <div className="nk-dialog" role="dialog" aria-modal="true" aria-labelledby="nuevo-turno-title" aria-busy={busy} ref={dialogRef} tabIndex={-1}>
         <div className="nk-dialog-header">
           <div>
             <h2 id="nuevo-turno-title" className="nk-dialog-title">Programar jornada</h2>
