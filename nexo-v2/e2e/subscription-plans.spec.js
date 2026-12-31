@@ -563,7 +563,7 @@ test('al suspender una empresa la recuperación aparece sin recargar', async ({ 
   })
   await page.goto('/app/administracion-clientes')
   await page.getByRole('button',{name:'Suspender',exact:true}).click()
-  await page.getByRole('dialog').getByRole('button',{name:'Suspender cuenta'}).click()
+  await page.getByRole('alertdialog').getByRole('button',{name:'Suspender cuenta'}).click()
   await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toBeVisible()
   expect(writes).toEqual([{status:'suspended'}])
 })
