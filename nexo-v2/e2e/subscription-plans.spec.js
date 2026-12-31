@@ -543,7 +543,7 @@ test('una mejora programada de empresa activa no muestra aviso de alta manual', 
 })
 
 test('recuperar contratación suspendida vuelve a pendiente con confirmación', async ({ page }) => {
-  const company={ id:'qa-pending-company', company_name:'Empresa QA suspendida', rut:'11.111.111-1', status:'suspended', subscription_managed:true, initialSubscriptionStatus:'SCHEDULED' }
+  const company={ id:'qa-pending-company', company_name:'Empresa QA suspendida', rut:'11.111.111-1', status:'suspended', subscription_managed:true, initialSubscriptionStatus:'SCHEDULED', canRestorePendingInitial:true }
   const writes=[]
   await page.route('**/api/**', async route => {
     const request=route.request(), path=new URL(request.url()).pathname
@@ -565,4 +565,7 @@ test('recuperar contratación suspendida vuelve a pendiente con confirmación', 
   await dialog.getByRole('button',{name:'Volver a pendiente'}).click()
   await expect(page.getByText('La empresa Empresa QA suspendida volvió a pendiente.',{exact:false})).toBeVisible()
   expect(writes).toEqual([{status:'pending'}])
+  company.status='suspended';company.canRestorePendingInitial=false
+  await page.reload()
+  await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toHaveCount(0)
 })

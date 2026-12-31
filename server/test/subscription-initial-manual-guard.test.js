@@ -35,6 +35,7 @@ test('pending initial cannot execute automatically; authorized manual execution 
   let current=(await f.db.query('SELECT t.status as tenant_status,r.status as request_status FROM tenants t JOIN subscription_requests r ON r.tenant_id=t.id WHERE r.id=$1',[scheduled.request])).rows[0];
   assert.deepEqual(current,{tenant_status:'pending',request_status:'SCHEDULED'});assert.equal(f.invitationDeliveries.length,0);
   assert.equal((await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'suspended'})).status,200);
+  const listed=await api('/tenants');assert.equal(listed.status,200);assert.equal(listed.body.find(row=>row.id===scheduled.tenant).canRestorePendingInitial,true);
   const bypass=await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'active'});
   assert.equal(bypass.status,409);assert.equal(bypass.body.error,'SUBSCRIPTION_INITIAL_PENDING');
   assert.deepEqual(await processDueSubscriptionRequests(scheduled.tenant),{executed:0,failed:0});
@@ -87,9 +88,15 @@ test('pending initial cannot execute automatically; authorized manual execution 
   await f.db.query("INSERT INTO app_users(id,tenant_id,email,full_name,role,active) VALUES($1,$2,'segundo.qa@example.test','Segundo administrador QA','client_admin',true)",[crypto.randomUUID(),automatic.tenant]);
   const repaired=await api(`/subscriptions/admin/companies/${automatic.tenant}/requests/${automatic.request}`,'PATCH',{action:'execute',reason:'Ejecución tras regularización QA'});
   assert.equal(repaired.status,200);assert.equal(repaired.body.status,'EXECUTED');assert.equal(f.invitationDeliveries.length,2);
-  // An already-active company retains its legitimate suspension and reactivation.
+  // A cancelled INITIAL in the history must not prevent reactivation of an existing contract.
+  const historicalId=crypto.randomUUID();
+  await f.db.query("INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash) VALUES($1,$2,'INITIAL','CANCELLED',$3,'{}','Historia QA','manual-guard-historical','qa')",[historicalId,QA_IDS.tenant,plan.versionId]);
+  const currentContract=(await f.db.query('SELECT id FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[QA_IDS.tenant])).rows[0].id;
   assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'suspended'})).status,200);
+  const companyList=await api('/tenants');assert.equal(companyList.body.find(row=>row.id===QA_IDS.tenant).canRestorePendingInitial,false);
+  assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'pending'})).status,409);
   assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'active'})).status,200);
+  assert.equal((await f.db.query('SELECT id FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[QA_IDS.tenant])).rows[0].id,currentContract);
   // An already-active company retains automatic processing of ordinary upgrades.
   const upgrade=await api(`/subscriptions/admin/companies/${QA_IDS.tenant}/requests`,'POST',{type:'UPGRADE',planCode:'LA_UNION',versionId:plan.versionId,packages:[],reason:'Mejora ficticia QA',idempotencyKey:'manual-guard-upgrade-qa'});
   assert.equal(upgrade.status,201);const req=upgrade.body,docs={},now=Date.now();
