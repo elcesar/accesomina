@@ -44,8 +44,12 @@ for (const width of [375, 1440]) {
     await expect(rut).not.toHaveAttribute('aria-invalid', 'true')
     const email = form.getByLabel('Correo del administrador (obligatorio)')
     await email.fill('qa@@ejemplo.test')
+    // Keep focus on the invalid field until the first submit click. Blur must
+    // not move the button out from under the pointer before the click completes.
+    await expect(email).toBeFocused()
     await form.getByRole('button', { name: 'Crear empresa', exact: true }).click()
     await expect(email).toBeFocused()
+    await expect(email).toHaveAttribute('aria-invalid', 'true')
     await expect(email).toHaveAccessibleDescription('Ingresa un correo válido.')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(writes).toBe(0)
