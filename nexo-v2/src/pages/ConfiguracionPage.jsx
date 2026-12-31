@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { IconCheck, IconDeviceFloppy, IconRefresh, IconUsers } from '@tabler/icons-react'
 import { api } from '../services/api.js'
 import { applyTenantBranding } from '../services/theme.js'
-import { setOperationalTimeZone } from '../services/calendar-date.js'
+import { useAuth } from '../services/auth.jsx'
+import { sessionScope } from '../services/session-scope.js'
 import { EmailInput } from '../components/ui/EmailInput.jsx'
 import { validateEmail } from '../services/email-validation.js'
 import { roleCanReadModule, userCanReadModule } from '../../../shared/role-access.js'
@@ -18,6 +19,7 @@ function lineList(value) {
 }
 
 export default function ConfiguracionPage() {
+  const { commitOperationalSettings } = useAuth()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState('')
   const [message, setMessage] = useState('')
@@ -51,10 +53,13 @@ export default function ConfiguracionPage() {
   }
 
   const load = async () => {
+    const scope = sessionScope.capture()
     setLoading(true)
     clearMessage()
     try {
       const data = await api.get('/settings')
+      if (!sessionScope.isSettingsCurrent(scope)) return
+      if (data?.tenantId !== scope.tenantId) throw new Error('No fue posible verificar la empresa de la configuración.')
       const current = data?.settings || {}
       const nextSettings = {
         branding: {
@@ -74,6 +79,7 @@ export default function ConfiguracionPage() {
       setSettings(nextSettings)
       applyTenantBranding(nextSettings.branding)
       const accountUsers = await api.get('/users')
+      if (!sessionScope.isSettingsCurrent(scope)) return
       setUsers(accountUsers)
       setSelectedUserId(currentId => currentId && accountUsers.some(user => user.id === currentId && !['client_admin', 'domian_admin'].includes(user.role)) ? currentId : (accountUsers.find(user => user.active && !['client_admin', 'domian_admin'].includes(user.role))?.id || ''))
 
@@ -84,10 +90,11 @@ export default function ConfiguracionPage() {
         signature: { ...emptyIntegration, ...byProvider.signature, publicConfig: byProvider.signature?.public_config || byProvider.signature?.publicConfig || {}, secret: {} },
       })
     } catch (error) {
+      if (!sessionScope.isSettingsCurrent(scope)) return
       applyTenantBranding({ theme: 'light' })
       showMessage('error', error.message || 'No fue posible cargar la configuración.')
     } finally {
-      setLoading(false)
+      if (sessionScope.isCurrent(scope)) setLoading(false)
     }
   }
 
@@ -118,22 +125,25 @@ export default function ConfiguracionPage() {
       showMessage('error', 'La alerta crítica no puede tener más días que la alerta preventiva.')
       return
     }
+    const scope = sessionScope.capture()
     setSaving('settings')
     clearMessage()
     try {
       const result = await api.put('/settings', settings, { feedback: false })
+      if (!sessionScope.isSettingsCurrent(scope)) return
+      if (!commitOperationalSettings(scope, result)) throw new Error('No fue posible verificar la empresa de la configuración guardada.')
+      const { tenantId: _tenantId, ...savedSettings } = result
       const nextBranding = { ...(result?.branding || settings.branding), theme: normalizeTheme(result?.branding?.theme || settings.branding.theme) }
       const nextModules = result?.modules || settings.modules
-      setSettings(current => ({ ...current, ...result, modules: nextModules, branding: nextBranding }))
-      setOperationalTimeZone(result?.catalogs?.operationalTimeZone || settings.catalogs?.operationalTimeZone)
+      setSettings(current => ({ ...current, ...savedSettings, modules: nextModules, branding: nextBranding }))
       applyTenantBranding(nextBranding)
       window.dispatchEvent(new CustomEvent('nexo:branding-changed', { detail: nextBranding }))
       window.dispatchEvent(new CustomEvent('nexo:modules-changed', { detail: { modules: nextModules } }))
       showMessage('success', 'Configuración guardada correctamente.')
     } catch (error) {
-      showMessage('error', error.message || 'No fue posible guardar la configuración.')
+      if (sessionScope.isCurrent(scope)) showMessage('error', error.message || 'No fue posible guardar la configuración.')
     } finally {
-      setSaving('')
+      if (sessionScope.isCurrent(scope)) setSaving('')
     }
   }
 

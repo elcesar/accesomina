@@ -67,7 +67,9 @@ const values = {
   subscription_operator_profiles: { profile: 'COMMERCIAL' },
   subscription_contracts: { plan_code: 'FREE', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
   subscription_periods: { snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
-  subscription_contract_packages: { code: 'EXTRA_100', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z' },
+  // Migration 041 allows UF prices and makes the legacy CLP field nullable;
+  // retain a valid historical CLP package when seeding the full schema.
+  subscription_contract_packages: { code: 'EXTRA_100', monthly_price: 1, snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z' },
   subscription_requests: { type: 'RENEWAL', proposal: '{}' },
   subscription_notifications: { channel: 'EMAIL', days_before: 30 },
   tenant_integrations: { provider: 'smtp' },
@@ -479,3 +481,4 @@ test('pending cleanup survives a PGlite close/reopen and a new service without i
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+

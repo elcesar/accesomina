@@ -10,6 +10,7 @@ on:
       - 'nexo-v2/src/pages/GestionPersonalProyectoPage.jsx'
       - 'nexo-v2/src/pages/TrabajadoresPage.jsx'
       - 'nexo-v2/e2e/worker-compliance-parity.spec.js'
+      - 'nexo-v2/e2e/accreditation-notice-527.spec.js'
       - 'server/test/worker-document-status.test.js'
       - '.github/workflows/r03-worker-compliance.yml'
   workflow_dispatch:
@@ -37,7 +38,7 @@ jobs:
       - name: Build the portal
         run: pnpm --dir nexo-v2 run build
       - name: Verify cross-surface compliance parity
-        run: pnpm --dir nexo-v2 exec playwright test e2e/worker-compliance-parity.spec.js --workers=1
+        run: pnpm --dir nexo-v2 exec playwright test e2e/worker-compliance-parity.spec.js e2e/accreditation-notice-527.spec.js --workers=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

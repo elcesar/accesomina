@@ -39,3 +39,14 @@ test('deadline badges preserve source severity for today, 1, 7 and 30 days', () 
   assert.deepEqual(alertStatus({urgencia:'critico',msg:'Documento vence hoy'}), {label:'Vence hoy',cls:'nk-badge-error'})
   assert.deepEqual(alertStatus({urgencia:'vencido',msg:'Documento vencido'}), {label:'No habilitado · vencido',cls:'nk-badge-error'})
 })
+
+test('preserves critical and upcoming severity for other operational alerts', () => {
+  for (const urgency of ['falta', 'bloqueado', 'restringido', 'critical']) {
+    assert.deepEqual(alertStatus({ urgencia: urgency }), { label: 'Requiere atención', cls: 'nk-badge-error' })
+  }
+  assert.deepEqual(alertStatus({ msg: 'Persona bloqueada' }), { label: 'Requiere atención', cls: 'nk-badge-error' })
+  assert.deepEqual(alertStatus({ urgencia: 'proximo', msg: 'Renovación pendiente' }), { label: 'Por vencer', cls: 'nk-badge-warn' })
+  assert.equal(alertMessage({ estado: 'critico' }), 'Requiere atención')
+  assert.deepEqual(alertStatus({ urgencia: 'proximo', descripcion: 'vence en 30 días' }), { label: 'Por vencer · 30 días', cls: 'nk-badge-warn' })
+  assert.equal(alertTitle({ tipo: 'constructor' }), 'Pendiente operativo')
+})

@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
@@ -69,6 +70,8 @@ function ExpiryCell({ label, value }) {
 }
 
 export default function TercerosSubcontratosPage() {
+  const operationalCalendar = useOperationalCalendar()
+
   const navigate = useNavigate()
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -138,7 +141,7 @@ export default function TercerosSubcontratosPage() {
     else acc.alerts += 1
     acc.people += Number(item.personal || item.dotacion || 0)
     return acc
-  }, { total: 0, ok: 0, alerts: 0, people: 0 }), [filtered])
+  }, { total: 0, ok: 0, alerts: 0, people: 0 }), [filtered, operationalCalendar])
 
   const contractName = id => {
     const item = contracts.find(contract => String(contract.id) === String(id))
