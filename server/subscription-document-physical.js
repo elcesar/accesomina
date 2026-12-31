@@ -13,11 +13,12 @@ const unverified=()=>problem('SUBSCRIPTION_DOCUMENT_VERIFICATION_UNAVAILABLE','N
 
 // This is an integrity check at the time of the operation; it is not an
 // ownership certificate or a guarantee against subsequent storage changes.
-export async function verifySubscriptionDocumentPhysical(file,{client=s3,root=config.uploadDir,bucket=config.aws.bucket}={}) {
+export async function verifySubscriptionDocumentPhysical(file,{client=s3,root=config.uploadDir,bucket=config.aws.bucket,expectedBytes}={}) {
  const expectedHash=String(file?.sha256||'').toLowerCase();
  const expectedSize=Number(file?.byte_size);
  const key=String(file?.storage_key||'');
- if(!/^[a-f0-9]{64}$/.test(expectedHash)||!Number.isSafeInteger(expectedSize)||expectedSize<0||expectedSize>MAX_DOCUMENT_BYTES||!key)throw unavailable();
+ if(!/^[a-f0-9]{64}$/.test(expectedHash)||!Number.isSafeInteger(expectedSize)||expectedSize<0||expectedSize>MAX_DOCUMENT_BYTES||!key||
+   (expectedBytes!==undefined&&(!Buffer.isBuffer(expectedBytes)||expectedBytes.length!==expectedSize)))throw unavailable();
  const signal=AbortSignal.timeout(10000);
  try {
   let stream;
@@ -38,8 +39,10 @@ export async function verifySubscriptionDocumentPhysical(file,{client=s3,root=co
   let size=0;const digest=createHash('sha256');
   for await(const chunk of stream) {
    const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
+   const previousSize=size;
    size+=bytes.length;
    if(size>expectedSize||size>MAX_DOCUMENT_BYTES){stream.destroy?.();throw unavailable();}
+   if(expectedBytes&&!bytes.equals(expectedBytes.subarray(previousSize,size))){stream.destroy?.();throw unavailable();}
    digest.update(bytes);
   }
   if(size!==expectedSize||digest.digest('hex')!==expectedHash)throw unavailable();

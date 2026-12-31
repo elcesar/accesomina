@@ -26,8 +26,11 @@ test('S3 simulado: comprueba bytes, tamaño y errores sin revelar clave o contac
  const file={...fakeFile,storage_provider:'s3'};
  const client=(result)=>({send:async(command,options)=>{assert.equal(command.input.Bucket,'qa-bucket');assert.equal(command.input.Key,file.storage_key);assert.ok(options.abortSignal);if(result instanceof Error)throw result;return result;}});
  await verifySubscriptionDocumentPhysical(file,{client:client({ContentLength:bytes.length,Body:Readable.from([bytes])}),bucket:'qa-bucket'});
+ await verifySubscriptionDocumentPhysical(file,{client:client({ContentLength:bytes.length,Body:Readable.from([bytes.subarray(0,5),bytes.subarray(5)])}),bucket:'qa-bucket',expectedBytes:bytes});
+ await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client({ContentLength:bytes.length,Body:Readable.from([bytes])}),bucket:'qa-bucket',expectedBytes:Buffer.alloc(bytes.length,120)}),denied);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client({ContentLength:bytes.length,Body:Readable.from([Buffer.alloc(bytes.length,120)])}),bucket:'qa-bucket'}),denied);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client({ContentLength:bytes.length+1,Body:Readable.from([bytes])}),bucket:'qa-bucket'}),denied);
+ await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client({Body:Readable.from([Buffer.alloc(bytes.length+1,120)])}),bucket:'qa-bucket'}),denied);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client(Object.assign(new Error('clave reservada qa/comercial.pdf'),{name:'NoSuchKey'})),bucket:'qa-bucket'}),denied);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client(Object.assign(new Error('clave reservada qa/comercial.pdf'),{name:'AccessDenied'})),bucket:'qa-bucket'}),retry);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client(new Error('caída temporal qa/comercial.pdf')),bucket:'qa-bucket'}),retry);
