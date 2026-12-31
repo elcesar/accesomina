@@ -170,7 +170,11 @@ async function download(account,tenantId,fileId) {
  return{status:response.status,body:await response.text()};
 }
 test('delegated commercial and operations profiles remain read-only for subscription documents',async()=>{
- const uploaded=await upload('super',ids.company,{bytes:'QA solo lectura'});
+ const requestId=randomUUID();
+ const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' AND state='PUBLISHED' LIMIT 1")).rows[0];
+ await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+   VALUES($1,$2,'INITIAL','UNDER_REVIEW',$3,'{}','Documento QA',$4,'qa')`,[requestId,ids.company,plan.id,`qa-readonly-${requestId}`]);
+ const uploaded=await upload('super',ids.company,{bytes:'QA solo lectura',entityId:requestId});
  assert.equal(uploaded.status,201);
  for(const account of ['commercial','operations']){
   assert.equal((await upload(account,ids.company)).status,403,account);
