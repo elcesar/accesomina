@@ -1,5 +1,5 @@
 import { documentEvidenceMessage, documentRule, hasRequiredEvidence } from './worker-document-rules.js'
-import { calendarDaysUntil } from '../../../shared/operational-date.js'
+import { calendarDaysUntil } from './calendar-date.js'
 
 
 // Central policy: every screen that reports accreditation uses this same
@@ -26,32 +26,34 @@ export const WORKER_COMPLIANCE_REQUIREMENTS_BY_SPECIALTY = {
   'Maestro Andamios': [{ type: 'curso', name: 'Trabajo en altura física' }],
 }
 
-export function daysUntilExpiry(expiry, today = new Date()) {
-  return calendarDaysUntil(expiry, today)
+export function daysUntilExpiry(expiry, today = new Date(), timeZone) {
+  return calendarDaysUntil(expiry, today, timeZone)
 }
 
-export function documentStatus(item, today = new Date()) {
+export function documentStatus(item, today = new Date(), timeZone) {
   if (!item) return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: 'faltante' }
   if (!hasRequiredEvidence(item)) return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: documentEvidenceMessage(item) }
   const rule = documentRule(item.type, item.name, item.documentType)
   if (rule.expiration === 'required' && !item.vence) return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: 'falta fecha de vencimiento' }
   if (String(item.estado || '').trim().toLowerCase() === 'rechazado') return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: 'rechazado' }
   if (item.vence) {
-    const days = daysUntilExpiry(item.vence, today)
+    const days = daysUntilExpiry(item.vence, today, timeZone)
     if (days === null) return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: 'fecha inválida' }
     if (days < 0) return { ok: false, label: 'No habilitado', className: 'nk-badge-error', source: 'vencido' }
-    if (days > 0 && days <= 30) return { ok: true, label: 'Por vencer', className: 'nk-badge-warn', source: 'cargado' }
+    // Day zero is still habilitado; only the warning label changes.
+    if (days === 0) return { ok: true, label: 'Por vencer · vence hoy', className: 'nk-badge-warn', source: 'cargado' }
+    if (days <= 30) return { ok: true, label: 'Por vencer', className: 'nk-badge-warn', source: 'cargado' }
   }
   return { ok: true, label: 'Vigente', className: 'nk-badge-ok', source: 'cargado' }
 }
 
-export function requirementStatus(items, today = new Date()) {
-  const statuses = (items || []).map(item => documentStatus(item, today))
-  return statuses.find(status => status.ok) || statuses[0] || documentStatus(null, today)
+export function requirementStatus(items, today = new Date(), timeZone) {
+  const statuses = (items || []).map(item => documentStatus(item, today, timeZone))
+  return statuses.find(status => status.ok) || statuses[0] || documentStatus(null, today, timeZone)
 }
 
-export function requirementSummary(requirementItems, today = new Date()) {
-  const statuses = (requirementItems || []).map(items => requirementStatus(items, today))
+export function requirementSummary(requirementItems, today = new Date(), timeZone) {
+  const statuses = (requirementItems || []).map(items => requirementStatus(items, today, timeZone))
   const total = statuses.length
   const fulfilled = statuses.filter(status => status.ok).length
   return { total, fulfilled, percentage: total ? Math.round(fulfilled / total * 100) : 0 }
@@ -78,24 +80,24 @@ export function workerItemMatchesRequirement(item, requirement) {
   return typeMatches && normalized(item.name || item.nombre).includes(expectedName)
 }
 
-export function workerRequirementStatus(worker, requirement, today = new Date()) {
+export function workerRequirementStatus(worker, requirement, today = new Date(), timeZone) {
   const items = Array.isArray(worker?.workerItems) ? worker.workerItems : []
-  return requirementStatus(items.filter(item => workerItemMatchesRequirement(item, requirement)), today)
+  return requirementStatus(items.filter(item => workerItemMatchesRequirement(item, requirement)), today, timeZone)
 }
 
-export function workerComplianceSummary(worker, today = new Date()) {
+export function workerComplianceSummary(worker, today = new Date(), timeZone) {
   const requirements = workerComplianceRequirements(worker)
   const checks = requirements.map(requirement => ({
     requirement,
-    status: workerRequirementStatus(worker, requirement, today),
+    status: workerRequirementStatus(worker, requirement, today, timeZone),
   }))
   const total = checks.length
   const fulfilled = checks.filter(check => check.status.ok).length
   return { requirements, checks, total, fulfilled, percentage: total ? Math.round(fulfilled / total * 100) : 0 }
 }
 
-export function workerComplianceIssues(worker, today = new Date()) {
-  return workerComplianceSummary(worker, today).checks
+export function workerComplianceIssues(worker, today = new Date(), timeZone) {
+  return workerComplianceSummary(worker, today, timeZone).checks
     .filter(check => !check.status.ok)
     .map(({ requirement, status }) => ({
       requirement,

@@ -21,7 +21,7 @@ for (const width of [375, 1440]) test(`alertas visuales ${width}`, async ({ page
   await page.getByRole('button', { name: 'Expandir todo' }).click()
   for (const [label, message, badge, cls] of [
     ['Documento vencido QA', 'Documento vencido', 'No habilitado · vencido', 'nk-badge-error'],
-    ['Documento hoy QA', 'Documento vence hoy', 'Vence hoy', 'nk-badge-error'],
+    ['Documento hoy QA', 'Documento vence hoy', 'Por vencer · vence hoy', 'nk-badge-error'],
     ['Documento próximo QA', 'Documento vence en 30 días', 'Por vencer · 30 días', 'nk-badge-warn'],
     ['Contrato pendiente QA', 'Falta contrato asociado', 'Requiere atención', 'nk-badge-error'],
   ]) {

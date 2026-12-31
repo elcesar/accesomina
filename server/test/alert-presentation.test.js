@@ -10,7 +10,7 @@ test('alert types and existing custom titles remain readable', () => {
 
 test('deadlines show complete days and distinguish today from expired', () => {
   for (const [input, message, badge] of [
-    ['vence en 0d', 'vence hoy', 'Vence hoy'],
+    ['vence en 0d', 'vence hoy', 'Por vencer · vence hoy'],
     ['vence en 1d', 'vence en 1 día', 'Por vencer · 1 día'],
     ['vence en 30d', 'vence en 30 días', 'Por vencer · 30 días'],
   ]) {
@@ -29,14 +29,14 @@ test('critical and uncertain alerts keep distinct, understandable labels', () =>
 
 test('deadline badges preserve source severity for today, 1, 7 and 30 days', () => {
   for (const [days, urgency, label, cls] of [
-    [0, 'critico', 'Vence hoy', 'nk-badge-error'],
+    [0, 'critico', 'Por vencer · vence hoy', 'nk-badge-error'],
     [1, 'critico', 'Por vencer · 1 día', 'nk-badge-error'],
     [7, 'critico', 'Por vencer · 7 días', 'nk-badge-error'],
     [30, 'proximo', 'Por vencer · 30 días', 'nk-badge-warn'],
   ]) {
     assert.deepEqual(alertStatus({urgencia:urgency,msg:`Documento vence en ${days}d`}), {label,cls})
   }
-  assert.deepEqual(alertStatus({urgencia:'critico',msg:'Documento vence hoy'}), {label:'Vence hoy',cls:'nk-badge-error'})
+  assert.deepEqual(alertStatus({urgencia:'critico',msg:'Documento vence hoy'}), {label:'Por vencer · vence hoy',cls:'nk-badge-error'})
   assert.deepEqual(alertStatus({urgencia:'vencido',msg:'Documento vencido'}), {label:'No habilitado · vencido',cls:'nk-badge-error'})
 })
 

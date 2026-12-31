@@ -28,7 +28,7 @@ export function alertStatus(item) {
   const match = text.match(/vence\s+(?:en\s+(\d+)(?:d\b|\s+días?\b)|(hoy)\b)/i)
   if (match) {
     const days = match[2] ? 0 : Number(match[1])
-    return { label: days === 0 ? 'Vence hoy' : `Por vencer · ${daySuffix(days)}`, cls }
+    return { label: days === 0 ? 'Por vencer · vence hoy' : `Por vencer · ${daySuffix(days)}`, cls }
   }
   if (urgency === 'revision' || urgency === 'revisión') return { label: 'Por verificar', cls }
   if (kind === 'critical') return { label: 'Requiere atención', cls: 'nk-badge-error' }
