@@ -22,6 +22,7 @@ async function fixture({present=true,role='client_admin'}={}){
  const tenant=crypto.randomUUID(),user=crypto.randomUUID(),file=crypto.randomUUID(),session=crypto.randomUUID();
  await pool.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin,subscription_managed) VALUES($1,$2,'Empresa QA',$3,'qa@example.test','active',false,false)",[tenant,'qa-'+tenant,`synthetic-rut-${index++}`]);
  await pool.query("INSERT INTO app_users(id,tenant_id,email,full_name,role,permissions,active) VALUES($1,$2,$3,'Usuario QA',$4,'{}',true)",[user,tenant,`${user}@example.test`,role]);
+ await pool.query("INSERT INTO tenant_settings(tenant_id,catalogs) VALUES($1,$2::jsonb)",[tenant,JSON.stringify({operationalTimeZone:'America/Santiago'})]);
  await pool.query("INSERT INTO user_sessions(id,tenant_id,user_id,token_hash,csrf_token,expires_at,mfa_verified) VALUES($1,$2,$3,$4,$5,now()+interval '1 hour',true)",[session,tenant,user,crypto.createHash('sha256').update(token+tenant).digest('hex'),csrf]);
  const key=`tenants/${tenant}/qa`;
  await pool.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'worker_document','worker-qa','qa.pdf','application/pdf',1,'local',$4,$5,'clean')",[file,tenant,user,key,crypto.createHash('sha256').update('qa').digest('hex')]);
@@ -60,4 +61,11 @@ test('backup preserves an unchanged historical accreditation',{skip:!dbUrl,timeo
  const f=await fixture({present:false}); const historical={...f.assignment,recruitmentStage:'acreditacion_enviada'};
  try {await pool.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='asignaciones'",[f.tenant,JSON.stringify([historical])]);const r=await f.backup(historical);assert.equal(r.status,200,JSON.stringify(r));}
  finally {await f.close();}
+});
+
+
+test('authenticated accreditation rejects a timezone change during evidence verification',{skip:!dbUrl,timeout:15000},async()=>{
+ const f=await fixture();let unblock,signal;const gate=new Promise(r=>{unblock=r}),reached=new Promise(r=>{signal=r});
+ const original=fs.stat.bind(fs);let paused=false;const stub=mock.method(fs,'stat',async(...args)=>{if(!paused&&String(args[0]).includes(f.tenant)){paused=true;signal();await gate;}return original(...args)});
+ try{const pending=f.send();await Promise.race([reached,new Promise((_,reject)=>setTimeout(()=>reject(new Error('storage gate not reached')),5000))]);await pool.query("UPDATE tenant_settings SET catalogs=$2::jsonb WHERE tenant_id=$1",[f.tenant,JSON.stringify({operationalTimeZone:'Asia/Tokyo'})]);unblock();const r=await pending;assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'ACCREDITATION_VERSION_CONFLICT');}finally{unblock();stub.mock.restore();await f.close();}
 });

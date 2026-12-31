@@ -32,4 +32,4 @@ jobs:
       - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node server/scripts/migrate.js
-      - run: node --test server/test/accreditation-guard.test.js server/test/accreditation-http-pg.test.js
+      - run: node --test server/test/accreditation-guard.test.js server/test/accreditation-http-pg.test.js server/test/operational-write-day-pg.test.js server/test/worker-restriction-zone-589.test.js
