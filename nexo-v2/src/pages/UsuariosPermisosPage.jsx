@@ -24,6 +24,22 @@ const ROLE_LABEL = {
 const EDITABLE_ROLES = ['client_admin', 'rrhh', 'prevencion', 'acreditacion', 'consulta']
 const createDraft = () => ({ fullName: '', email: '', role: 'consulta', permissions: { modules: emptyAssignableModulePermissions() } })
 
+// Match PATCH /users/:id: when demoting an administrator, the backend
+// starts from an empty explicit module selection, not dormant permissions.
+// An omitted legacy grant is not an explicitly assigned incompatible module.
+function incompatibleRoleModules(user, role) {
+  if (!role || role === user.role || role === 'client_admin' || user.role === 'client_admin') return []
+  return ASSIGNABLE_MODULES.filter(({ key }) =>
+    user.permissions?.modules?.[key] === true && !roleCanReadModule(role, key)
+  )
+}
+
+function roleConflictMessage(role, incompatible) {
+  return `No se puede cambiar el permiso. Estos módulos no corresponden a ${ROLE_LABEL[role] || 'ese permiso'}: ${incompatible.map(item => item.label).join(', ')}. Quítalos en Configuración de la empresa → Accesos por persona y vuelve a intentarlo.`
+}
+
+const ROLE_CONFLICT_FALLBACK = 'El permiso no admite todos los módulos asignados. Revisa los accesos de esta persona en Configuración de la empresa → Accesos por persona y vuelve a intentarlo.'
+
 const INVITATION_FAILURES = {
   SMTP_NOT_CONFIGURED: 'El correo de invitación no está configurado. Contacta al administrador de Nexo Klar y vuelve a intentar el envío.',
   SMTP_AUTH_FAILED: 'No pudimos enviar la invitación. Solicita revisar la configuración del correo y vuelve a intentarlo.',
@@ -207,14 +223,71 @@ export default function UsuariosPermisosPage() {
     } finally { setBusy('') }
   }
 
+  // Refresh only the affected row; replacing the entire list could overwrite
+  // the UI results of unrelated operations that completed in the meantime.
+  const refreshUser = async userId => {
+    const currentUsers = await api.get('/users')
+    if (!Array.isArray(currentUsers)) throw new Error('No fue posible actualizar la información de la cuenta.')
+    const latest = currentUsers.find(item => item.id === userId)
+    setUsers(current => latest
+      ? current.map(item => item.id === userId ? { ...item, ...latest } : item)
+      : current.filter(item => item.id !== userId)
+    )
+    return latest
+  }
+
+  const showRoleConflict = async (user, role, knownIncompatible = [], { rejected = false } = {}) => {
+    let latest
+    setMessageTone('alert')
+    try {
+      latest = await refreshUser(user.id)
+    } catch {
+      // Do not claim stale module names are current if the re-read failed.
+      setMessage(knownIncompatible.length
+        ? `Según la última carga, estos módulos no corresponden a ${ROLE_LABEL[role] || 'ese permiso'}: ${knownIncompatible.map(item => item.label).join(', ')}. No se pudieron verificar los accesos actuales. Actualiza la página y revísalos en Configuración de la empresa → Accesos por persona antes de reintentar.`
+        : `${ROLE_CONFLICT_FALLBACK} No se pudieron actualizar los datos de la cuenta; actualiza la página antes de reintentar.`)
+      return
+    }
+    if (!latest) {
+      setMessage('La cuenta ya no está disponible. Se actualizó la lista de usuarios; verifica los cambios antes de continuar.')
+      return
+    }
+    const incompatible = incompatibleRoleModules(latest, role)
+    if (incompatible.length) {
+      setMessage(roleConflictMessage(role, incompatible))
+    } else {
+      // No automatic retry: the administrator must review the refreshed
+      // permission and explicitly select the intended role again.
+      setMessage(rejected
+        ? 'El servidor rechazó el cambio de permiso por los módulos asignados. Se actualizaron los datos de la cuenta; revisa el permiso y los accesos en Configuración de la empresa → Accesos por persona antes de volver a intentarlo.'
+        : 'Los accesos de esta cuenta cambiaron. Se actualizaron sus datos; revisa el permiso y vuelve a seleccionar el cambio si corresponde.')
+    }
+  }
+
   const patchUser = async (user, changes) => {
+    const roleChange = changes.role && changes.role !== user.role
+    const incompatible = roleChange ? incompatibleRoleModules(user, changes.role) : []
     setBusy(user.id)
     setMessage('')
+    setMessageTone('status')
     try {
-      const updated = await api.patch(`/users/${user.id}`, changes)
+      if (incompatible.length) {
+        await showRoleConflict(user, changes.role, incompatible)
+        return
+      }
+      // Role changes have contextual feedback on this page, rather than an
+      // additional generic mutation toast. Other account actions are unchanged.
+      const updated = await api.patch(`/users/${user.id}`, changes, roleChange ? { feedback: false } : {})
       setUsers(current => current.map(item => item.id === user.id ? { ...item, ...updated } : item))
-    } catch (error) { setMessage(error.message || 'No fue posible actualizar el usuario.') }
-    finally { setBusy('') }
+      if (roleChange) setMessage(`El permiso de ${user.full_name || user.email || 'la cuenta'} se actualizó a ${ROLE_LABEL[updated.role] || updated.role}.`)
+    } catch (error) {
+      if (roleChange && error.code === 'MODULE_NOT_ALLOWED_FOR_ROLE') {
+        await showRoleConflict(user, changes.role, [], { rejected: true })
+      } else {
+        setMessageTone('alert')
+        setMessage(error.message || 'No fue posible actualizar el usuario.')
+      }
+    } finally { setBusy('') }
   }
 
   const reset = async user => {
@@ -259,7 +332,7 @@ export default function UsuariosPermisosPage() {
       <section className="nk-module-card nk-users-card">
         <header className="nk-users-card-head">
           <div><h2>Equipo con acceso al sitio privado</h2><p>Administra el rol y la invitación de cada cuenta de esta empresa.</p></div>
-          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={16}/> Actualizar</ActionButton>
+          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading || Boolean(busy)}><IconRefresh size={16}/> Actualizar</ActionButton>
         </header>
 
         <div className="nk-table-wrapper nk-users-table-wrap">
@@ -277,7 +350,7 @@ export default function UsuariosPermisosPage() {
                     <td>{user.email}</td>
                     <td>
                       {admin && !protectedUser && !self ? (
-                        <select aria-label={`Permiso de ${user.full_name || 'usuario'} (${user.email})`} className="nk-input nk-user-role" value={user.role} disabled={busy === user.id} onChange={event => patchUser(user, { role: event.target.value })}>
+                        <select aria-label={`Permiso de ${user.full_name || 'usuario'} (${user.email})`} className="nk-input nk-user-role" value={user.role} disabled={Boolean(busy)} onChange={event => patchUser(user, { role: event.target.value })}>
                           {EDITABLE_ROLES.map(role => <option value={role} key={role}>{ROLE_LABEL[role]}</option>)}
                         </select>
                       ) : <span className="nk-user-role-badge">{ROLE_LABEL[user.role] || user.role}</span>}
@@ -291,9 +364,9 @@ export default function UsuariosPermisosPage() {
                     <td>
                       <div className="nk-user-actions">
                         {admin && !self && !protectedUser ? <>
-                          {pendingInvitation ? <ActionButton disabledReason={user.active ? 'Espera mientras se completa la operación en curso.' : 'Activa la cuenta antes de reenviar su invitación.'} className="nk-button nk-button-secondary nk-button-sm" disabled={Boolean(busy) || !user.active} onClick={() => confirmation.ask({title:'Reenviar invitación',description:`Se enviará un enlace nuevo a ${user.email}. El enlace anterior dejará de funcionar.`,confirmLabel:'Reenviar invitación',onConfirm:()=>resendInvitation(user)})}>Reenviar invitación</ActionButton> : <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={busy === user.id} onClick={() => confirmation.ask({title:'Restablecer acceso',description:`Se enviará un enlace de un solo uso a ${user.email} para que establezca una nueva contraseña. Las sesiones anteriores se cerrarán cuando complete el cambio.`,confirmLabel:'Restablecer acceso',variant:'danger',onConfirm:()=>reset(user)})}><IconKey size={14}/> Restablecer acceso</ActionButton>}
-                          {user.mfa_enabled && <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={busy === user.id} onClick={() => confirmation.ask({title:'Restablecer verificación adicional',description:`Se restablecerá la verificación adicional de ${user.email}. Deberá configurarla nuevamente al ingresar.`,confirmLabel:'Restablecer MFA',variant:'danger',onConfirm:()=>resetMfa(user)})}>Restablecer MFA</ActionButton>}
-                          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={busy === user.id} onClick={() => patchUser(user, { active: !user.active })}>{user.active ? 'Suspender' : 'Activar'}</ActionButton>
+                          {pendingInvitation ? <ActionButton disabledReason={user.active ? 'Espera mientras se completa la operación en curso.' : 'Activa la cuenta antes de reenviar su invitación.'} className="nk-button nk-button-secondary nk-button-sm" disabled={Boolean(busy) || !user.active} onClick={() => confirmation.ask({title:'Reenviar invitación',description:`Se enviará un enlace nuevo a ${user.email}. El enlace anterior dejará de funcionar.`,confirmLabel:'Reenviar invitación',onConfirm:()=>resendInvitation(user)})}>Reenviar invitación</ActionButton> : <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={Boolean(busy)} onClick={() => confirmation.ask({title:'Restablecer acceso',description:`Se enviará un enlace de un solo uso a ${user.email} para que establezca una nueva contraseña. Las sesiones anteriores se cerrarán cuando complete el cambio.`,confirmLabel:'Restablecer acceso',variant:'danger',onConfirm:()=>reset(user)})}><IconKey size={14}/> Restablecer acceso</ActionButton>}
+                          {user.mfa_enabled && <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={Boolean(busy)} onClick={() => confirmation.ask({title:'Restablecer verificación adicional',description:`Se restablecerá la verificación adicional de ${user.email}. Deberá configurarla nuevamente al ingresar.`,confirmLabel:'Restablecer MFA',variant:'danger',onConfirm:()=>resetMfa(user)})}>Restablecer MFA</ActionButton>}
+                          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary nk-button-sm" disabled={Boolean(busy)} onClick={() => patchUser(user, { active: !user.active })}>{user.active ? 'Suspender' : 'Activar'}</ActionButton>
                         </> : <span>—</span>}
                       </div>
                     </td>
