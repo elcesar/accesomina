@@ -5,6 +5,7 @@ import { scheduleSubscriptionNotifications } from './subscription-notifications.
 import { isUfPrice, sumUfPrices, isTrialOffer, isTrialContract, assertManualClpQuote, trialContinuityStartAllowed, isTrialPaidRenewal } from './subscription-money.js';
 import { publicCatalogReady } from './subscription-readiness.js';
 import { hasSubscriptionDocumentLink, historicalDocumentFileId } from './subscription-document-links.js';
+import { verifySubscriptionDocumentPhysical } from './subscription-document-physical.js';
 
 export const SUBSCRIPTION_PLAN_CODES = ['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY'];
 export const SUBSCRIPTION_PACKAGE_CODES = ['EXTRA_100','EXTRA_200','EXTRA_400','EXTRA_500','EXTRA_800','EXTRA_1600'];
@@ -472,10 +473,13 @@ async function requireDocumentLinks(client,tenantId,requestId,documents) {
  for(const name of ['quote','purchaseOrder','invoice']) {
   const document=documents?.[name];
   const fileId=historicalDocumentFileId(document);
-  if(document && (!fileId || !(await client.query("SELECT id FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean'",[fileId,tenantId])).rows[0]))
-   fail('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','Un documento comercial no está disponible en esta empresa.',409);
-  if(document && !await hasSubscriptionDocumentLink(client,{tenantId,requestId,fileId}))
-   fail('SUBSCRIPTION_DOCUMENT_LINK_REQUIRED','Revisa y vuelve a cargar el archivo de esta solicitud antes de continuar.',409);
+  if(document) {
+   const file=fileId?(await client.query("SELECT id,storage_provider,storage_key,byte_size,sha256 FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean' FOR SHARE",[fileId,tenantId])).rows[0]:null;
+   if(!file)fail('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','Un documento comercial no está disponible en esta empresa.',409);
+   if(!await hasSubscriptionDocumentLink(client,{tenantId,requestId,fileId}))
+    fail('SUBSCRIPTION_DOCUMENT_LINK_REQUIRED','Revisa y vuelve a cargar el archivo de esta solicitud antes de continuar.',409);
+   await verifySubscriptionDocumentPhysical(file);
+  }
  }
 }
 async function validateDocuments(client,tenantId,requestId,documents,now=new Date()) {
