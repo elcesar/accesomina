@@ -100,7 +100,7 @@ export function deriveOperationalAlerts(state, evidence = null) {
     const end = contract.fechaTermino || contract.termino
     const left = daysUntil(end)
     if (left !== null && left < 0) derived.push({ id: `derived-contract-expired-${contract.id}`, tipo: 'contrato', urgencia: 'vencido', contratoId: contract.id, minaId: contract.minaId, contratoNombre: contract.nombre || contract.numero, msg: `Contrato ${contract.numero || contract.nombre || contract.id} vencido`, derived: true })
-    else if (left !== null && left <= 30) derived.push({ id: `derived-contract-upcoming-${contract.id}`, tipo: 'contrato', urgencia: left <= 7 ? 'critico' : 'proximo', contratoId: contract.id, minaId: contract.minaId, contratoNombre: contract.nombre || contract.numero, msg: `Contrato ${contract.numero || contract.nombre || contract.id} vence en ${left}d`, derived: true })
+    else if (left !== null && left <= 30) derived.push({ id: `derived-contract-upcoming-${contract.id}`, tipo: 'contrato', urgencia: left <= 7 ? 'critico' : 'proximo', contratoId: contract.id, minaId: contract.minaId, contratoNombre: contract.nombre || contract.numero, msg: left === 0 ? `Contrato ${contract.numero || contract.nombre || contract.id} vence hoy` : `Contrato ${contract.numero || contract.nombre || contract.id} vence en ${left}d`, derived: true })
   })
 
   orders.forEach(order => {

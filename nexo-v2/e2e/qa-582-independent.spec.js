@@ -7,12 +7,13 @@ for (const width of [375, 1440]) test(`alertas visuales ${width}`, async ({ page
     const req = route.request(), path = new URL(req.url()).pathname
     if (req.method() !== 'GET') mutations.push(`${req.method()} ${path}`)
     let data = {}
-    if (path === '/api/auth/me') data = { user: { id: 'admin-qa', role: 'client_admin' }, tenant: { id: 'empresa-qa', name: 'Empresa QA ficticia' } }
-    else if (path === '/api/settings') data = { settings: {} }
+    if (path === '/api/auth/me') data = { user: { id: 'admin-qa', role: 'client_admin' }, tenant: { id: 'empresa-qa', name: 'Empresa QA ficticia', operationalTimeZone: 'America/Santiago' }, csrfToken: 'qa-session' }
+    else if (path === '/api/settings') data = { tenantId: 'empresa-qa', settings: {} }
     else if (path === '/api/state') data = { state: { alertas: [
       { id: 'vencido', tipo: 'documento', urgencia: 'vencido', entidad: 'Documento vencido QA', msg: 'Documento vencido' },
       { id: 'hoy', tipo: 'documento', urgencia: 'critico', entidad: 'Documento hoy QA', msg: 'Documento vence en 0d' },
       { id: 'proximo', tipo: 'documento', urgencia: 'proximo', entidad: 'Documento próximo QA', msg: 'Documento vence en 30d' },
+      { id: 'falta', tipo: 'contrato', urgencia: 'falta', entidad: 'Contrato pendiente QA', msg: 'Falta contrato asociado' },
     ] }, moduleVersions: {} }
     return route.fulfill({ json: data })
   })
@@ -20,8 +21,9 @@ for (const width of [375, 1440]) test(`alertas visuales ${width}`, async ({ page
   await page.getByRole('button', { name: 'Expandir todo' }).click()
   for (const [label, message, badge, cls] of [
     ['Documento vencido QA', 'Documento vencido', 'No habilitado · vencido', 'nk-badge-error'],
-    ['Documento hoy QA', 'Documento vence hoy', 'Vence hoy', 'nk-badge-error'],
+    ['Documento hoy QA', 'Documento vence hoy', 'Por vencer · vence hoy', 'nk-badge-error'],
     ['Documento próximo QA', 'Documento vence en 30 días', 'Por vencer · 30 días', 'nk-badge-warn'],
+    ['Contrato pendiente QA', 'Falta contrato asociado', 'Requiere atención', 'nk-badge-error'],
   ]) {
     const group = page.locator('.nk-alert-group').filter({ hasText: label })
     await expect(group.getByText(message, { exact: true })).toBeVisible()

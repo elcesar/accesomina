@@ -118,9 +118,16 @@ async function seedHelmetScope(auth) {
 function pdfFile(value = 'QA evidence') { const buffer = Buffer.from(`%PDF-1.4\n${value}`); return { buffer, size: buffer.length, originalname: 'qa.pdf', mimetype: 'application/pdf' }; }
 async function delegatedDocument(auth, { file = pdfFile(), type = 'subscription_document', downloadId } = {}) {
   const res = response();
+  let requestId='';
+  if(!downloadId){
+    requestId=randomUUID();
+    const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' AND state='PUBLISHED' LIMIT 1")).rows[0];
+    await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+      VALUES($1,$2,'INITIAL','REQUESTED',$3,'{}','Documento QA',$4,'qa')`,[requestId,auth.tenantId,plan.id,`qa-document-${requestId}`]);
+  }
   const globalAuth = { tenantId: globalTenant, userId: globalUser, role: 'domian_admin', subscriptionManaged: false, subscriptionServices: {}, permissions: { modules: {} } };
   const req = { auth: globalAuth, params: { id: auth.tenantId, ...(downloadId ? { fileId: downloadId } : {}) },
-    body: { entityType: type, entityId: 'qa-commercial-document' }, file: downloadId ? undefined : file,
+    body: { entityType: type, entityId: requestId }, file: downloadId ? undefined : file,
     method: downloadId ? 'GET' : 'POST', headers: {}, url: '/', originalUrl: '/', baseUrl: '' };
   const globalGuard = subscriptionRouter.stack.find(layer => layer.handle.name === 'requireSubscriptionAdmin').handle;
   let allowed = false;
@@ -168,6 +175,7 @@ test('state modules enforces client/OS helmet policy for a new worker atomically
     () => invoke(stateRouter, '/modules', 'put', {
       auth: restricted,
       body: {
+        helmetSnapshotVersion: 1,
         changes: {
           trabajadores: { version: rejectedBefore.version, data: [rejectedWorker] },
           helmetPolicies: {
@@ -193,6 +201,7 @@ test('state modules enforces client/OS helmet policy for a new worker atomically
   const saved = await invoke(stateRouter, '/modules', 'put', {
     auth: accepted,
     body: {
+      helmetSnapshotVersion: 1,
       changes: {
         trabajadores: { version: acceptedWorkers.version, data: [acceptedWorker] },
         asignaciones: { version: 0, data: [{ id: 'http-assignment', trabId: 'http-atomic-worker', mantId: 'os-http', estado: 'confirmado' }] },
@@ -225,6 +234,26 @@ test('backup restore converts a missing legacy helmet into an advisory pending d
   assert.equal(result.statusCode, 200);
   const restored = await snapshot(auth);
   assert.deepEqual(restored.data[0].epp.helmet,{applicability:'unknown',legacyImport:true});
+});
+
+test('helmet restore invalidates an older editor snapshot without rolling back restored data', async () => {
+  const auth = await company({ count: 0 });
+  const backup = {
+    format: BACKUP_FORMAT, version: 2,
+    modules: { helmetColors: [{ code:'azul', label:'Azul restaurado QA', active:true }], helmetPolicies: [{ id:'policy-restored', scope:'tenant', active:true, allowedColorCodes:['azul'] }] },
+    settings: {},
+  };
+  const result = await invoke(dataTransferRouter, '/import/:type', 'post', {
+    auth, params: { type:'backup' }, file: { buffer: Buffer.from(JSON.stringify(backup)), originalname:'qa-backup.json' },
+  });
+  assert.equal(result.statusCode, 200);
+  const restored = await moduleState(auth, 'helmetColors');
+  assert.equal(restored.version, 1);
+  assert.equal(restored.data[0].label, 'Azul restaurado QA');
+  const stale = await invoke(stateRouter, '/modules', 'put', { auth, body: { helmetSnapshotVersion:1, changes:{ helmetColors:{version:0,data:[]}, helmetPolicies:{version:0,data:[]} } } });
+  assert.equal(stale.statusCode,409);
+  assert.equal(stale.body.error,'MODULE_VERSION_CONFLICT');
+  assert.deepEqual(await moduleState(auth,'helmetColors'),restored);
 });
 
 test('CSV append and backup restore cannot exceed capacity or change version, settings and audit on rejection', async () => {

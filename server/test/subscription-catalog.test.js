@@ -28,6 +28,24 @@ async function publish(kind,code,fields={}){
  const result=await api('/subscriptions/admin/catalog',{method:'POST',body:{kind,code,action:'publish',...fields}});
  assert.equal(result.status,201,JSON.stringify(result.body));return result.body;
 }
+async function stageCompleteCatalog(){
+ const existing=await adminCatalog(),entries=[];
+ const old=(kind,code)=>existing[kind==='plan'?'plans':'packages'].find(p=>p.code===code&&p.state==='PUBLISHED');
+ async function stage(kind,code,values){
+  const previous=old(kind,code);
+  const result=await api('/subscriptions/admin/catalog',{method:'POST',body:{kind,code,action:'draft',...(previous?{versionId:previous.versionId}:{}),...values}});
+  assert.equal(result.status,201,JSON.stringify(result.body));entries.push({kind,code,versionId:result.body.versionId});
+ }
+ for(const [code,limit] of [['FREE',15],['LA_UNION',60],['PURRANQUE',180],['FRUTILLAR',360],['PUERTO_OCTAY',720]])
+  await stage('plan',code,{name:'QA '+code,workerLimit:limit,priceVisibility:'PUBLISHED',...(code==='FREE'?{pricingBasis:'CLP',monthlyPrice:0,postTrialPriceUfCents:125,trialMonths:6}:{pricingBasis:'UF',monthlyPriceUfCents:123})});
+ for(const [code,workers,order] of [['EXTRA_100',100,1],['EXTRA_200',200,2],['EXTRA_400',400,3],['EXTRA_800',800,4],['EXTRA_1600',1600,5]])
+  await stage('package',code,{name:'QA '+code,workersQuantity:workers,pricingBasis:'UF',monthlyPriceUfCents:125,priceVisibility:'PUBLISHED',stackable:true,repeatable:false,maxQuantity:1,displayOrder:order});
+ return {entries,retireLegacyPackageVersionId:old('package','EXTRA_500').versionId};
+}
+async function publishCompleteCatalog(){
+ const body=await stageCompleteCatalog(),result=await api('/subscriptions/admin/catalog/publish-batch',{method:'POST',body});
+ assert.equal(result.status,201,JSON.stringify(result.body));return result.body;
+}
 async function commercial(overrides={}){
  const plan=(await catalog()).plans.find(p=>p.code==='LA_UNION');
  return {companyName:'Empresa QA',rut:'13.848.379-7',contactName:'Persona',contactLastName:'Ficticia',email:'catalog@example.test',phone:'+56912345678',workers:20,planCode:'LA_UNION',versionId:plan?.versionId,packages:[],...(Number.isInteger(plan?.monthlyPrice)?{displayedMonthlyNetPrice:plan.monthlyPrice}:{}),acceptedTerms:true,termsVersion:'2026-11-05',idempotencyKey:randomUUID(),...overrides};
@@ -39,17 +57,18 @@ async function request(code='LA_UNION',packages=[]){
  assert.equal(result.status,201,JSON.stringify(result.body));return result.body;
 }
 async function transition(id,action,extra={}){return api(requestPath(id),{account:'reviewer',method:'PATCH',body:{action,reason:'Decisión comercial QA',...extra}});}
-async function documents(){
+async function documents(requestId){
  const result={};
  for(const name of ['quote','purchaseOrder','invoice']){
   const file=(await fixture.db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[QA_IDS.legacy,QA_IDS.legacyAdmin,`qa/${randomUUID()}`])).rows[0];
+  await fixture.db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[QA_IDS.legacy,requestId,file.id,QA_IDS.super]);
   result[name]={number:`QA-${name}`,fileId:file.id,netAmount:1000,issuedAt:new Date(Date.now()-86400000).toISOString().slice(0,10),status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Sólo prueba',...(name==='quote'?{acceptedAt:new Date(Date.now()-60000).toISOString()}:{})};
  }return result;
 }
 async function approve(row){for(const action of ['review','approve'])assert.equal((await transition(row.id,action)).status,200);}
 async function execute(row){
  await approve(row);
- const docs=await documents();docs.quote.netAmount=row.proposal.monthlyNetPrice;
+ const docs=await documents(row.id);docs.quote.netAmount=row.proposal.monthlyNetPrice;
  const scheduled=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:docs});
  assert.equal(scheduled.status,200,JSON.stringify(scheduled.body));
  const result=await transition(row.id,'execute');assert.equal(result.status,200,JSON.stringify(result.body));return result.body;
@@ -129,7 +148,7 @@ test('edited package capacity and rules drive new offers without changing histor
 
 test('accepted quotes execute their approved snapshot after repricing or withdrawal and retain actors, usage and reason',async()=>{
  const row=await request();assert.deepEqual(row.proposal.company,{id:QA_IDS.legacy,name:'Empresa Legacy QA',rut:'76.666.330-5'});
- await approve(row);const scheduled=await transition(row.id,'schedule',{documents:await documents(),effectiveAt:new Date().toISOString()});assert.equal(scheduled.status,200,JSON.stringify(scheduled.body));
+ await approve(row);const scheduled=await transition(row.id,'schedule',{documents:await documents(row.id),effectiveAt:new Date().toISOString()});assert.equal(scheduled.status,200,JSON.stringify(scheduled.body));
  await publish('plan','LA_UNION',{monthlyPrice:2000,workerLimit:65,active:false});
  assert.equal((await transition(row.id,'execute',{reason:'Activación de cotización ya aceptada'})).status,200);
  const summary=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body;assert.equal(summary.contract.monthlyNetPrice,1000);assert.equal(summary.capacity.total,60);assert.equal(summary.contract.snapshot.plan.versionId,row.proposal.plan.versionId);
@@ -140,7 +159,7 @@ test('accepted quotes execute their approved snapshot after repricing or withdra
 });
 
 test('new commercial documents require complete metadata and accepted current evidence before activation',async()=>{
- const row=await request(),docs=await documents();await approve(row);
+ const row=await request(),docs=await documents(row.id);await approve(row);
  const missing=await transition(row.id,'documents',{documents:{...docs,invoice:{number:docs.invoice.number,fileId:docs.invoice.fileId}}});assert.equal(missing.status,400);assert.equal(missing.body.error,'SUBSCRIPTION_DOCUMENT_METADATA');
  for(const status of ['DRAFT','CANCELLED']){const result=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:{...docs,invoice:{...docs.invoice,status}}});assert.equal(result.status,409);assert.equal(result.body.error,'SUBSCRIPTION_DOCUMENT_NOT_CURRENT');}
  const unaccepted=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:{...docs,quote:{...docs.quote,status:'ISSUED'}}});assert.equal(unaccepted.status,409);assert.equal(unaccepted.body.error,'SUBSCRIPTION_ACCEPTANCE_REQUIRED');
@@ -153,7 +172,7 @@ test('new commercial documents require complete metadata and accepted current ev
 });
 
 test('legacy quotes without an explicit monthly amount require completion; grace periods remain unchanged',async()=>{
- const row=await request(),docs=await documents(),legacy=Object.fromEntries(Object.entries(docs).map(([name,d])=>[name,{number:d.number,fileId:d.fileId,...(name==='quote'?{acceptedAt:d.acceptedAt}:{})}]));
+ const row=await request(),docs=await documents(row.id),legacy=Object.fromEntries(Object.entries(docs).map(([name,d])=>[name,{number:d.number,fileId:d.fileId,...(name==='quote'?{acceptedAt:d.acceptedAt}:{})}]));
  await fixture.db.query('UPDATE subscription_requests SET documents=$2::jsonb WHERE id=$1',[row.id,JSON.stringify(legacy)]);
  await approve(row);assert.equal((await transition(row.id,'documents',{documents:legacy})).status,200);
  const incomplete=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString()});assert.equal(incomplete.status,409);assert.equal(incomplete.body.error,'SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED');
@@ -165,7 +184,7 @@ test('legacy quotes without an explicit monthly amount require completion; grace
 });
 
 test('quoted monthly total must match the approved proposal at scheduling and execution',async()=>{
- const row=await request(),docs=await documents();await approve(row);
+ const row=await request(),docs=await documents(row.id);await approve(row);
  const before=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body;
  docs.quote.netAmount=row.proposal.monthlyNetPrice+1;
  const bad=await transition(row.id,'schedule',{documents:docs,effectiveAt:new Date().toISOString()});
@@ -226,3 +245,70 @@ test('audit pagination reaches all events beyond 200 across timestamp ties witho
  assert.equal((await api('/subscription/audit',{account:'reader'})).status,403);assert.equal((await api(`/subscriptions/admin/companies/${QA_IDS.legacy}/audit`,{account:'admin'})).status,403);
  for(const query of ['cursor=invalid','limit=201','limit=0'])assert.equal((await api(`/subscription/audit?${query}`,{account:'legacy'})).status,400);
 });
+
+test('UF catalogue only reveals approved UF offers and company administrators cannot edit them',async()=>{
+ const blocked=await api('/subscriptions/admin/catalog',{method:'POST',body:{kind:'plan',code:'LA_UNION',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:123,priceVisibility:'PUBLISHED'}});
+ assert.equal(blocked.status,409);assert.equal(blocked.body.error,'SUBSCRIPTION_CATALOG_BATCH_REQUIRED');
+ await publishCompleteCatalog();
+ let item=(await catalog()).plans.find(p=>p.code==='LA_UNION');
+ assert.equal(item.monthlyPriceUfCents,123);assert.equal(item.monthlyPrice,null);
+ let rec=await api('/subscription/recommend',{account:'legacy',method:'POST',body:{workers:20}});
+ assert.equal(rec.status,200);assert.equal(rec.body.pricingBasis,'UF');assert.equal(rec.body.monthlyNetPriceUfCents,123);assert.equal(rec.body.monthlyNetPrice,null);
+ let denied=await api('/subscriptions/admin/catalog',{account:'legacy',method:'POST',body:{kind:'plan',code:'LA_UNION',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:777}});
+ assert.equal(denied.status,403);
+ await publish('plan','LA_UNION',{pricingBasis:'UF',monthlyPriceUfCents:321,priceVisibility:'QUOTE'});
+ item=(await catalog()).plans.find(p=>p.code==='LA_UNION');assert.equal(item.monthlyPriceUfCents,null);
+ rec=await api('/subscription/recommend',{account:'legacy',method:'POST',body:{workers:20}});assert.equal(rec.body.monthlyNetPriceUfCents,null);
+ assert.equal((await api('/plans')).status,404);
+});
+
+test('UF add-on creation and combination supports new codes while retaining legacy code',async()=>{
+ await publishCompleteCatalog();
+ const bag=(await catalog()).packages.find(p=>p.code==='EXTRA_400');
+ const plan=(await catalog()).plans.find(p=>p.code==='PUERTO_OCTAY');
+ const result=await api('/subscription/requests',{account:'legacy',method:'POST',body:{type:'UPGRADE',planCode:plan.code,versionId:plan.versionId,packages:[{code:bag.code,quantity:1,versionId:bag.versionId}],reason:'Solicitud QA',idempotencyKey:randomUUID()}});
+ assert.equal(result.status,201,JSON.stringify(result.body));assert.equal(result.body.proposal.monthlyNetPriceUfCents,248);
+ assert.equal(result.body.proposal.monthlyNetPrice,null);assert.equal(result.body.proposal.packages[0].monthlyPriceUfCents,125);
+});
+
+test('expired free trial can request same plan paid without activation and keeps two-person approval',async()=>{
+ await publishCompleteCatalog();const plan=(await catalog()).plans.find(p=>p.code==='FREE');
+ const past=new Date();past.setUTCFullYear(past.getUTCFullYear()-2);
+ await withTenant(QA_IDS.legacy,c=>activateInitialSubscription(c,{tenantId:QA_IDS.legacy,userId:QA_IDS.super,now:past}));
+ const before=(await api('/subscription',{account:'legacy'})).body;
+ assert.equal(before.canOperate,false);assert.equal(before.contract.commercialPhase,'TRIAL');
+ const requested=await api('/subscription/requests',{account:'legacy',method:'POST',body:{type:'RENEWAL',planCode:'FREE',versionId:plan.versionId,packages:[],reason:'Continuidad QA',idempotencyKey:randomUUID()}});
+ assert.equal(requested.status,201,JSON.stringify(requested.body));assert.equal(requested.body.proposal.pricingBasis,'UF');
+ assert.equal((await api('/subscription',{account:'legacy'})).body.contract.id,before.contract.id);
+ assert.equal((await transition(requested.body.id,'review')).status,200);
+ assert.equal((await api(requestPath(requested.body.id),{account:'legacy',method:'PATCH',body:{action:'approve',reason:'QA'}})).status,403);
+ const approved=await transition(requested.body.id,'approve');assert.equal(approved.status,200,JSON.stringify(approved.body));
+});
+
+test('catalogue transition publishes atomically with stale, permission and rollback protection',async()=>{
+ const before=await catalog(),batch=await stageCompleteCatalog();
+ assert.deepEqual(await catalog(),before);
+ const denied=await api('/subscriptions/admin/catalog/publish-batch',{account:'legacy',method:'POST',body:batch});
+ assert.equal(denied.status,403);
+ const stale={...batch,entries:batch.entries.map((item,i)=>i===0?{...item,versionId:randomUUID()}:item)};
+ const conflict=await api('/subscriptions/admin/catalog/publish-batch',{method:'POST',body:stale});assert.equal(conflict.status,409);
+ assert.deepEqual(await catalog(),before);
+ const item=batch.entries.find(x=>x.code==='LA_UNION');
+ const changed=await api('/subscriptions/admin/catalog',{method:'POST',body:{...item,action:'draft',warningPercent:70}});
+ assert.equal(changed.status,201);item.versionId=changed.body.versionId;
+ const policy=await api('/subscriptions/admin/catalog/publish-batch',{method:'POST',body:batch});
+ assert.equal(policy.status,409);assert.equal(policy.body.error,'SUBSCRIPTION_CATALOG_POLICY_CHANGED');assert.deepEqual(await catalog(),before);
+ const fixed=await api('/subscriptions/admin/catalog',{method:'POST',body:{...item,action:'draft',warningPercent:80}});
+ assert.equal(fixed.status,201);item.versionId=fixed.body.versionId;
+ await fixture.db.exec("ALTER TABLE subscription_package_versions ADD CONSTRAINT qa_batch_failure CHECK(code<>'EXTRA_800' OR state<>'PUBLISHED')");
+ try{
+  const failed=await api('/subscriptions/admin/catalog/publish-batch',{method:'POST',body:batch});
+  assert.notEqual(failed.status,201);assert.deepEqual(await catalog(),before);
+ }finally{await fixture.db.exec('ALTER TABLE subscription_package_versions DROP CONSTRAINT qa_batch_failure')}
+ const result=await Promise.all([api('/subscriptions/admin/catalog/publish-batch',{method:'POST',body:batch}),api('/subscriptions/admin/catalog/publish-batch',{method:'POST',body:batch})]);
+ assert.deepEqual(result.map(r=>r.status).sort(),[201,409]);
+ const after=await catalog();assert.equal(after.plans.length,5);assert.equal(after.packages.length,5);
+ assert.ok(after.plans.filter(p=>p.code!=='FREE').every(p=>p.pricingBasis==='UF'));
+ assert.ok(after.packages.every(p=>p.pricingBasis==='UF'));assert.equal(after.packages.some(p=>p.code==='EXTRA_500'),false);
+});
+

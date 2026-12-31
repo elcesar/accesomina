@@ -39,7 +39,7 @@ test('a legacy filename without a stored file is no habilitado and does not coun
 test('expiry boundaries are evaluated by local calendar day', () => {
   assert.equal(daysUntilExpiry('2026-01-15', today), 0)
   assert.equal(daysUntilExpiry('2026-02-14', today), 30)
-  assert.deepEqual(documentStatus({ ...regularFile, vence: '2026-01-15' }, today), { ok: true, label: 'Vigente · vence hoy', className: 'nk-badge-warn', source: 'cargado' })
+  assert.deepEqual(documentStatus({ ...regularFile, vence: '2026-01-15' }, today), { ok: true, label: 'Por vencer · vence hoy', className: 'nk-badge-warn', source: 'cargado' })
   assert.equal(documentStatus({ ...regularFile, vence: '2026-01-16' }, today).label, 'Por vencer')
   assert.equal(documentStatus({ ...regularFile, vence: '2026-02-14' }, today).label, 'Por vencer')
   assert.equal(documentStatus({ ...regularFile, vence: '2026-01-25' }, today).label, 'Por vencer')
@@ -126,6 +126,7 @@ test('expiry uses the same Santiago day across runtime time zones', () => {
   }
 })
 
+
 test('day-zero status and critical alert agree at Santiago midnight across runtime zones', () => {
   const script = `
     import { documentStatus, requirementStatus } from './nexo-v2/src/services/worker-document-status.js'
@@ -166,7 +167,7 @@ test('day-zero status and critical alert agree at Santiago midnight across runti
     for (const index of [0, 2, 4]) {
       for (const key of ['direct', 'verified', 'requirement']) {
         assert.equal(result[index][key].ok, true, `${timezone} ${index} ${key}`)
-        assert.equal(result[index][key].label, 'Vigente · vence hoy', `${timezone} ${index} ${key}`)
+        assert.equal(result[index][key].label, 'Por vencer · vence hoy', `${timezone} ${index} ${key}`)
       }
       assert.equal(result[index].alert.urgencia, 'critico', `${timezone} ${index}`)
       assert.match(result[index].alert.msg, /vence hoy$/, `${timezone} ${index}`)
@@ -200,9 +201,31 @@ test('document and alert use the company operational zone with Santiago fallback
   `
   const result=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script],{cwd:process.cwd(),encoding:'utf8'}))
   assert.deepEqual(result,[
-    {effective:'America/Santiago',ok:true,label:'Vigente · vence hoy',urgencia:'critico'},
+    {effective:'America/Santiago',ok:true,label:'Por vencer · vence hoy',urgencia:'critico'},
     {effective:'Asia/Tokyo',ok:false,label:'No habilitado',urgencia:'vencido'},
-    {effective:'America/Santiago',ok:true,label:'Vigente · vence hoy',urgencia:'critico'},
-    {effective:'America/Santiago',ok:true,label:'Vigente · vence hoy',urgencia:'critico'},
+    {effective:'America/Santiago',ok:true,label:'Por vencer · vence hoy',urgencia:'critico'},
+    {effective:'America/Santiago',ok:true,label:'Por vencer · vence hoy',urgencia:'critico'},
   ])
+})
+
+
+test('day zero remains fulfilled and the explicit zone cannot be replaced by another session', async () => {
+  const { setOperationalTimeZone } = await import('../../nexo-v2/src/services/calendar-date.js')
+  const { verifiedWorkerSummary } = await import('../../nexo-v2/src/services/verified-document-status.js')
+  const instant = new Date('2026-12-19T15:30:00Z')
+  const fileId = '11111111-1111-4111-8111-111111111111'
+  const file = { type: 'documento', documentType: 'AFP_CERTIFICATE', name: 'Certificado AFP', fileId, vence: '2026-12-19' }
+  const worker = { workerItems: [file] }
+  setOperationalTimeZone('Asia/Tokyo')
+  try {
+    const chile = verifiedWorkerSummary(worker, {[fileId]:'available'}, instant, 'America/Santiago')
+    const tokyo = verifiedWorkerSummary(worker, {[fileId]:'available'}, instant, 'Asia/Tokyo')
+    assert.equal(chile.fulfilled, 1)
+    assert.equal(chile.checks.find(c=>c.requirement.documentType==='AFP_CERTIFICATE').status.label, 'Por vencer · vence hoy')
+    assert.equal(tokyo.fulfilled, 0)
+    assert.equal(requirementSummary([[file]], instant, 'America/Santiago').fulfilled, 1)
+    assert.equal(requirementSummary([[file]], instant, 'Asia/Tokyo').fulfilled, 0)
+    assert.equal(documentStatus({...file,vence:'2027-01-18'},instant,'America/Santiago').label,'Por vencer')
+    assert.equal(documentStatus({...file,vence:'2026-02-30'},instant,'America/Santiago').ok,false)
+  } finally { setOperationalTimeZone('America/Santiago') }
 })

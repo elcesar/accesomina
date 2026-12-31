@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import { verifiedDocumentStatus, verifiedRequirementStatus } from '../services/verified-document-status.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
@@ -404,6 +405,7 @@ function HistoryTab({ worker, proyectos, clientes }) {
 }
 
 export default function FichaTrabajadorPage() {
+  useOperationalCalendar()
   const { id } = useParams()
   const navigate = useNavigate()
   const [stateData, setStateData] = useState(null)

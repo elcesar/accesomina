@@ -38,7 +38,7 @@ test.beforeEach(async ({ page }) => {
         { id: 3, action: 'worker.document_removed', entity_type: 'worker_document', user_name: 'Administración', created_at: '2026-11-27T13:00:00Z', old_value: { item: { documentType: 'CV', notes: 'datos privados QA' } }, new_value: { reason: 'datos privados QA' } },
         { id: 4, action: 'module.updated', entity_type: 'turnos', user_name: 'Administración', created_at: '2026-11-27T13:00:00Z', old_value: { version: 1 }, new_value: { version: 2, changes: [{ action: 'created', path: '/turnos/interno', after: { fecha: '2026-11-27', notes: 'datos privados QA' } }] } },
       ]
-      : path === '/api/settings' ? { settings: {} }
+      : path === '/api/settings' ? { tenantId: 'qa-company', settings: {} }
       : path === '/api/state' ? { state: {}, moduleVersions: {} }
       : path === '/api/tenants' ? { tenants: [] }
       : ['/api/users','/api/work-books/entries'].includes(path) ? [] : {}

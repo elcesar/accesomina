@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
@@ -32,6 +33,8 @@ const emptyPlan = () => ({ assetId: '', type: 'Preventivo', frequencyDays: 30, n
 const emptyRecord = () => ({ assetId: '', type: 'Preventivo', date: today(), meter: '', downtime: '', cost: '', projectId: '', note: '' })
 
 export default function MantenimientoPage() {
+  const operationalCalendar = useOperationalCalendar()
+
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -75,7 +78,7 @@ export default function MantenimientoPage() {
     const stateLabel = planState(plan).label
     return (!term || includesSearch(`${itemName(plan.assetId)} ${itemCode(plan.assetId)} ${plan.type || ''} ${plan.owner || ''} ${plan.checklist || ''}`, term)) &&
       (!status || stateLabel === status)
-  }), [plans, query, status, assets])
+  }), [plans, query, status, assets, operationalCalendar])
 
   const filteredRecords = useMemo(() => records.filter(record => {
     const term = query.trim().toLowerCase()
@@ -87,7 +90,7 @@ export default function MantenimientoPage() {
     overdue: plans.filter(plan => planState(plan).label === 'Vencido').length,
     cost: records.reduce((sum, row) => sum + Number(row.cost || 0), 0),
     downtime: records.reduce((sum, row) => sum + Number(row.downtime || 0), 0),
-  }), [plans, records])
+  }), [plans, records, operationalCalendar])
 
   function openPlan() { setPlanForm(emptyPlan()); setEditor('plan') }
   function openRecord() { setRecordForm(emptyRecord()); setEditor('record') }
