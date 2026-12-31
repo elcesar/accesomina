@@ -33,6 +33,8 @@ const ERROR_MESSAGES = {
   SESSION_CHANGED: 'La sesión cambió en otra pestaña. Estamos verificando tu acceso.',
   STALE_SESSION: 'La respuesta pertenece a una sesión anterior.',
   ACCOUNT_DISABLED: 'Tu cuenta o empresa no está habilitada para ingresar.',
+  SUBSCRIPTION_PENDING_DOCUMENT_UNAVAILABLE: 'La contratación inicial ya no permite adjuntar documentos. Actualiza la solicitud y revisa su estado.',
+  SUBSCRIPTION_DOCUMENT_COMPANY_UNAVAILABLE: 'La empresa no está disponible para adjuntar documentos comerciales. Revisa su estado antes de continuar.',
   INVALID_INVITATION_REQUEST: 'El enlace de invitación está incompleto. Solicita una invitación nueva al administrador de tu empresa.',
   INVITATION_INVALID_OR_EXPIRED: 'La invitación venció, ya se utilizó o fue reemplazada. Solicita al administrador de tu empresa que la reenvíe.',
   INVITATION_ALREADY_ACCEPTED: 'Esta cuenta ya aceptó su invitación. Usa la recuperación de contraseña si necesitas restablecer el acceso.',

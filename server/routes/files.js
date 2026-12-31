@@ -27,10 +27,22 @@ function fileEditors(req,res,next) {
   if(commercialDocumentsRequest(req,'requests.documents'))return next();
   return ordinaryFileEditors(req,res,next);
 }
-async function lockFileWrite(client,req,entityType) {
+async function lockFileWrite(client,req,entityType,entityId) {
   if(commercialDocumentsRequest(req,'requests.documents')) {
     const tenant=await lockSubscriptionTenant(client,req.auth.tenantId);
     if(tenant.is_domian_admin)throw Object.assign(new Error('La administración global no recibe documentos comerciales empresariales.'),{status:409,code:'SUBSCRIPTION_PLATFORM_PROTECTED'});
+    // A paid initial contract must be documented before its tenant can be
+    // activated. This narrow exception is available only through the verified
+    // global commercial route and only for that tenant's open INITIAL request.
+    // Keep the tenant lock across the check and the file-write transaction.
+    if(tenant.status==='pending') {
+      const initial=(await client.query(`SELECT id FROM subscription_requests
+        WHERE tenant_id=$1 AND id::text=$2 AND type='INITIAL' AND source_contract_id IS NULL
+          AND status IN ('REQUESTED','UNDER_REVIEW','APPROVED')`,[req.auth.tenantId,entityId])).rows[0];
+      if(!initial)throw Object.assign(new Error('La empresa está pendiente y la contratación inicial no está disponible para adjuntar documentos.'),{status:409,code:'SUBSCRIPTION_PENDING_DOCUMENT_UNAVAILABLE'});
+    } else if(tenant.status!=='active') {
+      throw Object.assign(new Error('La empresa no está disponible para adjuntar documentos comerciales.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_COMPANY_UNAVAILABLE'});
+    }
     return;
   }
   const service=separateServiceForEntity(entityType);
@@ -135,9 +147,11 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   // The intent must commit before any physical write. An unresolved attempt is
   // retained even across process failure or deletion of the company.
   await withTenant(req.auth.tenantId,async client=>{
-    await lockFileWrite(client,req,entityType);
-    const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
-    if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    await lockFileWrite(client,req,entityType,entityId);
+    if(!commercial){
+      const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
+      if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    }
     const intent=(await client.query(`INSERT INTO file_upload_intents (id,tenant_id,storage_provider,storage_namespace,storage_key)
       VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT (tenant_id,storage_provider,storage_namespace,storage_key) WHERE state='pending'
@@ -148,10 +162,12 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   let localPathKnownAbsent=false;
   let row;
   try { row=await withTenant(req.auth.tenantId,async client=>{
-    await lockFileWrite(client,req,entityType);
+    await lockFileWrite(client,req,entityType,entityId);
     // Serialize new physical uploads with suspension and definitive tenant erasure.
-    const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
-    if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    if(!commercial){
+      const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
+      if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    }
     // Serialize uploads of identical content, including restoration of soft-deleted objects.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[storageKey]);
     const markLinked=async()=>{
