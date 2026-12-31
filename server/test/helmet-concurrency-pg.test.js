@@ -10,11 +10,19 @@ const enabled = process.env.NEXO_DISPOSABLE_HELMET_QA === '1'
 test('dos conexiones PostgreSQL rechazan la edición obsoleta y revierten el conflicto', { skip: !enabled, timeout: 90_000 }, async () => {
   const url = new URL(process.env.DATABASE_URL || '')
   assert.equal(process.env.CI, 'true')
+  assert.equal(process.env.GITHUB_ACTIONS, 'true')
   assert.equal(process.env.NODE_ENV, 'test')
+  assert.equal(process.env.FILE_STORAGE, 'local')
+  assert.equal(process.env.AWS_EC2_METADATA_DISABLED, 'true')
+  assert.equal(url.protocol, 'postgres:')
+  // Prevent connection-string parameters from overriding the checked host/database.
+  assert.equal(url.search, '')
+  assert.equal(url.hash, '')
   assert.equal(url.hostname, '127.0.0.1')
   assert.equal(url.port, '5432')
   assert.equal(url.pathname, '/nexo_helmet_ci')
   assert.equal(url.username, 'qa')
+  assert.ok(url.password === 'disposable-qa-only', 'Only the disposable CI service credentials are allowed')
 
   const { pool } = await import('../db.js')
   const { stateRouter } = await import('../routes/state.js')
@@ -37,8 +45,12 @@ test('dos conexiones PostgreSQL rechazan la edición obsoleta y revierten el con
   }
 
   try {
-    const environment = await pool.query('SELECT current_database() AS name')
+    const environment = await pool.query("SELECT current_database() AS name, current_user AS username, to_regclass('public.tenants') AS tenants_table")
     assert.equal(environment.rows[0].name, 'nexo_helmet_ci')
+    assert.equal(environment.rows[0].username, 'qa')
+    assert.equal(environment.rows[0].tenants_table, null, 'Refuse a database with an existing Nexo schema')
+    const tables = await pool.query("SELECT count(*)::int AS count FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema') AND schemaname NOT LIKE 'pg_%'")
+    assert.equal(tables.rows[0].count, 0, 'Refuse a nonempty database before applying migrations')
     // Apply the real schema to this brand-new CI database, but skip the
     // production-oriented seed (002) so no real tenant details are inserted.
     const migrations = (await fs.readdir('database/postgres')).filter(name => /^\d+.*\.sql$/.test(name) && !name.startsWith('002_')).sort()

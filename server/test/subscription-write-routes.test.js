@@ -118,9 +118,16 @@ async function seedHelmetScope(auth) {
 function pdfFile(value = 'QA evidence') { const buffer = Buffer.from(`%PDF-1.4\n${value}`); return { buffer, size: buffer.length, originalname: 'qa.pdf', mimetype: 'application/pdf' }; }
 async function delegatedDocument(auth, { file = pdfFile(), type = 'subscription_document', downloadId } = {}) {
   const res = response();
+  let requestId='';
+  if(!downloadId){
+    requestId=randomUUID();
+    const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' AND state='PUBLISHED' LIMIT 1")).rows[0];
+    await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+      VALUES($1,$2,'INITIAL','REQUESTED',$3,'{}','Documento QA',$4,'qa')`,[requestId,auth.tenantId,plan.id,`qa-document-${requestId}`]);
+  }
   const globalAuth = { tenantId: globalTenant, userId: globalUser, role: 'domian_admin', subscriptionManaged: false, subscriptionServices: {}, permissions: { modules: {} } };
   const req = { auth: globalAuth, params: { id: auth.tenantId, ...(downloadId ? { fileId: downloadId } : {}) },
-    body: { entityType: type, entityId: 'qa-commercial-document' }, file: downloadId ? undefined : file,
+    body: { entityType: type, entityId: requestId }, file: downloadId ? undefined : file,
     method: downloadId ? 'GET' : 'POST', headers: {}, url: '/', originalUrl: '/', baseUrl: '' };
   const globalGuard = subscriptionRouter.stack.find(layer => layer.handle.name === 'requireSubscriptionAdmin').handle;
   let allowed = false;

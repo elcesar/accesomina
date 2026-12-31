@@ -163,3 +163,25 @@ test('stale opportunity versions also roll back provisional module rows',async()
   assert.equal(conflict.body.error,'MODULE_VERSION_CONFLICT')
   assert.deepEqual((await rows()).rows,before.rows)
 })
+
+
+test('a conflict while materializing legacy modules rolls back the migration work',async()=>{
+  const qaTenant=randomUUID(),qaUser=randomUUID()
+  await db.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status) VALUES($1,$2,'Empresa histórica QA','76123459-5','qa-historica@example.test','active')",[qaTenant,`qa-${qaTenant}`])
+  await db.query("INSERT INTO app_users(id,tenant_id,email,full_name,role) VALUES($1,$2,'qa-historica@example.test','Administrador QA','client_admin')",[qaUser,qaTenant])
+  await db.query("INSERT INTO tenant_state(tenant_id,state) VALUES($1,$2::jsonb)",[qaTenant,JSON.stringify({helmetColors:[],minas:[]})])
+  const rows=()=>db.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 ORDER BY module_key',[qaTenant])
+  const legacy=()=>db.query('SELECT state FROM tenant_state WHERE tenant_id=$1',[qaTenant])
+  const audits=()=>db.query('SELECT count(*)::int AS count FROM audit_log WHERE tenant_id=$1',[qaTenant])
+  const before=await rows(),original=await legacy(),auditBefore=await audits()
+  assert.equal(before.rows.length,0)
+  const conflict=await invoke('/modules','put',{
+    auth:{...admin(),tenantId:qaTenant,userId:qaUser},
+    body:{helmetSnapshotVersion:1,reason:'QA migración obsoleta',changes:{helmetColors:{version:999,data:[]},helmetPolicies:{version:0,data:[]}}},
+  })
+  assert.equal(conflict.statusCode,409)
+  assert.equal(conflict.body.error,'MODULE_VERSION_CONFLICT')
+  assert.deepEqual((await rows()).rows,before.rows,'migration of the legacy state must be rolled back')
+  assert.deepEqual((await legacy()).rows,original.rows,'the legacy source must be unchanged')
+  assert.deepEqual((await audits()).rows,auditBefore.rows,'the rejected request must not write audit events')
+})
