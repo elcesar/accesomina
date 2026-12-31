@@ -92,6 +92,7 @@ export const requestKey = () => globalThis.crypto?.randomUUID?.() || `request-${
 export const isCompanyAdministrator = session => ['client_admin', 'domian_admin'].includes(session?.user?.role)
 export function errorMessage(error) {
   const messages = {
+    SUBSCRIPTION_NOT_DUE: 'Todavía no se cumple la fecha acordada. Revisa la fecha y hora efectivas de la solicitud.',
     SUBSCRIPTION_TRIAL_CONTINUITY_DATE: 'La continuidad pagada debe comenzar después de la gratuidad y nunca antes de la aprobación ni de la programación. Revisa la fecha efectiva.',
     SUBSCRIPTION_DOCUMENT_METADATA: 'Completa monto neto, fecha de emisión, estado y responsable del documento comercial.',
     SUBSCRIPTION_DOCUMENT_NOT_CURRENT: 'Los documentos en borrador o anulados no permiten activar la contratación.',
