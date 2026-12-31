@@ -517,7 +517,7 @@ function validateQuotedMonthlyPrice(request,documents) {
   fail('SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH','El monto mensual neto de la cotización no coincide con la propuesta. Revisa la oferta y crea una nueva solicitud con el precio aprobado.',409);
 }
 
-export async function executeSubscriptionRequest(client,{tenantId,requestId,userId,reason='Ejecución programada de una solicitud previamente aprobada.',now=new Date()}) {
+export async function executeSubscriptionRequest(client,{tenantId,requestId,userId,executionOrigin='system',reason='Ejecución programada de una solicitud previamente aprobada.',now=new Date()}) {
  await lockSubscriptionTenant(client,tenantId);
  const request=(await client.query('SELECT * FROM subscription_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[tenantId,requestId])).rows[0];
  if(!request)fail('SUBSCRIPTION_REQUEST_NOT_FOUND','No encontramos la solicitud.',404);
@@ -526,6 +526,9 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  if(new Date(request.effective_at)>new Date(now))fail('SUBSCRIPTION_NOT_DUE','Todavía no se cumple la fecha acordada.');
  const tenant=(await client.query('SELECT status FROM tenants WHERE id=$1',[tenantId])).rows[0];
  const activatesPendingInitial=tenant?.status==='pending'&&request.type==='INITIAL'&&request.source_contract_id===null;
+ // New paid companies must be activated through the authenticated global
+ // route, which also creates and delivers the administrator invitation.
+ if(activatesPendingInitial&&(executionOrigin!=='manual'||!userId))fail('SUBSCRIPTION_INITIAL_MANUAL_REQUIRED','La contratación inicial de una empresa pendiente requiere ejecución manual por administración global.',409);
  if(tenant?.status!=='active'&&!activatesPendingInitial)fail('SUBSCRIPTION_COMPANY_DISABLED','La empresa mantiene un bloqueo administrativo independiente.',403);
  const current=await currentContract(client,tenantId);
  if((current?.id||null)!==request.source_contract_id)fail('SUBSCRIPTION_SOURCE_CHANGED','La suscripción cambió después de revisar la solicitud. Requiere nueva revisión.');
@@ -555,7 +558,7 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  const action=text(input.action),reason=text(input.reason);
  if(reason.length<3||reason.length>2000)fail('SUBSCRIPTION_REASON_REQUIRED','Indica el motivo de la decisión.',400);
  if(action==='approve'&&request.requested_by===userId)fail('SUBSCRIPTION_SELF_APPROVAL_DENIED','La solicitud debe ser aprobada por una persona distinta de quien la creó.',403);
- if(action==='execute')return executeSubscriptionRequest(client,{tenantId,requestId,userId,reason,now});
+ if(action==='execute')return executeSubscriptionRequest(client,{tenantId,requestId,userId,executionOrigin:'manual',reason,now});
  if(action==='documents'){
   if(!['REQUESTED','UNDER_REVIEW','APPROVED'].includes(request.status))fail('SUBSCRIPTION_REQUEST_STATE','No se pueden modificar documentos en este estado.');
   const updatedDocuments=normalizedDocuments(input.documents,request.documents);
@@ -609,7 +612,7 @@ export async function refreshSubscriptionLifecycle(client,tenantId,{now=new Date
 }
 
 export async function processDueSubscriptionRequests(tenantId,{now=new Date()}={}) {
- const requests=await withTenant(tenantId,async client=>(await client.query("SELECT id FROM subscription_requests WHERE tenant_id=$1 AND status='SCHEDULED' AND effective_at<=$2 ORDER BY effective_at,id LIMIT 50",[tenantId,iso(now)])).rows);
+ const requests=await withTenant(tenantId,async client=>(await client.query("SELECT r.id FROM subscription_requests r JOIN tenants t ON t.id=r.tenant_id WHERE r.tenant_id=$1 AND r.status='SCHEDULED' AND r.effective_at<=$2 AND NOT (t.status='pending' AND r.type='INITIAL' AND r.source_contract_id IS NULL) ORDER BY r.effective_at,r.id LIMIT 50",[tenantId,iso(now)])).rows);
  let executed=0,failed=0;
  for(const request of requests){
   try{await withTenant(tenantId,client=>executeSubscriptionRequest(client,{tenantId,requestId:request.id,now}));executed++;}
