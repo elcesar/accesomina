@@ -2,15 +2,19 @@ import { test, expect } from '@playwright/test'
 for (const width of [375, 1440]) {
   test(`alta de empresa informa RUT inválido antes de confirmar (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 950 })
-    let writes = 0
+    let writes = 0, submitted = null
     await page.route('**/api/**', route => {
       const req = route.request(), path = new URL(req.url()).pathname
       if (req.method() !== 'GET') writes++
       const reply = body => route.fulfill({ json: body })
       if (path === '/api/auth/me') return reply({ user: { id: 'qa', name: 'Admin QA', role: 'domian_admin', permissions: { modules: {} } }, tenant: { id: 'platform', name: 'QA' }, csrfToken: 'qa' })
       if (path === '/api/settings') return reply({ settings: { modules: {}, branding: { theme: 'light' } } })
+      if (path === '/api/tenants' && req.method() === 'POST') {
+        submitted = req.postDataJSON()
+        return reply({ tenant: { id: 'qa-ficticia', company_name: submitted.companyName }, initialPlan: { planCode: submitted.initialPlan.planCode } })
+      }
       if (path === '/api/tenants' || path === '/api/tenants/erasure-cleanups') return reply([])
-      if (path === '/api/subscriptions/admin/catalog') return reply({ plans: [{ code: 'FREE', name: 'Semilla', state: 'PUBLISHED', active: true, versionId: 'qa', trialMonths: 6 }], packages: [] })
+      if (path === '/api/subscriptions/admin/catalog') return reply({ plans: [{ code: 'FREE', name: 'Semilla', state: 'PUBLISHED', active: true, versionId: 'qa', trialMonths: 6 }, { code: 'PUERTO_OCTAY', name: 'Puerto Octay', state: 'PUBLISHED', active: true, versionId: 'qa-paid' }], packages: [{ code: 'EXTRA_100', name: 'Bolsa QA', state: 'PUBLISHED', active: true, versionId: 'qa-package', maxQuantity: 1 }] })
       return reply({})
     })
     await page.goto('/app/administracion-clientes')
@@ -24,17 +28,45 @@ for (const width of [375, 1440]) {
     await form.getByLabel('Nombre del administrador (obligatorio)').fill('Administrador QA')
     await expect(rut).toHaveAttribute('aria-invalid', 'true')
     await expect(rut).toHaveAccessibleDescription('Ingresa un RUT de empresa válido.')
+    await expect(rut).toHaveAccessibleName('RUT de empresa (obligatorio)')
     await form.getByLabel('Correo del administrador (obligatorio)').fill('qa@ejemplo.test')
     await form.getByLabel('Teléfono (obligatorio)').fill('123456789')
     await form.getByRole('button', { name: 'Crear empresa', exact: true }).click()
     await expect(rut).toBeFocused()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(writes).toBe(0)
+    // The shared checksum helper normalizes input; reject foreign characters too.
+    await rut.fill('x11.111.111-1')
+    await rut.blur()
+    await expect(rut).toHaveAttribute('aria-invalid', 'true')
     await rut.fill('11.111.111-1')
     await rut.blur()
     await expect(rut).not.toHaveAttribute('aria-invalid', 'true')
+    const email = form.getByLabel('Correo del administrador (obligatorio)')
+    await email.fill('qa@@ejemplo.test')
     await form.getByRole('button', { name: 'Crear empresa', exact: true }).click()
-    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(email).toBeFocused()
+    await expect(email).toHaveAccessibleDescription('Ingresa un correo válido.')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(writes).toBe(0)
+    await email.fill('qa@ejemplo.test')
+    await form.getByLabel('Plan inicial (obligatorio)').selectOption('PUERTO_OCTAY')
+    const quantity = form.getByLabel('Bolsa QA (opcional, máximo 1)')
+    await quantity.fill('0.5')
+    await form.getByRole('button', { name: 'Crear empresa', exact: true }).click()
+    await expect(quantity).toBeFocused()
+    await expect(form.getByText('Revisa las cantidades de paquetes seleccionadas.')).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(writes).toBe(0)
+    await quantity.fill('1')
+    await form.getByRole('button', { name: 'Crear empresa', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    expect(writes).toBe(0)
+    await dialog.getByRole('button', { name: 'Crear empresa pendiente', exact: true }).click()
+    await expect(page.getByRole('link', { name: 'Abrir contratación inicial' })).toBeVisible()
+    expect(writes).toBe(1)
+    expect(submitted.initialPlan).toEqual({ planCode: 'PUERTO_OCTAY', versionId: 'qa-paid', packages: [{ code: 'EXTRA_100', quantity: 1, versionId: 'qa-package' }] })
+    expect(submitted.idempotencyKey).toEqual(expect.any(String))
   })
 }

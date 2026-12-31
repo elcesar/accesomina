@@ -13,6 +13,7 @@ import { createWorkerEvidenceAvailabilityHandler } from '../worker-evidence-avai
 import { assertSubscriptionFileAccess, separateServiceForEntity } from '../subscription-entitlements.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { lockSubscriptionTenant } from '../subscriptions.js';
+import { historicalDocumentFileId, recordSubscriptionDocumentLink } from '../subscription-document-links.js';
 
 export const filesRouter = Router();
 // This capability is set only by the verified global subscription route. It is
@@ -27,10 +28,21 @@ function fileEditors(req,res,next) {
   if(commercialDocumentsRequest(req,'requests.documents'))return next();
   return ordinaryFileEditors(req,res,next);
 }
-async function lockFileWrite(client,req,entityType) {
+async function lockFileWrite(client,req,entityType,entityId) {
   if(commercialDocumentsRequest(req,'requests.documents')) {
     const tenant=await lockSubscriptionTenant(client,req.auth.tenantId);
     if(tenant.is_domian_admin)throw Object.assign(new Error('La administración global no recibe documentos comerciales empresariales.'),{status:409,code:'SUBSCRIPTION_PLATFORM_PROTECTED'});
+    // A paid initial contract must be documented before its tenant can be
+    // activated. This narrow exception is available only through the verified
+    // global commercial route and only for that tenant's open INITIAL request.
+    // Keep the tenant lock across the check and the file-write transaction.
+    if(tenant.status!=='pending' && tenant.status!=='active') {
+      throw Object.assign(new Error('La empresa no está disponible para adjuntar documentos comerciales.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_COMPANY_UNAVAILABLE'});
+    }
+    const request=(await client.query(`SELECT id FROM subscription_requests
+      WHERE tenant_id=$1 AND id::text=$2 AND status IN ('REQUESTED','UNDER_REVIEW','APPROVED','SCHEDULED','EXECUTION_FAILED')
+        AND ($3::text<>'pending' OR (type='INITIAL' AND source_contract_id IS NULL))`,[req.auth.tenantId,entityId,tenant.status])).rows[0];
+    if(!request)throw Object.assign(new Error('La solicitud no permite adjuntar documentos.'),{status:409,code:'SUBSCRIPTION_PENDING_DOCUMENT_UNAVAILABLE'});
     return;
   }
   const service=separateServiceForEntity(entityType);
@@ -130,14 +142,29 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   const commercial=commercialDocumentsRequest(req,'requests.documents');
   if(commercial&&entityType!=='subscription_document')return res.status(400).json({error:'SUBSCRIPTION_DOCUMENT_TYPE_REQUIRED'});
   if(!commercial){assertEntityTypeAccess(req.auth,entityType);assertSubscriptionFileAccess(req.auth,entityType,{write:true});}
-  const id=crypto.randomUUID(),sha=crypto.createHash('sha256').update(req.file.buffer).digest('hex'),storageKey=`tenants/${req.auth.tenantId}/objects/${commercial?'commercial/':''}${sha}`;
+  const id=crypto.randomUUID(),sha=crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+  let storageKey=`tenants/${req.auth.tenantId}/objects/${commercial?'commercial/':''}${sha}`,reviewFileId=null;
   const intentId=crypto.randomUUID(),storageNamespace=config.fileStorage==='s3'?config.aws.bucket:config.uploadDir;
   // The intent must commit before any physical write. An unresolved attempt is
   // retained even across process failure or deletion of the company.
   await withTenant(req.auth.tenantId,async client=>{
-    await lockFileWrite(client,req,entityType);
-    const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
-    if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    await lockFileWrite(client,req,entityType,entityId);
+    if(!commercial){
+      const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
+      if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    }
+    if(commercial) {
+      const request=(await client.query('SELECT status,documents FROM subscription_requests WHERE tenant_id=$1 AND id::text=$2',[req.auth.tenantId,entityId])).rows[0];
+      if(['SCHEDULED','EXECUTION_FAILED'].includes(request?.status)) {
+        const kind=String(req.body.documentKind||'');
+        const fileId=['quote','purchaseOrder','invoice'].includes(kind)?historicalDocumentFileId(request.documents?.[kind]):null;
+        const historical=(await client.query(`SELECT id,storage_key,storage_provider,sha256,byte_size FROM file_objects
+          WHERE tenant_id=$1 AND id::text=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean'`,[req.auth.tenantId,String(fileId||'')])).rows[0];
+        if(!historical || historical.sha256!==sha || Number(historical.byte_size)!==req.file.size || historical.storage_provider!==config.fileStorage)
+          throw Object.assign(new Error('Carga exactamente el documento ya registrado para revisarlo.'),{status:409,code:'SUBSCRIPTION_REVIEW_FILE_MISMATCH'});
+        storageKey=historical.storage_key;reviewFileId=historical.id;
+      }
+    }
     const intent=(await client.query(`INSERT INTO file_upload_intents (id,tenant_id,storage_provider,storage_namespace,storage_key)
       VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT (tenant_id,storage_provider,storage_namespace,storage_key) WHERE state='pending'
@@ -148,23 +175,48 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
   let localPathKnownAbsent=false;
   let row;
   try { row=await withTenant(req.auth.tenantId,async client=>{
-    await lockFileWrite(client,req,entityType);
+    await lockFileWrite(client,req,entityType,entityId);
     // Serialize new physical uploads with suspension and definitive tenant erasure.
-    const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
-    if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    if(!commercial){
+      const tenant=(await client.query("SELECT id FROM tenants WHERE id=$1 AND status='active' FOR SHARE",[req.auth.tenantId])).rows[0];
+      if(!tenant)throw Object.assign(new Error('La cuenta no está habilitada para adjuntar archivos.'),{status:403,code:'ACCOUNT_DISABLED'});
+    }
     // Serialize uploads of identical content, including restoration of soft-deleted objects.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[storageKey]);
-    const markLinked=async()=>{
+    const markLinked=async(fileId)=>{
+      if(commercial) {
+        const created=await recordSubscriptionDocumentLink(client,{tenantId:req.auth.tenantId,requestId:entityId,fileId,userId:req.auth.userId,documentKind:String(req.body.documentKind||'')});
+        if(created)await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:fileId,action:'subscription.document.upload_linked',newValue:{requestId:entityId}});
+      }
       const result=await client.query(`UPDATE file_upload_intents SET state='linked',updated_at=now()
         WHERE id=$1 AND tenant_id=$2 AND state='pending' RETURNING id`,[intentId,req.auth.tenantId]);
       if(!result.rows[0])throw Object.assign(new Error('No fue posible registrar la carga.'),{status:503,code:'FILE_UPLOAD_INTENT_UNAVAILABLE'});
     };
-    const existing=(await client.query(`SELECT id,original_name,content_type,byte_size,malware_status,created_at,deleted_at
+    const existing=(await client.query(`SELECT id,original_name,content_type,byte_size,malware_status,created_at,deleted_at,storage_key,storage_provider,sha256
       FROM file_objects WHERE tenant_id=$1 AND storage_key=$2 FOR UPDATE`,[req.auth.tenantId,storageKey])).rows[0];
+    if(reviewFileId && (!existing || existing.id!==reviewFileId || existing.deleted_at))
+      throw Object.assign(new Error('El documento histórico ya no está disponible.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
     if(existing && !existing.deleted_at){
+      // A commercial link certifies a new presentation of the stored bytes,
+      // not just knowledge of a matching hash or an active metadata row.
+      // Under the tenant/key/row locks, fail closed before recording the link
+      // if the existing object cannot be verified. Do not restore/overwrite it.
+      if(commercial){
+        if(existing.malware_status!=='clean' || existing.storage_provider!==config.fileStorage ||
+          existing.sha256!==sha || Number(existing.byte_size)!==req.file.size)
+          throw Object.assign(new Error('Los metadatos del documento comercial no permiten verificarlo.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
+        const checked=await scanFile(req.file);
+        if(checked==='blocked')throw Object.assign(new Error('Malware detected'),{status:422,code:'MALWARE_DETECTED'});
+        let stored;
+        try{stored=await readStoredFile(existing)}catch{
+          throw Object.assign(new Error('No se pudo verificar el documento comercial almacenado. Contacta a soporte.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
+        }
+        if(!stored.equals(req.file.buffer))
+          throw Object.assign(new Error('El archivo almacenado no coincide con los bytes presentados.'),{status:409,code:reviewFileId?'SUBSCRIPTION_REVIEW_FILE_MISMATCH':'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
+      }
       await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:existing.id,action:'file.reused',newValue:{requestedEntityType:entityType,requestedEntityId:entityId,sha256:sha}});
-      await markLinked();
-      const {deleted_at,...active}=existing;
+      await markLinked(existing.id);
+      const {deleted_at,storage_key,storage_provider,sha256,...active}=existing;
       return {...active,deduplicated:true};
     }
     const malwareStatus=await scanFile(req.file);
@@ -187,7 +239,7 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
         RETURNING id,original_name,content_type,byte_size,malware_status,created_at`,
         [existing.id,req.auth.tenantId,req.auth.userId,entityType,entityId,safeName(req.file.originalname),req.file.mimetype,req.file.size,config.fileStorage,sha,malwareStatus])).rows[0];
       await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:existing.id,action:'file.restored',newValue:{entityType,entityId,sha256:sha}});
-      await markLinked();
+      await markLinked(restored.id);
       return restored;
     }
     const result=(await client.query(`INSERT INTO file_objects (id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status)
@@ -195,7 +247,7 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
       RETURNING id,original_name,content_type,byte_size,malware_status,created_at`,
       [id,req.auth.tenantId,req.auth.userId,entityType,entityId,safeName(req.file.originalname),req.file.mimetype,req.file.size,config.fileStorage,storageKey,sha,malwareStatus])).rows[0];
     await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:id,action:'file.uploaded',newValue:{entityType,entityId,name:safeName(req.file.originalname),sha256:sha,malwareStatus}});
-    await markLinked();
+    await markLinked(id);
     return result;
   }); } catch(error) {
     // A failure before invoking storage is certain; after invocation the
