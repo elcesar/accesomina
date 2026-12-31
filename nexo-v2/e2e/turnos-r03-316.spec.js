@@ -128,13 +128,18 @@ for (const width of [375, 1440]) test(`exige elegir persona y orden antes de gua
   await expect(persona).toHaveValue('')
   await expect(orden).toHaveValue('')
   await expect(save).toBeDisabled()
-  await expect(save).toHaveAccessibleDescription(/persona, orden de servicio/)
+  await expect(save).toHaveAccessibleDescription('Completa la persona y la orden de servicio antes de guardar la jornada.')
+  const fecha = page.getByLabel('Fecha', { exact: true })
+  const initialDate = await fecha.inputValue()
+  await fecha.fill('')
+  await expect(save).toHaveAccessibleDescription('Completa la persona, la orden de servicio y la fecha antes de guardar la jornada.')
+  await fecha.fill(initialDate)
   await save.evaluate(element => { element.disabled = false; element.click(); element.disabled = true })
   expect(fixture.writes).toHaveLength(0)
 
   await persona.selectOption(person.id)
   await expect(save).toBeDisabled()
-  await expect(save).toHaveAccessibleDescription(/orden de servicio/)
+  await expect(save).toHaveAccessibleDescription('Completa la orden de servicio antes de guardar la jornada.')
   await orden.selectOption(order.id)
   await expect(save).toBeEnabled()
   await save.click()
@@ -319,23 +324,78 @@ for (const width of [375, 1440]) test(`el diálogo de jornada conserva foco y ci
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Programar turno', exact: true })).toBeFocused()
   expect(fixture.writes).toHaveLength(0)
+
+  const opener = page.getByRole('button', { name: 'Programar turno', exact: true })
+  await opener.click()
+  await expect(close).toBeFocused()
+  await cancel.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  await opener.click()
+  await expect(close).toBeFocused()
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(opener).toBeFocused()
+  expect(fixture.writes).toHaveLength(0)
 })
 
 test('Escape no cierra la jornada mientras el guardado sigue en curso', async ({ page }) => {
-  await mockTurnos(page)
+  const fixture = await mockTurnos(page)
   let release
   const gate = new Promise(resolve => { release = resolve })
   await page.route('**/api/state/modules', async route => {
     await gate
-    return route.fulfill({ json: { moduleVersions: { turnos: 2 } } })
+    return route.fallback()
   })
   await openModal(page)
-  await page.getByRole('button', { name: 'Guardar jornada', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Programar jornada' })
-  await expect(dialog).toHaveAttribute('aria-busy', 'true')
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeVisible()
-  release()
+  try {
+    await dialog.getByRole('button', { name: 'Guardar jornada', exact: true }).click()
+    await expect(dialog).toHaveAttribute('aria-busy', 'true')
+    await expect(dialog).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(dialog).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(dialog).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeVisible()
+  } finally {
+    release()
+  }
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Programar turno', exact: true })).toBeFocused()
+  expect(fixture.writes).toHaveLength(1)
+})
+
+test('Escape y Tab respetan la recuperación de un conflicto y conservan el borrador', async ({ page }) => {
+  const fixture = await mockTurnos(page)
+  await openModal(page)
+  await page.getByLabel('Fecha', { exact: true }).fill('2026-11-07')
+  fixture.conflictNextWrite = true
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route('**/api/state', async route => {
+    await gate
+    return route.fallback()
+  })
+  const dialog = page.getByRole('dialog', { name: 'Programar jornada' })
+  try {
+    await dialog.getByRole('button', { name: 'Guardar jornada', exact: true }).click()
+    await expect(dialog.getByRole('status')).toContainText('después de un conflicto')
+    await expect(dialog).toHaveAttribute('aria-busy', 'true')
+    await expect(dialog).toBeFocused()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Tab')
+    await expect(dialog).toBeFocused()
+    await expect(dialog).toBeVisible()
+  } finally {
+    release()
+  }
+  await expect(dialog).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByLabel('Fecha', { exact: true })).toHaveValue('2026-11-07')
+  expect(fixture.writes).toHaveLength(1)
+  await dialog.getByRole('button', { name: 'Guardar jornada', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(fixture.writes).toHaveLength(2)
+  expect(fixture.writes[1].changes.turnos.version).toBe(2)
 })
