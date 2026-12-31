@@ -35,9 +35,16 @@ const customerOffer=offer=>!offer?offer:offer.code==='FREE'?{...offer,monthlyPri
  offer.pricingBasis==='UF'&&offer.priceVisibility==='PUBLISHED'?offer:
  {...offer,monthlyPrice:null,netPrice:null,monthlyPriceUfCents:null,postTrialPriceUfCents:null,priceVisibility:'QUOTE'};
 function customerRequest(request){
- if(!request||request.status==='EXECUTED'||!request.proposal)return request;
+ if(!request||request.status==='EXECUTED')return request;
+ const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>{
+  if(!value||typeof value!=='object'||Array.isArray(value))return [key,value];
+  const masked={...value};
+  for(const field of ['netAmount','scheduledNetAmount'])if(field in masked)masked[field]=null;
+  return [key,masked];
+ })):request.documents;
  const proposal=request.proposal;
- const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>[key,value&&typeof value==='object'&&'netAmount' in value?{...value,netAmount:null}:value])):request.documents;
+ // Mask document amounts even for historical rows without a usable proposal.
+ if(!proposal)return {...request,documents};
  const showUf=proposal.pricingBasis==='UF'&&proposal.plan?.priceVisibility==='PUBLISHED'&&(proposal.packages||[]).every(p=>p.priceVisibility==='PUBLISHED');
  return {...request,documents,proposal:{...proposal,plan:customerOffer(proposal.plan),packages:(proposal.packages||[]).map(customerOffer),monthlyNetPrice:null,monthlyNetPriceUfCents:showUf?proposal.monthlyNetPriceUfCents:null}};
 }

@@ -319,7 +319,10 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
     return res.status(400).json({error:'OPPORTUNITY_VERSION_SET_REQUIRED'});
   }
   const accreditation = await prepareAccreditation({auth:req.auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, uploadDir:config.uploadDir, statLocal:fs.stat, headS3:async(key,options)=>{if(!config.aws.bucket)throw new Error('STORAGE_NOT_CONFIGURED');return accreditationS3.send(new HeadObjectCommand({Bucket:config.aws.bucket,Key:key}),options);}});
-  const result=await withTenant(req.auth.tenantId,async client=>{
+  // A conflict must roll back provisional module rows and migration work.
+  const versionConflict = new Error('MODULE_VERSION_CONFLICT');
+  let result;
+  try { result=await withTenant(req.auth.tenantId,async client=>{
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:requestedKeys});
     await ensureModules(client,req.auth.tenantId,req.auth.userId);
     const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricted'])]:keys;
@@ -329,10 +332,10 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
     await client.query('SELECT module_key FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[]) ORDER BY module_key FOR UPDATE',[req.auth.tenantId,lockKeys]);
     const all=(await client.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1',[req.auth.tenantId])).rows;
     const current=rowsToState(all),versions=rowsToVersions(all),proposed={...current};
-    if(writesOpportunities&&opportunityVersions&&OPPORTUNITY_COLLECTIONS.some(key=>Number(opportunityVersions[key])!==Number(versions[key]||0)))return null;
+    if(writesOpportunities&&opportunityVersions&&OPPORTUNITY_COLLECTIONS.some(key=>Number(opportunityVersions[key])!==Number(versions[key]||0)))throw versionConflict;
     for(const key of requestedKeys){
       const change=changes[key];
-      if(!change||Number(change.version)!==Number(versions[key]||0))return null;
+      if(!change||Number(change.version)!==Number(versions[key]||0))throw versionConflict;
       proposed[key]=change.data;
     }
     const normalized=stampHelmetConfiguration(
@@ -372,8 +375,10 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
           changes:summarizeChanges(previous,clean[key],`/${key}`)}});
     }
     return output;
-  });
-  if(!result)return res.status(409).json({error:'MODULE_VERSION_CONFLICT',message:'A changed module must be reloaded before saving.'});
+  }); } catch(error) {
+    if(error===versionConflict)return res.status(409).json({error:'MODULE_VERSION_CONFLICT',message:'A changed module must be reloaded before saving.'});
+    throw error;
+  }
   res.json({moduleVersions:result});
 });
 
