@@ -1,3 +1,5 @@
+import { operationalDay, normalizeOperationalTimeZone } from '../../shared/operational-date.js';
+import { assignmentWriteDay } from '../operational-write-day.js';
 import { patchWorkerProfile, recordRevision } from '../worker-records.js';
 import fs from 'node:fs/promises';
 import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -343,13 +345,16 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
       normalizeTenantState(current),
       { actorId:req.auth.userId }
     );
+    const today = requestedKeys.includes('asignaciones')
+      ? await assignmentWriteDay(client, req.auth.tenantId)
+      : operationalDay(new Date(), normalizeOperationalTimeZone(req.auth.operationalTimeZone));
     let clean;
     try {
-      clean = validateTenantState(normalized, { previousState: current });
+      clean = validateTenantState(normalized, { previousState: current, today });
     } catch (error) {
       // Legacy data can contain stale links from before modular state validation.
       // Allow append-only creation only after validating the new records and their direct links.
-      if (!validateAppendChanges(current, normalized, requestedKeys)) throw error;
+      if (!validateAppendChanges(current, normalized, requestedKeys, { today })) throw error;
       clean = sanitizeJson(normalized);
     }
     await assertAccreditationSnapshot(client,req.auth.tenantId,accreditation,current,clean,versions);

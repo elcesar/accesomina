@@ -913,7 +913,7 @@ export function removeWorkerDocument(worker, documentId) {
 
 // New records must be safe on their own. Existing legacy data is diagnosed separately
 // instead of preventing a company from creating a valid new record.
-export function validateAppendChanges(current, proposed, keys) {
+export function validateAppendChanges(current, proposed, keys, { today = operationalDay() } = {}) {
   if (!Array.isArray(keys) || keys.some(key => !APPEND_FALLBACK_MODULES.has(key))) return false;
   const additions = new Map();
   const appendedWorkerItems = [];
@@ -961,7 +961,7 @@ export function validateAppendChanges(current, proposed, keys) {
     if (!workerIds.has(String(assignment?.trabId)) || !projectIds.has(String(assignment?.mantId))) {
       conflict('La asignación referencia una persona u orden inexistente.', 'INVALID_REFERENCE');
     }
-    if (assignmentIsOperationalForAvailability(assignment) && workerHasBlockingRestriction(appendState, assignment.trabId)) {
+    if (assignmentIsOperationalForAvailability(assignment) && workerHasBlockingRestriction(appendState, assignment.trabId, today)) {
       conflict('La persona no está habilitada para recibir asignaciones.', 'WORKER_NOT_AVAILABLE');
     }
   }
@@ -1038,7 +1038,7 @@ function requiresAvailabilityValidation(assignment, previousAssignments) {
   return !before || !assignmentIsOperationalForAvailability(before)
 }
 
-export function validateTenantState(input, { previousState = null, legacyHelmetImportIds = null } = {}) {
+export function validateTenantState(input, { previousState = null, legacyHelmetImportIds = null, today = operationalDay() } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Object.assign(new Error('State must be an object'), { status: 400 });
   const state = materializeHelmetState(sanitizeJson(input, '', '', { preserveOpportunityRutValues: true }));
   validateHelmetConfiguration(state);
@@ -1142,7 +1142,7 @@ export function validateTenantState(input, { previousState = null, legacyHelmetI
   }
   for (const a of Array.isArray(state.asignaciones) ? state.asignaciones : []) {
     if (!workerIds.has(String(a.trabId)) || !projectIds.has(String(a.mantId))) throw Object.assign(new Error('Assignment references an unknown worker or project'), { status: 409, code: 'INVALID_REFERENCE' });
-    if (requiresAvailabilityValidation(a, previousAssignments) && workerHasBlockingRestriction(state, a.trabId)) {
+    if (requiresAvailabilityValidation(a, previousAssignments) && workerHasBlockingRestriction(state, a.trabId, today)) {
       throw Object.assign(new Error('Worker is not enabled for a new operational assignment'), { status: 409, code: 'WORKER_NOT_AVAILABLE' });
     }
   }

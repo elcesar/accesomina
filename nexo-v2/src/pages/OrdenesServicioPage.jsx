@@ -4,7 +4,7 @@ import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { formatChileDate } from '../services/chile-format.js'
 import { includesSearch } from '../services/search.js'
-import { calendarDaysUntil } from '../services/calendar-date.js'
+import { calendarDaysUntil, operationalDate } from '../services/calendar-date.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { IconArrowLeft, IconBed, IconCheck, IconChevronRight, IconDownload, IconLoader2, IconPackage, IconPaperclip, IconPlus, IconRefresh, IconSearch, IconTrash, IconUpload, IconUsers } from '@tabler/icons-react'
@@ -23,7 +23,7 @@ const orderEditors=new Set(['domian_admin','client_admin'])
 const assignmentEditors=new Set(['domian_admin','client_admin','rrhh'])
 const normalize=value=>String(value||'').trim().toLowerCase().replace(/\s+/g,' ')
 const daysUntil=date=>{ return calendarDaysUntil(date) }
-const activeRestriction=item=>{if(item.activa===false)return false;if(item.hasta){const d=new Date(`${item.hasta}T23:59:59`);if(!Number.isNaN(d.getTime())&&d<new Date())return false}return !/levantad|cerrad|inactiv/.test(String(item.estado||'').toLowerCase())}
+const activeRestriction=item=>{if(item.activa===false)return false;if(item.hasta){const d=new Date(`${item.hasta}T23:59:59`);if(!Number.isNaN(d.getTime())&&String(item.hasta)<operationalDate())return false};return !/levantad|cerrad|inactiv/.test(String(item.estado||'').toLowerCase())}
 const itemStatus=item=>complianceStatus({outcome:item.resultado||item.estado,expiresOn:item.vence||item.fechaVencimiento||item.vencimiento}).key
 const healthStatus=item=>complianceStatus({outcome:item.resultadoCumplimiento||item.resultado||item.aptitud,expiresOn:item.vence}).key
 const eppStatus=item=>expiryComplianceStatus(item.replaceAt||item.fechaReposicion||item.reponer).key

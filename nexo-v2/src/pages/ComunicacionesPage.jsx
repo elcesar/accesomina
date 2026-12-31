@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
@@ -36,6 +37,7 @@ function metricRate(item){
 }
 
 export default function ComunicacionesPage({createMode=false}){
+ const operationalCalendar=useOperationalCalendar()
  const {session}=useAuth();const canEdit=editors.has(session?.user?.role)
  const [response,setResponse]=useState(null);const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [selectedId,setSelectedId]=useState(null);const [creating,setCreating]=useState(createMode);const [draft,setDraft]=useState(emptyDraft);const [search,setSearch]=useState('');const [statusFilter,setStatusFilter]=useState('');const [message,setMessage]=useState('');const [messageTone,setMessageTone]=useState('')
  async function load(){setLoading(true);setMessage('');try{setResponse(await api.get('/state'))}catch{setMessage('No fue posible cargar las comunicaciones.');setMessageTone('error')}finally{setLoading(false)}}
@@ -64,7 +66,7 @@ export default function ComunicacionesPage({createMode=false}){
      const hasChannel=draft.canal==='Correo'?Boolean(worker.email):draft.canal==='WhatsApp y correo'?Boolean(worker.tel||worker.email):Boolean(worker.tel)
      return available&&specialty&&consent&&hasChannel
    })
- },[draft.tipo,draft.especialidades,draft.canal,workers,assignments,orders,restrictions])
+ },[draft.tipo,draft.especialidades,draft.canal,workers,assignments,orders,restrictions,operationalCalendar])
  useEffect(()=>{
    if(creating)return
    if(!selectedId){setDraft(emptyDraft());return}

@@ -1,3 +1,5 @@
+import { operationalDay, normalizeOperationalTimeZone } from '../../shared/operational-date.js';
+import { assignmentWriteDay } from '../operational-write-day.js';
 import { Router } from 'express';
 import { enteringAccreditation } from '../accreditation-guard.js';
 import crypto from 'node:crypto';
@@ -181,7 +183,10 @@ dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
       before[key]=state[key];
       next[key]=mode==='append'&&Array.isArray(value)&&!OPPORTUNITY_COLLECTIONS.includes(key)?[...(state[key]||[]),...value]:value;
     }
-const clean = validateTenantState(next, { previousState: state, legacyHelmetImportIds: legacyHelmetImportIds.size ? legacyHelmetImportIds : null });
+const today = Object.hasOwn(importModules, 'asignaciones')
+  ? await assignmentWriteDay(client, req.auth.tenantId, { importedSettings: importSettings || null })
+  : operationalDay(new Date(), normalizeOperationalTimeZone(req.auth.operationalTimeZone));
+const clean = validateTenantState(next, { previousState: state, legacyHelmetImportIds: legacyHelmetImportIds.size ? legacyHelmetImportIds : null, today });
 if (Object.hasOwn(importModules,'asignaciones') && enteringAccreditation(state.asignaciones,clean.asignaciones).length) throw Object.assign(new Error('El respaldo contiene nuevas acreditaciones. Revísalas y envíalas desde Gestión de trabajadores después de restaurar.'), {status:409,code:'ACCREDITATION_IMPORT_REQUIRES_REVIEW'});
 if(subscriptionTenant && Object.hasOwn(importModules,'trabajadores'))await assertSubscriptionWorkerCapacity(client,req.auth.tenantId,state.trabajadores,clean.trabajadores);
 
