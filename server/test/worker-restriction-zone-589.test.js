@@ -74,3 +74,12 @@ test('bloquea la zona vigente por empresa y usa la zona final del respaldo', asy
   await assert.rejects(assignmentWriteDay({ query: async () => ({ rows: [] }) }, 'A', { clock: instant }),
     error => error.code === 'OPERATIONAL_SETTINGS_UNAVAILABLE' && error.status === 409);
 });
+
+
+test('el error de configuración ausente orienta al administrador', async () => {
+  const { friendlyApiError } = await import('../../nexo-v2/src/services/api.js');
+  const message = friendlyApiError('OPERATIONAL_SETTINGS_UNAVAILABLE', 409);
+  assert.match(message, /zona horaria/i);
+  assert.match(message, /administrador/i);
+  assert.match(message, /configuración|soporte/i);
+});
