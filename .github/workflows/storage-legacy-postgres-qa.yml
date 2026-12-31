@@ -1,0 +1,37 @@
+name: Storage legacy reference PostgreSQL QA
+on:
+  pull_request:
+    paths:
+      - 'server/test/storage-legacy-generations-pg.test.js'
+      - 'database/postgres/0*.sql'
+      - '.github/workflows/storage-legacy-postgres-qa.yml'
+permissions:
+  contents: read
+jobs:
+  legacy-generations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: disposable-qa-only
+          POSTGRES_DB: nexo_legacy_generations_qa
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qa -d nexo_legacy_generations_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      NEXO_DISPOSABLE_LEGACY_QA: '1'
+      NEXO_LEGACY_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_legacy_generations_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify reference writers and rollback in disposable PostgreSQL
+        run: node --test server/test/storage-legacy-generations-pg.test.js
