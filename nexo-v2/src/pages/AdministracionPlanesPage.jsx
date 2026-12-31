@@ -148,7 +148,17 @@ function RequestEditor({ request, tenantId, company, currentContract, onSaved, c
       if (Object.keys(attached).length && !['cancel', 'reject', 'execute'].includes(action)) values.documents = attached
       const result = await api.patch(`${prefix}/companies/${tenantId}/requests/${request.id}`, values, { feedback: false }); key.current = requestKey(); const executionNotice = action === 'execute' && request.type === 'INITIAL' && result.tenantActivated ? (result.invitation?.status === 'sent' ? 'La contratación inicial se ejecutó y se envió la invitación para crear la contraseña del administrador.' : 'La contratación inicial se ejecutó, pero no se pudo entregar la invitación. Reenvíala desde Usuarios y permisos o restablece el acceso antes de informar a la empresa.') : ''; await onSaved(executionNotice)
     }
-    catch (error) { setFailure(error.code === 'SUBSCRIPTION_DOCUMENT_LINK_REQUIRED' && ['SCHEDULED', 'EXECUTION_FAILED'].includes(request.status) ? (capabilities.includes('requests.documents') ? 'Antes de continuar, revisa y vuelve a cargar los archivos originales de esta solicitud en la sección de documentos.' : 'Antes de continuar, pide a una persona autorizada que revise y vuelva a cargar los archivos originales de esta solicitud.') : error.code === 'SUBSCRIPTION_DOCUMENT_UNAVAILABLE' && ['SCHEDULED', 'EXECUTION_FAILED'].includes(request.status) ? 'No fue posible verificar el documento original. Contacta a soporte; no sustituyas el archivo de esta solicitud.' : errorMessage(error)) }
+    catch (error) {
+      if (error?.code === 'SUBSCRIPTION_NOT_DUE') {
+        // The persisted effective date, not an edited input, controls execution.
+        const due = request.effectiveAt && Number.isFinite(Date.parse(request.effectiveAt)) ? dateTime(request.effectiveAt) : ''
+        setFailure(due ? `El cambio se podrá ejecutar desde ${due}. Actualiza la vista si cambió la fecha acordada.` : errorMessage(error))
+      } else if (error?.code === 'SUBSCRIPTION_DOCUMENT_LINK_REQUIRED' && ['SCHEDULED', 'EXECUTION_FAILED'].includes(request.status)) {
+        setFailure(capabilities.includes('requests.documents') ? 'Antes de continuar, revisa y vuelve a cargar los archivos originales de esta solicitud en la sección de documentos.' : 'Antes de continuar, pide a una persona autorizada que revise y vuelva a cargar los archivos originales de esta solicitud.')
+      } else if (error?.code === 'SUBSCRIPTION_DOCUMENT_UNAVAILABLE' && ['SCHEDULED', 'EXECUTION_FAILED'].includes(request.status)) {
+        setFailure('No fue posible verificar el documento original. Contacta a soporte; no sustituyas el archivo de esta solicitud.')
+      } else setFailure(errorMessage(error))
+    }
     finally { setBusy(false) }
   }
   const submit = event => {
@@ -171,10 +181,15 @@ function RequestEditor({ request, tenantId, company, currentContract, onSaved, c
       const previous = request.documents || request.payload?.documents || {}
       for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
         const doc = documents[kind], old = previous[kind] || {}
-        const changed = doc.number !== (old.number || '') || doc.fileId !== fileIdOf(old)
-        const metadata = doc.netAmount !== '' || doc.issuedAt || doc.status || doc.responsible || doc.observations
-        if ((doc.number || doc.fileId) && (changed || metadata)) {
-          if (doc.netAmount === '' || !Number.isSafeInteger(Number(doc.netAmount)) || Number(doc.netAmount) < 0 || Number(doc.netAmount) > 1e12) errors[`${kind}-netAmount`] = 'Ingresa el monto neto en CLP, sin decimales, entre 0 y 1.000.000.000.000.'
+        // Match the server's exception for untouched legacy number/file pairs.
+        // Partial references are not complete historical documents; on schedule
+        // validate all required metadata at once. The accepted quote must also
+        // have a monthly net amount, even if its original metadata was absent.
+        const legacyUnchanged = Boolean(doc.number.trim() && doc.fileId && old.number === doc.number.trim() && old.fileId === doc.fileId && old.netAmount === undefined)
+        const metadata = (doc.netAmount !== '' && doc.netAmount != null) || doc.issuedAt || doc.status || doc.responsible || doc.observations
+        const required = action === 'schedule' && paid
+        if ((doc.number || doc.fileId || required) && (!legacyUnchanged || metadata || (required && kind === 'quote'))) {
+          if (doc.netAmount == null || doc.netAmount === '' || !Number.isSafeInteger(Number(doc.netAmount)) || Number(doc.netAmount) < 0 || Number(doc.netAmount) > 1e12) errors[`${kind}-netAmount`] = 'Ingresa el monto neto en CLP, sin decimales, entre 0 y 1.000.000.000.000.'
           if (!/^\d{4}-\d{2}-\d{2}$/.test(doc.issuedAt) || Number.isNaN(Date.parse(doc.issuedAt))) errors[`${kind}-issuedAt`] = 'Registra la fecha de emisión del documento.'
           if (!['DRAFT', 'ISSUED', 'ACCEPTED', 'PAID', 'CANCELLED'].includes(doc.status)) errors[`${kind}-status`] = 'Selecciona el estado documental.'
           if (doc.responsible.trim().length < 2 || doc.responsible.trim().length > 160) errors[`${kind}-responsible`] = 'Registra un responsable de entre 2 y 160 caracteres.'

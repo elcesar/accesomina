@@ -18,7 +18,7 @@ const fixtureSummary = ({ code = 'LA_UNION', status = 'ACTIVE', legacy = false, 
   const plan = fixtureCatalog().plans.find(item => item.code === code)
   return { legacy, managed: !legacy, canOperate: legacy || status !== 'SUSPENDED', freeEligible: !legacy, daysRemaining: code === 'FREE' ? 120 : null, contract: legacy ? null : { id: 'contract-qa', planCode: plan.code, planName: plan.name, status, workerLimit: plan.workerLimit, monthlyNetPrice: plan.monthlyPrice, currency: 'CLP', startsAt: '2026-11-05T10:00:00Z', endsAt: code === 'FREE' ? '2027-05-05T10:00:00Z' : '2026-12-05T10:00:00Z' }, capacity: { base: plan.workerLimit, additional: 0, total: plan.workerLimit, used, available: plan.workerLimit - used, overCapacity: 0 }, packages: [], requests: [], separateServices: { libroObra: { enabled: false }, oportunidades: { enabled: false } } }
 }
-async function fixture(page, { role = null, summary = fixtureSummary(), stalePrice = false, quotePricing = false } = {}) {
+async function fixture(page, { role = null, summary = fixtureSummary(), stalePrice = false, quotePricing = false, notDue = false, platformAccount = false } = {}) {
   const catalog = fixtureCatalog()
   if (quotePricing) {
     for (const item of catalog.plans) if (item.code !== 'FREE') Object.assign(item, { monthlyPrice: null, priceVisibility: 'QUOTE' })
@@ -31,7 +31,7 @@ async function fixture(page, { role = null, summary = fixtureSummary(), stalePri
     const method = request.method(); const payload = request.postData() && request.headers()['content-type']?.includes('application/json') ? request.postDataJSON() : null
     state.calls.push({ path, method, payload })
     const json = (body, status = 200) => route.fulfill({ status, json: body })
-    if (path === '/api/auth/me') return role ? json({ user: { id: 'user-qa', name: 'Persona QA', email: 'persona@ejemplo.test', role, permissions: { modules: {} } }, tenant: { id: 'company-qa', name: company.name }, csrfToken: 'qa-csrf' }) : json({ error: 'AUTH_REQUIRED' }, 401)
+    if (path === '/api/auth/me') return role ? json({ user: { id: 'user-qa', name: 'Persona QA', email: 'persona@ejemplo.test', role, permissions: { modules: {} } }, tenant: platformAccount ? { id: 'platform-qa', name: 'Nexo Klar QA' } : { id: 'company-qa', name: company.name }, csrfToken: 'qa-csrf' }) : json({ error: 'AUTH_REQUIRED' }, 401)
     if (path === '/api/auth/config') return json({ registrationEnabled: false, registrationTermsVersion: '2026-11-05' })
     if (path === '/api/subscriptions/admin/access') return role === 'domian_admin' ? json({ profile: 'SUPER_ADMIN', capabilities: ['read', 'catalog.manage', 'requests.create', 'requests.review', 'requests.approve', 'requests.reject', 'requests.schedule', 'requests.cancel', 'requests.documents', 'requests.execute', 'services.manage', 'operators.manage', 'policies.manage'] }) : json({ error: 'FORBIDDEN' }, 403)
     if (path === '/api/settings') return json({ settings: { modules: {}, branding: { theme: 'light' } } })
@@ -42,7 +42,7 @@ async function fixture(page, { role = null, summary = fixtureSummary(), stalePri
       if (stalePrice && !state.commercial.length) { stalePrice = false; const plan = state.catalog.plans.find(item => item.code === 'PURRANQUE'); plan.monthlyPrice = 2500; plan.versionId = 'PURRANQUE-v2'; return json({ error: 'SUBSCRIPTION_OFFER_CHANGED' }, 409) }
       state.commercial.push(payload); return json({ requestId: 'public-request-qa' }, 201)
     }
-    if (path === '/api/subscription') return json(state.summary)
+    if (path === '/api/subscription') return json(platformAccount ? fixtureSummary({ legacy: true }) : state.summary)
     if (path === '/api/subscription/requests') { state.summary.requests.push({ id: 'request-qa', ...payload, status: 'REQUESTED', createdAt: '2026-11-05T10:00:00Z' }); return json({ request: state.summary.requests.at(-1) }, 201) }
     if (path === '/api/subscriptions/admin/catalog') {
       if (method === 'GET') return json(state.catalog)
@@ -56,6 +56,7 @@ async function fixture(page, { role = null, summary = fixtureSummary(), stalePri
     if (path === '/api/subscriptions/admin/companies/company-qa/requests' && method === 'POST') { state.summary.requests.push({ id: 'request-qa', ...payload, status: 'REQUESTED' }); return json({ request: state.summary.requests.at(-1) }, 201) }
     if (path === '/api/subscriptions/admin/companies/company-qa/documents') { state.uploads++; return json({ id: `file-qa-${state.uploads}`, original_name: 'Documento QA.pdf' }, 201) }
     if (/\/api\/subscriptions\/admin\/companies\/company-qa\/requests\//.test(path)) {
+      if (notDue && payload.action === 'execute') return json({ error: 'SUBSCRIPTION_NOT_DUE', message: 'Todavía no se cumple la fecha acordada.' }, 409)
       const item = state.summary.requests.find(row => row.id === path.split('/').at(-1)); Object.assign(item, { documents: payload.documents, effectiveAt: payload.effectiveAt, status: ({ review: 'UNDER_REVIEW', approve: 'APPROVED', schedule: 'SCHEDULED', execute: 'EXECUTED', reject: 'REJECTED', cancel: 'CANCELLED' })[payload.action] || item.status }); return json({ request: item })
     }
     if (path === '/api/subscriptions/admin/companies/company-qa/services') { state.summary.separateServices = payload.services; return json({ services: payload.services }) }
@@ -411,6 +412,16 @@ test('administración publica versión sin reescribir contrato y valida document
   await page.locator('#request-request-qa-reason').fill('Programación QA aprobada.')
   await page.getByRole('button', { name: 'Programar', exact: true }).click()
   await expect(page.locator('#request-request-qa-quote-number')).toBeFocused()
+  for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
+    for (const field of ['number', 'file', 'netAmount', 'issuedAt', 'status', 'responsible']) {
+      const control = page.locator(`#request-request-qa-${kind}-${field}`)
+      await expect(control).toHaveAttribute('aria-invalid', 'true')
+      await expect(control).toHaveAttribute('aria-describedby', `request-request-qa-${kind}-${field}-error`)
+    }
+  }
+  await expect(page.locator('#request-request-qa-quote-acceptedAt')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('#request-request-qa-effectiveAt')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(state.calls.filter(item => item.method === 'PATCH')).toHaveLength(0)
   for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
     await page.locator(`#request-request-qa-${kind}-number`).fill(`${kind}-QA-001`)
@@ -463,3 +474,46 @@ test('una recomendación inferior prepara reducción en vez de una mejora invál
   await expect(page.locator('#subscription-request-plan')).toHaveValue('LA_UNION')
 })
 
+
+test('ejecución anticipada explica la fecha efectiva en lugar de error genérico', async ({ page }) => {
+  const summary = fixtureSummary()
+  summary.requests = [{ id: 'request-qa', tenantId: 'company-qa', type: 'UPGRADE', planCode: 'PURRANQUE', status: 'SCHEDULED', effectiveAt: '2035-12-29T21:18:00.000Z', documents: { quote: { number: 'Q-1', fileId: 'quote-qa', acceptedAt: '2026-01-01T00:00:00Z' }, purchaseOrder: { number: 'OC-1', fileId: 'order-qa' }, invoice: { number: 'F-1', fileId: 'invoice-qa' } }, proposal: { monthlyNetPrice: 2000, currency: 'CLP' } }]
+  const state = await fixture(page, { role: 'domian_admin', summary, notDue: true })
+  await page.goto('/app/administracion-planes?empresa=company-qa')
+  await page.locator('#request-request-qa-reason').fill('Ejecutar cambio QA')
+  await page.getByRole('button', { name: 'Ejecutar cambio', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Ejecutar cambio', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toContainText('2035')
+  expect(state.summary.requests[0].status).toBe('SCHEDULED')
+  const execution = state.calls.filter(call => call.method === 'PATCH' && call.payload?.action === 'execute')
+  expect(execution).toHaveLength(1)
+  expect(execution[0].payload).not.toHaveProperty('documents')
+})
+
+
+test('continuidad pagada exige todos los campos de documentos parciales sin bloquear referencias históricas intactas', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'FREE' })
+  summary.contract.commercialPhase = 'TRIAL'
+  summary.requests = [{ id: 'request-qa', tenantId: 'company-qa', type: 'RENEWAL', planCode: 'FREE', status: 'APPROVED', proposal: { commercialPhase: 'PAID', monthlyNetPrice: 1000, currency: 'CLP' }, documents: {
+    quote: { number: 'QA-COT', fileId: '11111111-1111-4111-8111-111111111111', acceptedAt: '2026-11-05T10:00:00Z' },
+    purchaseOrder: { number: 'QA-OC' },
+    invoice: { number: 'QA-FACT', fileId: '33333333-3333-4333-8333-333333333333' },
+  } }]
+  // The platform administrator's own session is independent of the Free customer.
+  const state = await fixture(page, { role: 'domian_admin', summary, platformAccount: true })
+  await page.goto('/app/administracion-planes?empresa=company-qa')
+  await expect(page.getByRole('heading', { name: 'Empresa de pruebas QA', exact: true })).toBeVisible()
+  await expect(page.locator('dialog.nk-free-notice[open]')).toHaveCount(0)
+  await page.locator('#request-request-qa-reason').fill('Validación de documentación QA')
+  await page.getByRole('button', { name: 'Programar', exact: true }).click()
+  await expect(page.locator('#request-request-qa-purchaseOrder-file')).toBeFocused()
+  await expect(page.locator('#request-request-qa-purchaseOrder-file')).toHaveAttribute('aria-invalid', 'true')
+  for (const field of ['netAmount', 'issuedAt', 'status', 'responsible']) {
+    await expect(page.locator(`#request-request-qa-quote-${field}`)).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.locator(`#request-request-qa-purchaseOrder-${field}`)).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.locator(`#request-request-qa-invoice-${field}`)).toHaveAttribute('aria-invalid', 'false')
+  }
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(state.calls.filter(call => call.method === 'PATCH')).toHaveLength(0)
+})
