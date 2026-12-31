@@ -524,13 +524,14 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  if(request.status==='EXECUTED')return requestView(request);
  if(!['SCHEDULED','EXECUTION_FAILED'].includes(request.status))fail('SUBSCRIPTION_REQUEST_STATE','La solicitud no está aprobada y programada.');
  if(new Date(request.effective_at)>new Date(now))fail('SUBSCRIPTION_NOT_DUE','Todavía no se cumple la fecha acordada.');
- const tenant=(await client.query('SELECT status FROM tenants WHERE id=$1',[tenantId])).rows[0];
- const activatesPendingInitial=tenant?.status==='pending'&&request.type==='INITIAL'&&request.source_contract_id===null;
- // New paid companies must be activated through the authenticated global
- // route, which also creates and delivers the administrator invitation.
- if(activatesPendingInitial&&(executionOrigin!=='manual'||!userId))fail('SUBSCRIPTION_INITIAL_MANUAL_REQUIRED','La contratación inicial de una empresa pendiente requiere ejecución manual por administración global.',409);
- if(tenant?.status!=='active'&&!activatesPendingInitial)fail('SUBSCRIPTION_COMPANY_DISABLED','La empresa mantiene un bloqueo administrativo independiente.',403);
+ const tenant=(await client.query('SELECT status,subscription_managed FROM tenants WHERE id=$1',[tenantId])).rows[0];
  const current=await currentContract(client,tenantId);
+ const initialWithoutContract=request.type==='INITIAL'&&request.source_contract_id===null&&(tenant?.status==='pending'||(tenant?.subscription_managed&&!current));
+ const activatesPendingInitial=initialWithoutContract&&tenant?.status==='pending';
+ // A managed new company must return to pending and be activated only through
+ // the authenticated global route that creates its administrator invitation.
+ if(initialWithoutContract&&(!activatesPendingInitial||executionOrigin!=='manual'||!userId))fail('SUBSCRIPTION_INITIAL_MANUAL_REQUIRED','La contratación inicial requiere una empresa pendiente y ejecución manual por administración global.',409);
+ if(tenant?.status!=='active'&&!activatesPendingInitial)fail('SUBSCRIPTION_COMPANY_DISABLED','La empresa mantiene un bloqueo administrativo independiente.',403);
  if((current?.id||null)!==request.source_contract_id)fail('SUBSCRIPTION_SOURCE_CHANGED','La suscripción cambió después de revisar la solicitud. Requiere nueva revisión.');
  await validateDocuments(client,tenantId,request.id,request.documents,now);
  validateQuotedMonthlyPrice(request,request.documents);
@@ -612,7 +613,7 @@ export async function refreshSubscriptionLifecycle(client,tenantId,{now=new Date
 }
 
 export async function processDueSubscriptionRequests(tenantId,{now=new Date()}={}) {
- const requests=await withTenant(tenantId,async client=>(await client.query("SELECT r.id FROM subscription_requests r JOIN tenants t ON t.id=r.tenant_id WHERE r.tenant_id=$1 AND r.status='SCHEDULED' AND r.effective_at<=$2 AND NOT (t.status='pending' AND r.type='INITIAL' AND r.source_contract_id IS NULL) ORDER BY r.effective_at,r.id LIMIT 50",[tenantId,iso(now)])).rows);
+ const requests=await withTenant(tenantId,async client=>(await client.query("SELECT r.id FROM subscription_requests r JOIN tenants t ON t.id=r.tenant_id WHERE r.tenant_id=$1 AND r.status='SCHEDULED' AND r.effective_at<=$2 AND NOT (r.type='INITIAL' AND r.source_contract_id IS NULL AND (t.status='pending' OR (t.subscription_managed AND NOT EXISTS (SELECT 1 FROM subscription_contracts c WHERE c.tenant_id=t.id AND c.is_current)))) ORDER BY r.effective_at,r.id LIMIT 50",[tenantId,iso(now)])).rows);
  let executed=0,failed=0;
  for(const request of requests){
   try{await withTenant(tenantId,client=>executeSubscriptionRequest(client,{tenantId,requestId:request.id,now}));executed++;}

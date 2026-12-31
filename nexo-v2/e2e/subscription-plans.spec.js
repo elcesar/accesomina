@@ -18,14 +18,14 @@ const fixtureSummary = ({ code = 'LA_UNION', status = 'ACTIVE', legacy = false, 
   const plan = fixtureCatalog().plans.find(item => item.code === code)
   return { legacy, managed: !legacy, canOperate: legacy || status !== 'SUSPENDED', freeEligible: !legacy, daysRemaining: code === 'FREE' ? 120 : null, contract: legacy ? null : { id: 'contract-qa', planCode: plan.code, planName: plan.name, status, workerLimit: plan.workerLimit, monthlyNetPrice: plan.monthlyPrice, currency: 'CLP', startsAt: '2026-11-05T10:00:00Z', endsAt: code === 'FREE' ? '2027-05-05T10:00:00Z' : '2026-12-05T10:00:00Z' }, capacity: { base: plan.workerLimit, additional: 0, total: plan.workerLimit, used, available: plan.workerLimit - used, overCapacity: 0 }, packages: [], requests: [], separateServices: { libroObra: { enabled: false }, oportunidades: { enabled: false } } }
 }
-async function fixture(page, { role = null, summary = fixtureSummary(), stalePrice = false, quotePricing = false, notDue = false, platformAccount = false } = {}) {
+async function fixture(page, { role = null, summary = fixtureSummary(), stalePrice = false, quotePricing = false, notDue = false, platformAccount = false, companyStatus = 'active' } = {}) {
   const catalog = fixtureCatalog()
   if (quotePricing) {
     for (const item of catalog.plans) if (item.code !== 'FREE') Object.assign(item, { monthlyPrice: null, priceVisibility: 'QUOTE' })
     for (const item of catalog.packages) Object.assign(item, { monthlyPrice: null, priceVisibility: 'QUOTE' })
   }
   const state = { catalog, summary, requests: [], commercial: [], calls: [], uploads: 0 }
-  const company = { id: 'company-qa', name: 'Empresa de pruebas QA', rut: '11.111.111-1', managed: !summary.legacy }
+  const company = { id: 'company-qa', name: 'Empresa de pruebas QA', rut: '11.111.111-1', managed: !summary.legacy, status: companyStatus }
   await page.route('**/api/**', async route => {
     const request = route.request(); const path = new URL(request.url()).pathname
     const method = request.method(); const payload = request.postData() && request.headers()['content-type']?.includes('application/json') ? request.postDataJSON() : null
@@ -516,4 +516,53 @@ test('continuidad pagada exige todos los campos de documentos parciales sin bloq
   }
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(state.calls.filter(call => call.method === 'PATCH')).toHaveLength(0)
+})
+
+for (const width of [375, 1440]) {
+  test(`empresa pendiente explica ejecución inicial manual (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 })
+    const summary=fixtureSummary({ legacy: true })
+    Object.assign(summary, { legacy: false, managed: true, canOperate: false, requests: [{ id: 'request-qa', tenantId: 'company-qa', type: 'INITIAL', sourceContractId: null, status: 'SCHEDULED', effectiveAt: '2035-12-29T21:18:00.000Z', documents: {}, proposal: { monthlyNetPrice: 1000, currency: 'CLP' } }] })
+    const state=await fixture(page, { role: 'domian_admin', summary, platformAccount: true, companyStatus: 'pending' })
+    await page.goto('/app/administracion-planes?empresa=company-qa')
+    const notice=page.getByRole('status').filter({ hasText: 'Esta contratación inicial no se ejecuta automáticamente.' })
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText('2035')
+    await expect(notice).toContainText('un administrador de Nexo Klar debe seleccionar «Ejecutar cambio»')
+    await expect(notice).toContainText('intentará enviar la invitación')
+    expect(state.calls.filter(call => call.method === 'PATCH')).toHaveLength(0)
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  })
+}
+test('una mejora programada de empresa activa no muestra aviso de alta manual', async ({ page }) => {
+  const summary=fixtureSummary()
+  summary.requests=[{ id:'request-qa', tenantId:'company-qa', type:'UPGRADE', sourceContractId:'contract-qa', status:'SCHEDULED', effectiveAt:'2035-12-29T21:18:00.000Z', documents:{}, proposal:{ monthlyNetPrice:2000, currency:'CLP' } }]
+  await fixture(page, { role:'domian_admin', summary, platformAccount:true, companyStatus:'active' })
+  await page.goto('/app/administracion-planes?empresa=company-qa')
+  await expect(page.getByRole('status').filter({ hasText: 'Esta contratación inicial no se ejecuta automáticamente.' })).toHaveCount(0)
+})
+
+test('recuperar contratación suspendida vuelve a pendiente con confirmación', async ({ page }) => {
+  const company={ id:'qa-pending-company', company_name:'Empresa QA suspendida', rut:'11.111.111-1', status:'suspended', subscription_managed:true, initialSubscriptionStatus:'SCHEDULED' }
+  const writes=[]
+  await page.route('**/api/**', async route => {
+    const request=route.request(), path=new URL(request.url()).pathname
+    const json=body=>route.fulfill({json:body})
+    if(path==='/api/auth/me')return json({user:{id:'qa',name:'Admin QA',role:'domian_admin',permissions:{modules:{}}},tenant:{id:'platform',name:'Nexo QA'},csrfToken:'qa'})
+    if(path==='/api/settings')return json({settings:{modules:{},branding:{theme:'light'}}})
+    if(path==='/api/subscription')return json({legacy:true,managed:false,canOperate:true,requests:[],packages:[],separateServices:{}})
+    if(path==='/api/tenants')return json([company])
+    if(path==='/api/tenants/erasure-cleanups')return json([])
+    if(path==='/api/subscriptions/admin/catalog')return json({plans:[],packages:[]})
+    if(path===`/api/tenants/${company.id}`&&request.method()==='PATCH'){writes.push(request.postDataJSON());company.status='pending';return json(company)}
+    return json({})
+  })
+  await page.goto('/app/administracion-clientes')
+  await page.getByRole('button',{name:'Retomar contratación pendiente'}).click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog).toContainText('No se activará la cuenta ni se enviará una invitación.')
+  expect(writes).toHaveLength(0)
+  await dialog.getByRole('button',{name:'Volver a pendiente'}).click()
+  await expect(page.getByText('La empresa Empresa QA suspendida volvió a pendiente.',{exact:false})).toBeVisible()
+  expect(writes).toEqual([{status:'pending'}])
 })

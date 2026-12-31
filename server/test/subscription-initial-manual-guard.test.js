@@ -34,6 +34,13 @@ test('pending initial cannot execute automatically; authorized manual execution 
   assert.equal(seen.includes(scheduled.tenant),false);
   let current=(await f.db.query('SELECT t.status as tenant_status,r.status as request_status FROM tenants t JOIN subscription_requests r ON r.tenant_id=t.id WHERE r.id=$1',[scheduled.request])).rows[0];
   assert.deepEqual(current,{tenant_status:'pending',request_status:'SCHEDULED'});assert.equal(f.invitationDeliveries.length,0);
+  assert.equal((await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'suspended'})).status,200);
+  const bypass=await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'active'});
+  assert.equal(bypass.status,409);assert.equal(bypass.body.error,'SUBSCRIPTION_INITIAL_PENDING');
+  assert.deepEqual(await processDueSubscriptionRequests(scheduled.tenant),{executed:0,failed:0});
+  assert.equal((await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'pending'},'admin')).status,403);
+  const restored=await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'pending'});assert.equal(restored.status,200);assert.equal(restored.body.status,'pending');
+  assert.equal((await f.db.query("SELECT count(*)::int n FROM audit_log WHERE tenant_id=$1 AND action='tenant.pending'",[scheduled.tenant])).rows[0].n,1);
   assert.deepEqual(await processDueSubscriptionRequests(scheduled.tenant),{executed:0,failed:0});
   await assert.rejects(withTenant(scheduled.tenant,client=>executeSubscriptionRequest(client,{tenantId:scheduled.tenant,requestId:scheduled.request})),{code:'SUBSCRIPTION_INITIAL_MANUAL_REQUIRED'});
   await assert.rejects(withTenant(scheduled.tenant,client=>executeSubscriptionRequest(client,{tenantId:scheduled.tenant,requestId:scheduled.request,userId:QA_IDS.super})),{code:'SUBSCRIPTION_INITIAL_MANUAL_REQUIRED'});
@@ -48,9 +55,41 @@ test('pending initial cannot execute automatically; authorized manual execution 
   assert.equal(repeat.status,200);assert.equal(f.invitationDeliveries.length,1);
   const automatic=await seed('Empresa Job QA','77.777.780-7','qa-job@example.test');
   assert.deepEqual(await processDueSubscriptionRequests(automatic.tenant),{executed:0,failed:0});
+  // A historically misactivated managed company is also never processed.
+  await f.db.query("UPDATE tenants SET status='active' WHERE id=$1",[automatic.tenant]);
+  assert.deepEqual(await processDueSubscriptionRequests(automatic.tenant),{executed:0,failed:0});
+  await assert.rejects(withTenant(automatic.tenant,client=>executeSubscriptionRequest(client,{tenantId:automatic.tenant,requestId:automatic.request,userId:QA_IDS.super,executionOrigin:'manual'})),{code:'SUBSCRIPTION_INITIAL_MANUAL_REQUIRED'});
+  assert.equal((await api(`/tenants/${automatic.tenant}`,'PATCH',{status:'suspended'})).status,200);
+  assert.equal((await api(`/tenants/${automatic.tenant}`,'PATCH',{status:'pending'})).status,200);
   current=(await f.db.query('SELECT t.status as tenant_status,r.status as request_status FROM tenants t JOIN subscription_requests r ON r.tenant_id=t.id WHERE r.id=$1',[automatic.request])).rows[0];
   assert.deepEqual(current,{tenant_status:'pending',request_status:'SCHEDULED'});
   assert.equal((await f.db.query('SELECT count(*)::int AS n FROM user_invitations WHERE tenant_id=$1',[automatic.tenant])).rows[0].n,0);
+  // Missing or inactive client administrator must roll back the whole activation.
+  await f.db.query("UPDATE app_users SET active=false WHERE tenant_id=$1 AND role='client_admin'",[automatic.tenant]);
+  const noAdmin=await api(`/subscriptions/admin/companies/${automatic.tenant}/requests/${automatic.request}`,'PATCH',{action:'execute',reason:'Ejecución ficticia QA'});
+  assert.equal(noAdmin.status,409);assert.equal(noAdmin.body.error,'SUBSCRIPTION_INITIAL_ADMIN_REQUIRED');
+  assert.deepEqual((await f.db.query('SELECT t.status as tenant_status,r.status as request_status FROM tenants t JOIN subscription_requests r ON r.tenant_id=t.id WHERE r.id=$1',[automatic.request])).rows[0],{tenant_status:'pending',request_status:'SCHEDULED'});
+  assert.equal((await f.db.query('SELECT count(*)::int AS n FROM subscription_contracts WHERE tenant_id=$1',[automatic.tenant])).rows[0].n,0);
+  assert.equal((await f.db.query('SELECT count(*)::int AS n FROM user_invitations WHERE tenant_id=$1',[automatic.tenant])).rows[0].n,0);
+  assert.equal((await f.db.query("SELECT count(*)::int AS n FROM audit_log WHERE tenant_id=$1 AND action IN ('subscription.changed','tenant.activated_by_initial_subscription')",[automatic.tenant])).rows[0].n,0);
+  assert.equal(f.invitationDeliveries.length,1);
+  await f.db.query("UPDATE app_users SET active=true,role='consulta' WHERE tenant_id=$1 AND role='client_admin'",[automatic.tenant]);
+  const noAdminRole=await api(`/subscriptions/admin/companies/${automatic.tenant}/requests/${automatic.request}`,'PATCH',{action:'execute',reason:'Ejecución sin administrador QA'});
+  assert.equal(noAdminRole.status,409);assert.equal(noAdminRole.body.error,'SUBSCRIPTION_INITIAL_ADMIN_REQUIRED');
+  assert.equal((await f.db.query('SELECT status FROM tenants WHERE id=$1',[automatic.tenant])).rows[0].status,'pending');
+  assert.equal((await f.db.query('SELECT count(*)::int AS n FROM user_invitations WHERE tenant_id=$1',[automatic.tenant])).rows[0].n,0);assert.equal(f.invitationDeliveries.length,1);
+  await f.db.query("UPDATE app_users SET role='client_admin',email='invalido' WHERE tenant_id=$1 AND role='consulta'",[automatic.tenant]);
+  const badEmail=await api(`/subscriptions/admin/companies/${automatic.tenant}/requests/${automatic.request}`,'PATCH',{action:'execute',reason:'Ejecución ficticia QA'});
+  assert.equal(badEmail.status,409);assert.equal(badEmail.body.error,'SUBSCRIPTION_INITIAL_ADMIN_REQUIRED');
+  assert.equal((await f.db.query('SELECT status FROM tenants WHERE id=$1',[automatic.tenant])).rows[0].status,'pending');
+  assert.equal((await f.db.query('SELECT count(*)::int AS n FROM subscription_contracts WHERE tenant_id=$1',[automatic.tenant])).rows[0].n,0);
+  assert.equal((await f.db.query('SELECT count(*)::int AS n FROM user_invitations WHERE tenant_id=$1',[automatic.tenant])).rows[0].n,0);assert.equal(f.invitationDeliveries.length,1);
+  await f.db.query("INSERT INTO app_users(id,tenant_id,email,full_name,role,active) VALUES($1,$2,'segundo.qa@example.test','Segundo administrador QA','client_admin',true)",[crypto.randomUUID(),automatic.tenant]);
+  const repaired=await api(`/subscriptions/admin/companies/${automatic.tenant}/requests/${automatic.request}`,'PATCH',{action:'execute',reason:'Ejecución tras regularización QA'});
+  assert.equal(repaired.status,200);assert.equal(repaired.body.status,'EXECUTED');assert.equal(f.invitationDeliveries.length,2);
+  // An already-active company retains its legitimate suspension and reactivation.
+  assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'suspended'})).status,200);
+  assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'active'})).status,200);
   // An already-active company retains automatic processing of ordinary upgrades.
   const upgrade=await api(`/subscriptions/admin/companies/${QA_IDS.tenant}/requests`,'POST',{type:'UPGRADE',planCode:'LA_UNION',versionId:plan.versionId,packages:[],reason:'Mejora ficticia QA',idempotencyKey:'manual-guard-upgrade-qa'});
   assert.equal(upgrade.status,201);const req=upgrade.body,docs={},now=Date.now();
@@ -63,7 +102,7 @@ test('pending initial cannot execute automatically; authorized manual execution 
   await f.db.query("UPDATE subscription_requests SET status='SCHEDULED',documents=$2::jsonb,effective_at=$3,approved_by=$4 WHERE id=$1",[req.id,JSON.stringify(docs),new Date(now-1000).toISOString(),QA_IDS.approver]);
   assert.deepEqual(await processDueSubscriptionRequests(QA_IDS.tenant),{executed:1,failed:0});
   assert.equal((await f.db.query('SELECT status FROM subscription_requests WHERE id=$1',[req.id])).rows[0].status,'EXECUTED');
-  assert.equal(f.invitationDeliveries.length,1);
+  assert.equal(f.invitationDeliveries.length,2);
 
  } finally { await f.close(); }
 });

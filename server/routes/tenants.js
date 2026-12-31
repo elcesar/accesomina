@@ -128,7 +128,7 @@ tenantsRouter.post('/',async(req,res)=>{
 
 tenantsRouter.patch('/:id',async(req,res)=>{
   const status=req.body.status;
-  if(!['active','suspended'].includes(status))return res.status(400).json({error:'INVALID_STATUS'});
+  if(!['active','suspended','pending'].includes(status))return res.status(400).json({error:'INVALID_STATUS'});
   const before=await tenantOr404(req.params.id,res);
   if(!before)return;
   if(before.is_domian_admin&&status!=='active')return res.status(409).json({error:'DOMIAN_ACCOUNT_PROTECTED'});
@@ -136,12 +136,15 @@ tenantsRouter.patch('/:id',async(req,res)=>{
     const locked=await lockSubscriptionTenant(client,req.params.id);
     if(locked.is_domian_admin&&status!=='active')throw Object.assign(new Error('La cuenta global está protegida.'),{status:409,code:'DOMIAN_ACCOUNT_PROTECTED'});
     const approved=status==='active'&&locked.status==='pending';
-    // A paid initial request must complete its independently reviewed commercial
-    // workflow. Generic account activation must never consume Free or bypass it.
-    if(approved&&locked.subscription_managed){
+    // Check the commercial state, not just the prior tenant status. Otherwise a
+    // pending initial could be suspended and then activated without a contract.
+    if((status==='active'||status==='pending')&&locked.subscription_managed){
       const initialRequest=(await client.query("SELECT id,status FROM subscription_requests WHERE tenant_id=$1 AND type='INITIAL' ORDER BY created_at DESC LIMIT 1",[req.params.id])).rows[0];
-      if(initialRequest&&initialRequest.status!=='EXECUTED')throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING','La empresa tiene una contratación inicial sin ejecutar. No se puede activar ni consumir Free hasta resolverla explícitamente desde Planes y suscripciones.',409);
-    }
+      const current=(await client.query('SELECT id FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[req.params.id])).rows[0];
+      const unresolved=Boolean(initialRequest&&initialRequest.status!=='EXECUTED'&&!current);
+      if(status==='active'&&unresolved)throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING','La empresa tiene una contratación inicial sin ejecutar. Restablece su estado pendiente y continúa la contratación desde Planes y suscripciones.',409);
+      if(status==='pending'&&!(locked.status==='suspended'&&unresolved))throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING_RESTORE_INVALID','Solo se puede retomar una contratación inicial suspendida y sin contrato.',409);
+    }else if(status==='pending')throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING_RESTORE_INVALID','Solo se puede retomar una contratación inicial suspendida y sin contrato.',409);
     const result=(await client.query('UPDATE tenants SET status=$2,updated_at=now() WHERE id=$1 RETURNING id,company_name,rut,admin_email,status,is_domian_admin,subscription_managed,updated_at',[req.params.id,status])).rows[0];
     // The benefit begins at first valid approval, not while registration waits.
     if(approved&&locked.subscription_managed)await activateInitialSubscription(client,{tenantId:req.params.id,userId:req.auth.userId});
