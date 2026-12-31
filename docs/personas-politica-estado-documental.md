@@ -16,16 +16,16 @@ La comprobación de existencia física del objeto en almacenamiento no forma par
 
 ## Vencimiento
 
-Las fechas sin hora se representan como `YYYY-MM-DD` y se evalúan por día calendario local:
+Las fechas sin hora se representan como `YYYY-MM-DD` y se evalúan por día calendario de la **zona operacional configurada de la empresa** (por defecto `America/Santiago`), nunca como instantes UTC ni según la zona del navegador:
 
 - **Cédula de identidad** y **licencia de conducir**: requieren anverso, reverso y fecha de vencimiento. La ausencia de cualquiera deja la evidencia en **No habilitado**.
 - **Currículum vitae**: no requiere vencimiento.
 - Contrato de trabajo, anexo asociado al servicio y los demás tipos con regla `optional`: pueden quedar **Vigentes** sin fecha, siempre que la evidencia sea válida y no esté rechazada.
-- Una evidencia que vence hoy sigue **Vigente** durante ese día; pasa a **No habilitado** al iniciar el día calendario siguiente.
+- Una evidencia que vence hoy se muestra **Por vencer · vence hoy** y sigue contando como habilitada durante todo ese día operacional; pasa a **No habilitado** al comenzar el día siguiente. Alertas conserva la prioridad crítica, pero señala el mismo estado de vencimiento.
 - Entre 1 y 30 días antes de vencer se muestra **Por vencer** y sigue contando como cumplimiento.
 - Una fecha inválida, vencida o una evidencia rechazada queda **No habilitada** y no cuenta.
 
-La validación transversal de zona horaria y horario de verano de Santiago se sigue en #278.
+La transición a acreditación utiliza la zona de la empresa autenticada (sin modificar una zona global de servidor) y vuelve a comprobar vigencia y zona antes de guardar. La validación funcional transversal, incluidas medianoche, cambios de horario de Santiago y cambios de zona, se sigue en #278 y #589.
 
 ## Cómputo de cumplimiento
 

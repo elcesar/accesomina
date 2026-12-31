@@ -24,7 +24,7 @@ async function fixture(page, { role = null, summary = fixtureSummary(), stalePri
     for (const item of catalog.plans) if (item.code !== 'FREE') Object.assign(item, { monthlyPrice: null, priceVisibility: 'QUOTE' })
     for (const item of catalog.packages) Object.assign(item, { monthlyPrice: null, priceVisibility: 'QUOTE' })
   }
-  const state = { catalog, summary, requests: [], commercial: [], calls: [], uploads: 0 }
+  const state = { catalog, summary, requests: [], commercial: [], calls: [], uploads: 0, tenants: [] }
   const company = { id: 'company-qa', name: 'Empresa de pruebas QA', rut: '11.111.111-1', managed: !summary.legacy, status: companyStatus }
   await page.route('**/api/**', async route => {
     const request = route.request(); const path = new URL(request.url()).pathname
@@ -50,6 +50,8 @@ async function fixture(page, { role = null, summary = fixtureSummary(), stalePri
       let record = records.find(item => item.code === payload.code); if (!record) { record = {}; records.push(record) }; Object.assign(record, payload, { versionId: `${payload.code}-v2`, status: payload.action === 'publish' ? 'PUBLISHED' : 'DRAFT' }); return json(record, 201)
     }
     if (path === '/api/subscriptions/admin/catalog/publish-batch' && method === 'POST') return json(state.catalog)
+    if (path === '/api/tenants' && method === 'GET') return json(state.tenants)
+    if (path === '/api/tenants/erasure-cleanups' && method === 'GET') return json([])
     if (path === '/api/subscriptions/admin/companies') return json({ companies: [company] })
     if (path === '/api/subscriptions/admin/requests') return json({ requests: state.summary.requests, commercialRequests: state.commercial })
     if (path === '/api/subscriptions/admin/companies/company-qa') return json(state.summary)
@@ -565,7 +567,55 @@ test('recuperar contratación suspendida vuelve a pendiente con confirmación', 
   await dialog.getByRole('button',{name:'Volver a pendiente'}).click()
   await expect(page.getByText('La empresa Empresa QA suspendida volvió a pendiente.',{exact:false})).toBeVisible()
   expect(writes).toEqual([{status:'pending'}])
+  // PATCH can return only persisted columns; stale derived flags must not
+  // leave the recovery action visible after the status is no longer suspended.
+  await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toHaveCount(0)
   company.status='suspended';company.canRestorePendingInitial=false
   await page.reload()
   await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toHaveCount(0)
+})
+
+
+for (const width of [375, 1440]) test(`administración distingue suspensión comercial de estado de cuenta (#613, ${width}px)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  const state = await fixture(page, { role: 'domian_admin', platformAccount: true })
+  const company = (id, name, status, suspended) => ({
+    id, company_name: name, status, subscription_managed: true,
+    admin_email: 'qa@ejemplo.test', rut: '11.111.111-1',
+    ...(suspended === undefined ? {} : { commercialNonpaymentSuspended: suspended }),
+  })
+  const held = company('held-qa', 'Empresa QA no pago', 'active', true)
+  const ordinary = company('active-qa', 'Empresa QA activa', 'active', false)
+  const suspendedAccount = company('suspended-qa', 'Empresa QA cuenta suspendida', 'suspended', false)
+  const scheduled = company('future-qa', 'Empresa QA suspensión futura', 'active', false)
+  const historical = { ...company('legacy-qa', 'Empresa QA histórica', 'active', undefined), subscription_managed: false }
+  state.tenants = [held, ordinary, suspendedAccount, scheduled, historical]
+  await page.goto('/app/administracion-clientes')
+
+  const table = page.getByRole('table', { name: 'Administración de clientes' })
+  const row = name => table.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
+  const stateCell = name => row(name).getByRole('cell').nth(3)
+  const commercialMessage = 'Suscripción suspendida por no pago'
+  await expect(table.getByRole('row')).toHaveCount(6)
+  await stateCell(held.company_name).scrollIntoViewIfNeeded()
+  await expect(stateCell(held.company_name).getByText('Activa', { exact: true })).toBeVisible()
+  await expect(stateCell(held.company_name).getByText(commercialMessage, { exact: true })).toBeVisible()
+  await expect(row(held.company_name).getByRole('button', { name: 'Activar', exact: true })).toHaveCount(0)
+  for (const unaffected of [ordinary, scheduled, historical]) {
+    await expect(stateCell(unaffected.company_name).getByText('Activa', { exact: true })).toBeVisible()
+    await expect(stateCell(unaffected.company_name).getByText(commercialMessage, { exact: true })).toHaveCount(0)
+  }
+  await expect(stateCell(suspendedAccount.company_name).getByText('Suspendida', { exact: true })).toBeVisible()
+  await expect(stateCell(suspendedAccount.company_name).getByText(commercialMessage, { exact: true })).toHaveCount(0)
+  await expect(row(suspendedAccount.company_name).getByRole('button', { name: 'Activar', exact: true })).toBeEnabled()
+  await expect(table.getByText(commercialMessage, { exact: true })).toHaveCount(1)
+
+  // Reactivation is reflected by reloading the read-only list, not by mutating
+  // the general account status or issuing a commercial action from this page.
+  held.commercialNonpaymentSuspended = false
+  await page.getByRole('button', { name: 'Actualizar', exact: true }).click()
+  await expect(stateCell(held.company_name).getByText('Activa', { exact: true })).toBeVisible()
+  await expect(table.getByText(commercialMessage, { exact: true })).toHaveCount(0)
+  expect(state.calls.filter(call => call.path === '/api/tenants' && call.method === 'GET').length).toBeGreaterThan(1)
+  expect(state.calls.filter(call => call.path.startsWith('/api/tenants') && call.method !== 'GET')).toEqual([])
 })

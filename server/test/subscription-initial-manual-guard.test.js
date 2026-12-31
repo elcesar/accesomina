@@ -97,6 +97,23 @@ test('pending initial cannot execute automatically; authorized manual execution 
   assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'pending'})).status,409);
   assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'active'})).status,200);
   assert.equal((await f.db.query('SELECT id FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[QA_IDS.tenant])).rows[0].id,currentContract);
+  // A terminal initial is not resumable. Starting a new initial leaves the
+  // company suspended until an authorized administrator explicitly restores it.
+  for (const [terminal,rut] of [['CANCELLED','77.777.781-5'],['REJECTED','77.777.782-3']]) {
+   const prior=await seed(`Empresa terminal ${terminal} QA`,rut,`qa-${terminal.toLowerCase()}@example.test`);
+   assert.equal((await api(`/tenants/${prior.tenant}`,'PATCH',{status:'suspended'})).status,200);
+   await f.db.query('UPDATE subscription_requests SET status=$2 WHERE id=$1',[prior.request,terminal]);
+   const before=await api('/tenants');
+   assert.equal(before.body.find(row=>row.id===prior.tenant).canRestorePendingInitial,false);
+   assert.equal((await api(`/tenants/${prior.tenant}`,'PATCH',{status:'pending'})).status,409);
+   assert.equal((await api(`/tenants/${prior.tenant}`,'PATCH',{status:'active'})).status,409);
+   const replacement=await api(`/subscriptions/admin/companies/${prior.tenant}/requests`,'POST',{type:'INITIAL',planCode:'LA_UNION',versionId:plan.versionId,packages:[],reason:'Nueva solicitud ficticia QA',idempotencyKey:`manual-guard-replace-${terminal.toLowerCase()}`});
+   assert.equal(replacement.status,201);
+   const after=await api('/tenants');
+   assert.equal(after.body.find(row=>row.id===prior.tenant).canRestorePendingInitial,true);
+   assert.equal((await api(`/tenants/${prior.tenant}`,'PATCH',{status:'pending'})).status,200);
+   assert.equal((await f.db.query('SELECT count(*)::int AS n FROM user_invitations WHERE tenant_id=$1',[prior.tenant])).rows[0].n,0);
+  }
   // An already-active company retains automatic processing of ordinary upgrades.
   const upgrade=await api(`/subscriptions/admin/companies/${QA_IDS.tenant}/requests`,'POST',{type:'UPGRADE',planCode:'LA_UNION',versionId:plan.versionId,packages:[],reason:'Mejora ficticia QA',idempotencyKey:'manual-guard-upgrade-qa'});
   assert.equal(upgrade.status,201);const req=upgrade.body,docs={},now=Date.now();

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { normalizeOperationalTimeZone } from '../shared/operational-date.js';
 import { staffingAssignmentStage } from '../nexo-v2/src/services/staffing-coverage.js';
 import { hasActiveRestriction } from '../nexo-v2/src/services/worker-segments.js';
 import { verifiedWorkerSummary } from '../nexo-v2/src/services/verified-document-status.js';
@@ -26,7 +27,7 @@ export function enteringAccreditation(before, after) {
 
 // Snapshot logical state in a short transaction, then contact object storage with
 // no database locks. The write transaction subsequently checks the snapshot.
-export async function prepareAccreditation({ auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, statLocal, headS3, uploadDir, deadlineMs = 12000 }) {
+export async function prepareAccreditation({ auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, statLocal, headS3, uploadDir, deadlineMs = 12000, clock = () => new Date() }) {
   if (!Object.hasOwn(changes, 'asignaciones')) return null;
   const snapshot = await withTenant(auth.tenantId, async client => {
     const states = (await client.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[])', [auth.tenantId, dependencies])).rows;
@@ -47,6 +48,8 @@ export async function prepareAccreditation({ auth, changes, withTenant, assertMo
     return { versions, workers, restrictions, assignments, targets, ids, files };
   });
   if (!snapshot) return null;
+  // Request-scoped identity/zone from the authenticated tenant, never a process-global setter.
+  const timeZone = normalizeOperationalTimeZone(auth.operationalTimeZone);
   const statuses = {};
   let expired = false, timer;
   const verify = async () => {
@@ -57,14 +60,15 @@ export async function prepareAccreditation({ auth, changes, withTenant, assertMo
     await Promise.race([verify(), new Promise((_, reject) => { timer=setTimeout(() => { expired=true; reject(denied('ACCREDITATION_VERIFICATION_TIMEOUT')); }, deadlineMs); })]);
   } finally { expired=true; clearTimeout(timer); }
 
-  for (const worker of snapshot.targets) if (verifiedWorkerSummary(worker,statuses).checks.some(check => !check.status.ok)) throw denied();
-  return snapshot;
+  const evaluatedAt = clock();
+  for (const worker of snapshot.targets) if (verifiedWorkerSummary(worker,statuses,evaluatedAt,timeZone).checks.some(check => !check.status.ok)) throw denied();
+  return { ...snapshot, timeZone, statuses };
 }
 
 // Compare all relevant state under row locks, and lock referenced file metadata
 // against deletion or malware-state change until the write commits. A storage
 // HEAD remains an instant-in-time observation, not a distributed transaction.
-export async function assertAccreditationSnapshot(client, tenantId, snapshot, current, clean, versions) {
+export async function assertAccreditationSnapshot(client, tenantId, snapshot, current, clean, versions, clock = () => new Date()) {
   if (!snapshot) return;
   for (const key of dependencies) {
     if (Number(snapshot.versions[key]) !== Number(versions[key] || 0)) throw denied('ACCREDITATION_VERSION_CONFLICT');
@@ -77,8 +81,16 @@ export async function assertAccreditationSnapshot(client, tenantId, snapshot, cu
     const saved = rows(clean.trabajadores).find(w => identity(w.id) === identity(worker.id));
     if (!saved || !isDeepStrictEqual(relevant(worker),relevant(saved))) throw denied('ACCREDITATION_VERSION_CONFLICT');
   }
-  if (!snapshot.ids.length) return;
-  const files = (await client.query('SELECT id,tenant_id,entity_type,storage_provider,storage_key,malware_status,deleted_at FROM file_objects WHERE tenant_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[tenantId,snapshot.ids])).rows;
-  const canonical = value => rows(value).map(f => ({...f, id:identity(f.id), tenant_id:identity(f.tenant_id), deleted_at:f.deleted_at ? String(f.deleted_at) : null})).sort((a,b)=>a.id.localeCompare(b.id));
-  if (!isDeepStrictEqual(canonical(snapshot.files),canonical(files))) throw denied('ACCREDITATION_VERSION_CONFLICT');
+  if (snapshot.ids.length) {
+    const files = (await client.query('SELECT id,tenant_id,entity_type,storage_provider,storage_key,malware_status,deleted_at FROM file_objects WHERE tenant_id=$1 AND id=ANY($2::uuid[]) FOR SHARE',[tenantId,snapshot.ids])).rows;
+    const canonical = value => rows(value).map(f => ({...f, id:identity(f.id), tenant_id:identity(f.tenant_id), deleted_at:f.deleted_at ? String(f.deleted_at) : null})).sort((a,b)=>a.id.localeCompare(b.id));
+    if (!isDeepStrictEqual(canonical(snapshot.files),canonical(files))) throw denied('ACCREDITATION_VERSION_CONFLICT');
+  }
+  // Recheck the operational zone under a row lock and the civil day after
+  // metadata locks; an expiry at midnight between verification and write must not pass.
+  const zoneRow = (await client.query("SELECT catalogs->>'operationalTimeZone' AS operational_time_zone FROM tenant_settings WHERE tenant_id=$1 FOR SHARE", [tenantId])).rows[0];
+  const effectiveZone = normalizeOperationalTimeZone(zoneRow?.operational_time_zone);
+  if (effectiveZone !== snapshot.timeZone) throw denied('ACCREDITATION_VERSION_CONFLICT');
+  const evaluatedAt = clock();
+  for (const worker of snapshot.targets) if (verifiedWorkerSummary(worker,snapshot.statuses,evaluatedAt,effectiveZone).checks.some(check => !check.status.ok)) throw denied();
 }
