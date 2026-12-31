@@ -1,0 +1,82 @@
+name: Tenant erasure cross-tenant RLS QA
+on:
+  pull_request:
+    paths: ['server/**', 'database/postgres/**', 'nexo-v2/src/pages/AdministracionClientesPage.jsx', 'nexo-v2/src/components/admin/**', 'nexo-v2/e2e/admin-control-race.spec.js', 'nexo-v2/e2e/upload-intent-review.spec.js', '.github/workflows/tenant-erasure-cross-tenant-rls.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restricted-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: disposable-qa-only
+          POSTGRES_DB: nexo_erasure_rls_qa
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U qa -d nexo_erasure_rls_qa"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_rls_qa
+      ERASURE_RLS_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_rls_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify legacy document writers invalidate object generations
+        run: node --test server/test/storage-reconciliation-legacy-writers.test.js
+      - name: Verify S3 object identity parsing and fail-closed boundary
+        run: node --test server/test/storage-reconciliation-s3-identity.test.js
+      - name: Verify audited reconciliation classification and retention decisions
+        run: node --test server/test/storage-reconciliation-decision-engine.test.js
+      - name: Verify durable non-destructive orphan reconciliation evidence
+        run: node --test server/test/storage-reconciliation-recorder.test.js server/test/storage-reconciliation-s3-discovery.test.js
+      - name: Verify fail-closed cross-tenant ownership verifier
+        run: node --test server/test/tenant-erasure-cross-tenant-verifier.test.js
+      - name: Verify restricted RLS protects cross-company references
+        run: node --test server/test/tenant-erasure-cross-tenant-rls.test.js
+      - name: Verify consolidated storage evidence remains fail-closed
+        run: node --test server/test/tenant-erasure-storage-review.test.js
+      - name: Verify dedicated BYPASSRLS read-only inspection on disposable PostgreSQL
+        run: node --test server/test/tenant-erasure-cross-tenant-verifier-pg.test.js
+      - name: Verify the hold at the HTTP boundary
+        run: node --test server/test/tenant-erasure-hold-http.test.js
+      - name: Verify upload-intent and diagnostic logic
+        run: |
+          node --test server/test/tenant-erasure-reference-inventory.test.js
+          node --test server/test/upload-intent-review.test.js
+          node --test server/test/tenant-erasure-ownership-safety.test.js
+          node --test server/test/tenant-erasure-upload.test.js
+      - name: Provision disposable second PostgreSQL database
+        run: |
+          node --input-type=module -e "import pg from 'pg'; const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect(); try { await client.query('CREATE DATABASE nexo_erasure_qa'); } finally { await client.end(); }"
+      - name: Test cross-tenant global fencing with independent PostgreSQL connections
+        env:
+          ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+          NEXO_DISPOSABLE_GLOBAL_FENCE_QA: '1'
+        run: node --test server/test/storage-global-fence-concurrency-pg.test.js
+      - name: Test concurrent upload intents under restricted PostgreSQL RLS
+        env:
+          ERASURE_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_erasure_qa
+          NEXO_DISPOSABLE_UPLOAD_INTENT_QA: '1'
+        run: node --test server/test/file-upload-intent-concurrency-pg.test.js
+      - run: npm install --ignore-scripts
+        working-directory: nexo-v2
+      - run: npm run build
+        working-directory: nexo-v2
+      - name: Verify review UI data validation
+        run: node --test nexo-v2/test/upload-intent-review-model.test.js
+      - name: Install Chromium for isolated UI tests
+        run: npx playwright install --with-deps chromium
+        working-directory: nexo-v2
+      - name: Verify administrative race safety and upload review
+        run: npx playwright test e2e/admin-control-race.spec.js e2e/upload-intent-review.spec.js --project=chromium
+        working-directory: nexo-v2

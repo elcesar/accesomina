@@ -24,6 +24,8 @@ const STATE_MODULE_ALIASES = Object.freeze({
   eppDeliveries: 'epp',
   eppMeasurements: 'epp',
   eppCatalog: 'epp',
+  helmetColors: 'epp',
+  helmetPolicies: 'epp',
   empresaDocs: 'auditoria',
   acreditacionesMandante: 'auditoria',
   permisosTrabajo: 'auditoria',
@@ -47,15 +49,15 @@ const STATE_MODULE_ALIASES = Object.freeze({
 const ROLE_READ_MODULES = Object.freeze({
   rrhh: new Set([
     'trabajadores', 'minas', 'turnos', 'epp', 'mantenciones', 'contratos',
-    'hoteleria', 'llamados', 'credenciales', 'reportes', 'alertas',
+    'hoteleria', 'llamados', 'credenciales', 'reportes', 'alertas', 'libroObra',
   ]),
   prevencion: new Set([
     'trabajadores', 'minas', 'turnos', 'epp', 'mantenciones', 'vehiculos',
-    'incidentes', 'auditoria', 'reportes', 'alertas',
+    'incidentes', 'auditoria', 'reportes', 'alertas', 'libroObra',
   ]),
   acreditacion: new Set([
     'trabajadores', 'minas', 'turnos', 'epp', 'mantenciones', 'contratos',
-    'credenciales', 'incidentes', 'auditoria', 'reportes', 'alertas',
+    'credenciales', 'incidentes', 'auditoria', 'reportes', 'alertas', 'libroObra',
   ]),
 })
 
@@ -63,15 +65,25 @@ const ROLE_READ_MODULES = Object.freeze({
 // module-level checks only for global creation shortcuts.
 const ROLE_WRITE_STATE_KEYS = Object.freeze({
   rrhh: new Set(['trabajadores', 'asignaciones', 'firmas', 'callouts', 'turnos', 'credenciales', 'hotelAsig', 'waGroups', 'contractTemplates', 'eppDeliveries', 'eppMeasurements']),
-  prevencion: new Set(['trabajadores', 'incidentes', 'protocolosSalud', 'permisosTrabajo', 'vehiculos', 'turnos', 'eppCatalog', 'eppDeliveries', 'eppMeasurements']),
+  prevencion: new Set(['trabajadores', 'incidentes', 'protocolosSalud', 'permisosTrabajo', 'vehiculos', 'turnos', 'eppCatalog', 'eppDeliveries', 'eppMeasurements', 'helmetColors', 'helmetPolicies']),
   acreditacion: new Set(['trabajadores', 'empresaDocs', 'acreditacionesMandante', 'permisosTrabajo', 'credenciales', 'firmas', 'eppDeliveries', 'eppMeasurements']),
 })
 
 const ROLE_WRITE_MODULES = Object.freeze({
-  rrhh: new Set(['trabajadores', 'turnos', 'epp', 'llamados', 'credenciales']),
-  prevencion: new Set(['trabajadores', 'turnos', 'epp', 'vehiculos', 'incidentes']),
-  acreditacion: new Set(['trabajadores', 'epp', 'credenciales', 'auditoria']),
+  rrhh: new Set(['trabajadores', 'turnos', 'epp', 'llamados', 'credenciales', 'libroObra']),
+  prevencion: new Set(['trabajadores', 'turnos', 'epp', 'vehiculos', 'incidentes', 'libroObra']),
+  acreditacion: new Set(['trabajadores', 'epp', 'credenciales', 'auditoria', 'libroObra']),
 })
+
+// Existing sparse matrices historically inherited access. Newly enabled roles
+// must receive an explicit grant for the independently contracted work book.
+export function requiresExplicitModuleGrant(role, moduleKey) {
+  return moduleAccessKey(moduleKey) === 'libroObra' && ['rrhh', 'prevencion', 'acreditacion'].includes(role)
+}
+
+export function hasServiceContractReference(service) {
+  return typeof service?.reference === 'string' && service.reference.trim().length >= 3
+}
 
 export function moduleAccessKey(moduleKey) {
   const key = String(moduleKey || '').trim()
@@ -111,6 +123,7 @@ export function userCanReadModule({ role, modules = {} } = {}, moduleKey) {
   const key = moduleAccessKey(rawKey)
   if (!roleCanReadModule(role, rawKey)) return false
   if (isAdministrator(role)) return true
+  if (requiresExplicitModuleGrant(role, key) && modules?.[key] !== true) return false
   return modules?.[rawKey] !== false && modules?.[key] !== false
 }
 
@@ -119,5 +132,6 @@ export function userCanWriteModule({ role, modules = {} } = {}, moduleKey) {
   const key = moduleAccessKey(rawKey)
   if (!roleCanWriteModule(role, rawKey)) return false
   if (isAdministrator(role)) return true
+  if (requiresExplicitModuleGrant(role, key) && modules?.[key] !== true) return false
   return modules?.[rawKey] !== false && modules?.[key] !== false
 }

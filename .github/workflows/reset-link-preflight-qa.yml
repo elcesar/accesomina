@@ -1,0 +1,48 @@
+name: "Issue #488 reset-link preflight QA"
+
+on:
+  pull_request:
+    paths:
+      - 'server/routes/auth.js'
+      - 'server/password-reset.js'
+      - 'server/test/password-reset-policy.test.js'
+      - 'server/test/password-recovery-routing.test.js'
+      - 'nexo-v2/src/pages/ResetPasswordPage.jsx'
+      - 'nexo-v2/e2e/qa-issue-488-reset-link.spec.js'
+      - '.github/workflows/reset-link-preflight-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reset-link-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: test
+      # Tests mock database queries: this is a non-production placeholder,
+      # never connected to a real DB or used for credentials.
+      DATABASE_URL: postgresql://qa:qa@127.0.0.1:5432/reset_link_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: nexo-v2
+      - run: node --test server/test/password-reset-policy.test.js server/test/password-recovery-routing.test.js
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: nexo-v2
+      - run: pnpm run build
+        working-directory: nexo-v2
+      - run: pnpm exec playwright test e2e/qa-issue-488-reset-link.spec.js --workers=1
+        working-directory: nexo-v2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue-488-playwright-report
+          path: nexo-v2/playwright-report
+          retention-days: 7

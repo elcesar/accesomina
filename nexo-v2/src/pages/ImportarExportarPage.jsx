@@ -1,8 +1,10 @@
 import { ActionButton } from '../components/ui/ActionButton.jsx'
+import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconDatabaseExport, IconDatabaseImport, IconDownload, IconUpload } from '@tabler/icons-react'
 import { api } from '../services/api.js'
 import { useSubscription } from '../services/subscription.jsx'
+import { useConfirmation } from '../services/useConfirmation.js'
 import { WORKER_IMPORT_GUIDE } from '../../../shared/worker-import-policy.js'
 import '../styles/data-transfer.css'
 
@@ -71,7 +73,15 @@ function download(path) {
   link.remove()
 }
 
-const csvVersionSuffix = type => ['vehiculos', 'hoteles'].includes(type) ? '?version=2' : ''
+const CSV_V2_TYPES = new Set(['trabajadores', 'minas', 'contratos', 'mantenciones', 'vehiculos', 'hoteles', 'credenciales', 'turnos', 'epp', 'oportunidades'])
+const CSV_PUBLIC_NAMES = {
+  trabajadores: 'personas',
+  minas: 'clientes',
+  mantenciones: 'ordenes_de_servicio',
+  hoteles: 'alojamientos',
+  epp: 'entregas_epp',
+}
+const csvVersionSuffix = type => CSV_V2_TYPES.has(type) ? '?version=2' : ''
 
 function csvCell(value) {
   const raw = String(value ?? '')
@@ -106,6 +116,7 @@ function downloadIssueReport(issues, totalIssues, truncated) {
 
 export default function ImportarExportarPage() {
   const { summary } = useSubscription()
+  const confirmation = useConfirmation()
   const [exportType, setExportType] = useState('backup')
   const [importType, setImportType] = useState('trabajadores')
   const [file, setFile] = useState(null)
@@ -120,6 +131,7 @@ export default function ImportarExportarPage() {
   const [outcome, setOutcome] = useState('')
   const [reportRevision, setReportRevision] = useState(0)
   const validationRef = useRef(null)
+  const sendingRef = useRef(false)
 
   const selectedImport = useMemo(() => TYPES.find(item => item.id === importType) || TYPES[0], [importType])
   const backupImport = importType === 'backup'
@@ -127,6 +139,8 @@ export default function ImportarExportarPage() {
   const separateAllowed = separateService?.enabled && (!separateService.endsAt || Date.parse(separateService.endsAt) > Date.now())
   const importBlocked = summary?.managed && summary.canOperate === false && !separateAllowed
   const blockedReason = 'Tu plan está suspendido o pendiente de activación. Puedes exportar tu información y gestionar el plan antes de importar.'
+  const currentImportRef = useRef(null)
+  currentImportRef.current = { file, importType, mode, importBlocked }
 
   const clearImportFeedback = () => {
     setMessage('')
@@ -145,13 +159,13 @@ export default function ImportarExportarPage() {
 
   const exportData = async () => {
     clearImportFeedback()
-    if (!['vehiculos', 'hoteles'].includes(exportType)) {
+    if (!CSV_V2_TYPES.has(exportType)) {
       download(exportType === 'backup' ? '/export' : `/export/${exportType}`)
       return
     }
     setExporting(true)
     try {
-      const response = await fetch(`/api/data-transfer/export/${exportType}?version=2`, { credentials: 'same-origin' })
+      const response = await fetch(`/api/data-transfer/export/${exportType}${csvVersionSuffix(exportType)}`, { credentials: 'same-origin' })
       if (!response.ok) {
         const result = await response.json().catch(() => ({}))
         if (['CSV_MISSING_CLIENT_REFERENCE', 'CSV_UNSAFE_CLIENT_REFERENCE'].includes(result.error)) {
@@ -162,7 +176,7 @@ export default function ImportarExportarPage() {
       const url = URL.createObjectURL(await response.blob())
       const link = document.createElement('a')
       link.href = url
-      link.download = `${exportType}_${new Date().toISOString().slice(0, 10)}.csv`
+      link.download = `${CSV_PUBLIC_NAMES[exportType] || exportType}_${new Date().toISOString().slice(0, 10)}.csv`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -175,8 +189,8 @@ export default function ImportarExportarPage() {
     }
   }
 
-  const importData = async () => {
-    if (sending || importBlocked) {
+  const importData = () => {
+    if (sendingRef.current || sending || importBlocked) {
       if (importBlocked) {
         clearImportFeedback()
         setMessage(blockedReason)
@@ -190,8 +204,26 @@ export default function ImportarExportarPage() {
       setMessageKind('error')
       return
     }
-    if (backupImport && !window.confirm('Restaurar un respaldo reemplazará la información actual de los módulos incluidos. ¿Continuar?')) return
+    if (backupImport) {
+      confirmation.ask({
+        title: 'Restaurar respaldo',
+        description: 'Restaurar este respaldo reemplazará la información actual de los módulos incluidos. Revisa el archivo antes de continuar.',
+        confirmLabel: 'Restaurar respaldo',
+        variant: 'danger',
+        onConfirm: executeImport,
+      })
+      return
+    }
+    executeImport()
+  }
 
+  const executeImport = async () => {
+    if (sendingRef.current) return
+    const current = currentImportRef.current
+    if (!file || current.importBlocked || current.file !== file || current.importType !== importType || current.mode !== mode) {
+      throw new Error('La selección o el estado del plan cambió. Cancela y revisa los datos antes de continuar.')
+    }
+    sendingRef.current = true
     setSending(true)
     clearImportFeedback()
     try {
@@ -245,6 +277,7 @@ export default function ImportarExportarPage() {
       else if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) setOutcome('rejected')
       else setOutcome('unknown')
     } finally {
+      sendingRef.current = false
       setSending(false)
     }
   }
@@ -282,7 +315,7 @@ export default function ImportarExportarPage() {
                 <option value="backup">Respaldo completo</option>
                 {TYPES.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
-              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}{['vehiculos', 'hoteles'].includes(exportType) && ' El archivo utiliza las columnas actuales de clientes; los archivos anteriores siguen siendo válidos.'}</small>
+              <small>{exportType === 'backup' ? 'Genera un archivo JSON con todos los módulos y configuraciones disponibles.' : 'Genera un archivo CSV con los registros actuales del módulo seleccionado.'}{CSV_V2_TYPES.has(exportType) && ' El archivo utiliza el vocabulario actual; los archivos históricos siguen siendo válidos para importar.'}</small>
             </label>
 
             <div className="nk-transfer-panel-actions">
@@ -393,6 +426,7 @@ export default function ImportarExportarPage() {
           </div>
         </section>
       </div>
+      <ConfirmDialog {...confirmation.dialogProps} />
     </section>
   )
 }

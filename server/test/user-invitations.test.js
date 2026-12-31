@@ -97,6 +97,27 @@ test('changing role preserves only access already effective for the previous rol
   assert.equal(updated.body.permissions.modules.subcontratos,false);
 });
 
+test('work-book access for operational roles must be granted explicitly, including legacy role changes', async () => {
+  for (const role of ['rrhh','prevencion','acreditacion']) {
+    const res = await create({ email:`${role}@example.test`, role, permissions:selectedModules({trabajadores:true,libroObra:true}) });
+    assert.equal(res.body.user.permissions.modules.libroObra,true);
+    const removed = await route(usersRouter,'/:id','patch',{params:{id:res.body.user.id},body:{permissions:selectedModules({trabajadores:true,libroObra:false})}});
+    assert.equal(removed.body.permissions.modules.libroObra,false);
+  }
+  const legacy = await create({email:'sparse@example.test',role:'consulta',permissions:selectedModules({trabajadores:true})});
+  await db.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1',[legacy.body.user.id,JSON.stringify({modules:{trabajadores:true}})]);
+  const changed = await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{role:'rrhh'}});
+  assert.equal(changed.body.permissions.modules.libroObra,false,'un campo legado ausente no se convierte en permiso explícito');
+  await db.query('UPDATE app_users SET permissions=$2::jsonb WHERE id=$1',[legacy.body.user.id,JSON.stringify({modules:{trabajadores:true}})]);
+  const changedBack = await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{role:'consulta'}});
+  assert.equal(changedBack.body.permissions.modules.libroObra,false,'cambiar desde un rol sin permiso explícito no debe concederlo a Consulta');
+  await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{role:'rrhh'}});
+  const granted = await route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{permissions:selectedModules({trabajadores:true,libroObra:true})}});
+  assert.equal(granted.body.permissions.modules.libroObra,true);
+  await db.query("UPDATE tenant_settings SET modules=$2::jsonb WHERE tenant_id=$1",[TENANT,JSON.stringify({libroObra:false})]);
+  await assert.rejects(() => route(usersRouter,'/:id','patch',{params:{id:legacy.body.user.id},body:{permissions:selectedModules({trabajadores:true,libroObra:true})}}), {code:'MODULE_NOT_AVAILABLE_FOR_COMPANY'});
+});
+
 test('an optional API password remains usable and never suppresses welcome delivery',async()=>{
   const res=await create({password:PASSWORD}),user=await readUser(res.body.user.id);
   assert.equal(await verifyPassword(PASSWORD,user.password_salt,user.password_hash),true);

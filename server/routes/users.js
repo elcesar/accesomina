@@ -7,7 +7,7 @@ import { createPasswordReset, deliverPasswordReset, logPasswordResetOperationalE
 import { sanitizeJson, userSchema } from '../validation.js';
 import { createUserInvitation, invitationSummary, sendAndRecordUserInvitation } from '../user-invitations.js';
 import { ASSIGNABLE_MODULE_KEYS, emptyAssignableModulePermissions } from '../../shared/access-modules.js';
-import { roleCanReadModule } from '../../shared/role-access.js';
+import { requiresExplicitModuleGrant, roleCanReadModule, userCanReadModule } from '../../shared/role-access.js';
 
 export const usersRouter = Router();
 
@@ -38,7 +38,7 @@ function normalizeUserModulePermissions(role, permissions, companyModules, { req
     // changes, preserve only what the previous role could already use; never
     // turn a broader destination role into an implicit new assignment.
     const selected = inheritMissing
-      ? source[key] !== false && roleCanReadModule(previousRole, key)
+      ? source[key] !== false && userCanReadModule({ role: previousRole, modules: source }, key) && (!requiresExplicitModuleGrant(role, key) || source[key] === true)
       : source[key] === true;
     modules[key] = selected && companyAllowsModule(companyModules, key) && roleCanReadModule(role, key);
   }
@@ -140,7 +140,7 @@ usersRouter.post('/:id/reset-password', allowRoles('domian_admin','client_admin'
     ip: clientIp(req),
     reason: 'company_admin',
   });
-  const delivery = await deliverPasswordReset({ email: user.email, fullName: user.full_name, url: reset.url });
+  const delivery = await deliverPasswordReset({ email: user.email, fullName: user.full_name, url: reset.url, reason: 'company_admin' });
   logPasswordResetOperationalEvent({
     event: 'password_reset.smtp_delivery',
     outcome: delivery.delivered ? 'accepted_by_smtp' : 'failed',

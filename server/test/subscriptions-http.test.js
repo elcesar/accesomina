@@ -138,9 +138,27 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   assert.equal((await api(path,{method:'PATCH',body:{services:{libroObra:{enabled:true,reference:'Contrato QA'}},reason:'Licencia QA'}})).status,403);
   assert.equal((await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:true}},reason:'Licencia QA'}})).status,400);
   const enabled=await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:true,reference:'Contrato QA'}},reason:'Licencia QA'}});assert.equal(enabled.status,200);
-  const summary=await api('/subscription');assert.equal(summary.body.separateServices.libroObra.enabled,true);
+  for(const account of ['admin','reader']) {
+   const summary=await api('/subscription',{account});assert.equal(summary.body.separateServices.libroObra.enabled,true);
+   assert.equal(summary.body.separateServices.libroObra.hasContractReference,true);
+   assert.equal(JSON.stringify(summary.body).includes('Contrato QA'),false,'la referencia no se entrega al usuario de empresa');
+  }
+  const globalSummary=await api(`/subscriptions/admin/companies/${QA_IDS.tenant}`,{account:'global'});
+  assert.equal(globalSummary.body.separateServices.libroObra.reference,'Contrato QA','administración global puede gestionar la contratación');
   assert.equal((await api(path,{account:'global',method:'PATCH',body:{services:{libroObra:{enabled:false}},reason:'Fin de licencia QA'}})).status,200);
   assert.equal((await fixture.db.query("SELECT count(*)::int n FROM audit_log WHERE action='subscription.services.changed'")).rows[0].n,2);
+ });
+ test('HTTP global administrator can record an audited independent contract for a legacy company without assigning a plan',async()=>{
+  const path=`/subscriptions/admin/companies/${QA_IDS.legacy}/services`;
+  const body={services:{libroObra:{enabled:true,reference:'Contrato independiente QA'}},reason:'Registrar contratación QA'};
+  assert.equal((await api(path,{account:'legacy',method:'PATCH',body})).status,403);
+  assert.equal((await api(path,{account:'global',method:'PATCH',body:{...body,services:{libroObra:{enabled:true,reference:''}}}})).status,400);
+  assert.equal((await api(path,{account:'global',method:'PATCH',body})).status,200);
+  const tenant=(await fixture.db.query('SELECT subscription_managed,subscription_services FROM tenants WHERE id=$1',[QA_IDS.legacy])).rows[0];
+  assert.equal(tenant.subscription_managed,false);
+  assert.equal(tenant.subscription_services.libroObra.reference,'Contrato independiente QA');
+  assert.equal(tenant.subscription_services.libroObra.enabled,true);
+  assert.equal((await fixture.db.query("SELECT count(*)::int n FROM audit_log WHERE tenant_id=$1 AND action='subscription.services.changed'",[QA_IDS.legacy])).rows[0].n,1);
  });
  test('HTTP operating users receive gating summary without commercial documents or requests',async()=>{
   const s=await api('/subscription',{account:'reader'});assert.equal(s.status,200);assert.equal(s.body.canOperate,true);assert.deepEqual(s.body.requests,[]);assert.equal(s.body.permissions.canManage,false);
@@ -201,7 +219,8 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   const issuedAt=new Date(Date.now()-24*60*60*1000).toISOString().slice(0,10),acceptedAt=new Date(Date.now()-60*60*1000).toISOString();
   const docs={};
   for(const name of ['quote','purchaseOrder','invoice']){
-   const file=(await fixture.db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','http-initial','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenantId,created.body.user.id,`qa/http-initial/${tenantId}/${name}`])).rows[0];
+   const form=new FormData();form.append('file',new Blob([`%PDF-1.4 QA ${name}`],{type:'application/pdf'}),`qa-${name}.pdf`);form.append('entityType','subscription_document');form.append('entityId',created.body.initialPlan.request.id);
+   const response=await fetch(`${fixture.base}/api/subscriptions/admin/companies/${tenantId}/documents`,{method:'POST',headers:{'x-qa-account':'global'},body:form});assert.equal(response.status,201,`${name} debe cargarse en la empresa pendiente`);const file=await response.json();assert.equal(file.malware_status,'clean');
    docs[name]={number:`HTTP-${name}`,fileId:file.id,netAmount:1000,issuedAt,status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Aprobadora QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt}: {})};
   }
   const requestPath=`/subscriptions/admin/companies/${tenantId}/requests/${created.body.initialPlan.request.id}`;

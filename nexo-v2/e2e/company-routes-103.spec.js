@@ -63,13 +63,16 @@ for (const item of routes) {
     }
   })
 
-  test(`${item.label}: consulta conserva modo de solo lectura`, async ({ page }) => {
-    await mockApi(page, { role: 'consulta' })
+  test(`${item.label}: consulta permite refrescar sin operaciones de escritura`, async ({ page }) => {
+    const writes = await mockApi(page, { role: 'consulta' })
     for (const path of [item.old, item.current]) {
       await page.goto(path)
       await expect(page.getByText('Modo de solo lectura:', { exact: false })).toBeVisible()
       await expect(page.locator('.nk-contractor-page')).toBeVisible()
-      await expect(page.locator('.nk-contractor-page').getByRole('button', { name: 'Actualizar' })).toBeDisabled()
+      const refresh = page.locator('.nk-contractor-page').getByRole('button', { name: 'Actualizar' })
+      await expect(refresh).toBeEnabled()
+      await refresh.click()
+      expect(writes, `El refresco de ${path} no debe ejecutar escrituras`).toEqual([])
     }
   })
 

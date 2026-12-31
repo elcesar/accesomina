@@ -5,6 +5,7 @@ import { useAuth } from '../../services/auth.jsx'
 import { useModuleAccess } from '../../services/module-access.jsx'
 import { moduleForPath } from '../../services/module-access.js'
 import { useSubscription } from '../../services/subscription.jsx'
+import { requiresExplicitModuleGrant } from '../../../../shared/role-access.js'
 import {
   IconLayoutDashboard, IconBell, IconBook, IconServer,
   IconUsers, IconClipboardList, IconClock, IconShield, IconSchool,
@@ -266,9 +267,9 @@ export default function Sidebar({ mobileOpen = false, onClose = () => {} }) {
         {!loading && NAV.map(group => {
           const items = group.items.filter(item => {
             if (item.to === '/app/mi-plan') return true
-            if (summary?.managed && ['/app/libro-obra', '/app/oportunidades'].includes(item.to)) {
-              const service = summary.separateServices?.[item.to === '/app/libro-obra' ? 'libroObra' : 'oportunidades']
-              if (!service?.enabled || (service.endsAt && Date.parse(service.endsAt) <= Date.now())) return false
+            if ((summary?.managed || requiresExplicitModuleGrant(session?.user?.role, moduleForPath(item.to))) && ['/app/libro-obra', '/app/oportunidades'].includes(item.to)) {
+              const service = summary?.separateServices?.[item.to === '/app/libro-obra' ? 'libroObra' : 'oportunidades']
+              if (!service?.enabled || (service.endsAt && (!Number.isFinite(Date.parse(service.endsAt)) || Date.parse(service.endsAt) <= Date.now())) || (requiresExplicitModuleGrant(session?.user?.role, moduleForPath(item.to)) && service.hasContractReference !== true)) return false
             }
             return isEnabled(moduleForPath(item.to))
           })

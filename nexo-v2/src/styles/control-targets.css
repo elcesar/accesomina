@@ -93,6 +93,20 @@
   min-height: var(--nk-touch-min);
 }
 
+/* QA #102: login and recovery forms are outside the private app layout.
+   On touch screens their fields and submit buttons need the same target size.
+   The consent label is the target, leaving its checkbox visually compact. */
+@media (max-width: 700px) {
+  :is(.nk-login-form, .nk-recovery-form) :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+    button
+  ),
+  label.nk-plan-consent:has(#registration-acceptedTerms) {
+    min-height: var(--nk-touch-min);
+    box-sizing: border-box;
+  }
+}
+
 /* Links styled as buttons and the global header live outside the selector
    used for native controls, but need the same mobile target size. */
 @media (max-width: 700px) {
