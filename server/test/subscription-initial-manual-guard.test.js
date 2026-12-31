@@ -34,13 +34,14 @@ test('pending initial cannot execute automatically; authorized manual execution 
   assert.equal(seen.includes(scheduled.tenant),false);
   let current=(await f.db.query('SELECT t.status as tenant_status,r.status as request_status FROM tenants t JOIN subscription_requests r ON r.tenant_id=t.id WHERE r.id=$1',[scheduled.request])).rows[0];
   assert.deepEqual(current,{tenant_status:'pending',request_status:'SCHEDULED'});assert.equal(f.invitationDeliveries.length,0);
-  assert.equal((await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'suspended'})).status,200);
+  const suspended=await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'suspended'});
+  assert.equal(suspended.status,200);assert.equal(suspended.body.canRestorePendingInitial,true);
   const listed=await api('/tenants');assert.equal(listed.status,200);assert.equal(listed.body.find(row=>row.id===scheduled.tenant).canRestorePendingInitial,true);
   const bypass=await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'active'});
   assert.equal(bypass.status,409);assert.equal(bypass.body.error,'SUBSCRIPTION_INITIAL_PENDING');
   assert.deepEqual(await processDueSubscriptionRequests(scheduled.tenant),{executed:0,failed:0});
   assert.equal((await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'pending'},'admin')).status,403);
-  const restored=await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'pending'});assert.equal(restored.status,200);assert.equal(restored.body.status,'pending');
+  const restored=await api(`/tenants/${scheduled.tenant}`,'PATCH',{status:'pending'});assert.equal(restored.status,200);assert.equal(restored.body.status,'pending');assert.equal(restored.body.canRestorePendingInitial,false);
   assert.equal((await f.db.query("SELECT count(*)::int n FROM audit_log WHERE tenant_id=$1 AND action='tenant.pending'",[scheduled.tenant])).rows[0].n,1);
   assert.deepEqual(await processDueSubscriptionRequests(scheduled.tenant),{executed:0,failed:0});
   await assert.rejects(withTenant(scheduled.tenant,client=>executeSubscriptionRequest(client,{tenantId:scheduled.tenant,requestId:scheduled.request})),{code:'SUBSCRIPTION_INITIAL_MANUAL_REQUIRED'});
