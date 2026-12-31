@@ -70,6 +70,16 @@ for (const role of ['consulta', 'client_admin']) {
         recruited.getByRole('button', { name: 'Quitar', exact: true }),
         assigned.getByRole('button', { name: 'Quitar', exact: true }),
       ]) await expectMutation(button, readonly)
+      const removeColors = await assigned.getByRole('button', { name: 'Quitar', exact: true }).evaluate(button => {
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--nk-state-error)'
+        button.parentElement.append(probe)
+        const colors = { actual: getComputedStyle(button).color, danger: getComputedStyle(probe).color }
+        probe.remove()
+        return colors
+      })
+      if (readonly) expect(removeColors.actual).not.toBe(removeColors.danger)
+      else expect(removeColors.actual).toBe(removeColors.danger)
       await expect(free.getByRole('button', { name: 'Ficha' })).toBeEnabled()
       await expect(page.getByRole('combobox', { name: /Seleccionar orden de servicio/ })).toBeEnabled()
       const search = page.getByRole('textbox', { name: 'Buscar persona, RUT, cargo o especialidad' })

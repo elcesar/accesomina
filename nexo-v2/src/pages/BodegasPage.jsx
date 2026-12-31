@@ -121,8 +121,7 @@ export default function BodegasPage() {
         <div className="nk-warehouses-section-head">
           <div><h2>Distribución física</h2><p>Cada bodega mantiene su saldo y puede subdividirse en ubicaciones internas.</p></div>
         </div>
-        <div className="nk-table-wrapper">
-          <table className="nk-table nk-warehouses-table"><caption className="nk-visually-hidden">Bodegas</caption>
+        <div className="nk-table-wrapper nk-private-table-scroll" role="region" aria-label="Existencias por bodega" tabIndex={0}><table className="nk-table nk-warehouses-table nk-private-readable-table nk-private-table-dense"><caption className="nk-visually-hidden">Bodegas</caption>
             <thead><tr><th scope="col">Bodega</th><th scope="col">Tipo</th><th scope="col">Ubicación</th><th scope="col">Responsable</th><th scope="col">Ubicaciones internas</th><th scope="col">Existencias</th></tr></thead>
             <tbody>{loading ? <tr><td colSpan="6">Cargando bodegas…</td></tr> : filtered.length ? filtered.map(warehouse => {
               const names = locationNames(warehouse.id)

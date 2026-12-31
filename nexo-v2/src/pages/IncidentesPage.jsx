@@ -189,7 +189,7 @@ export default function IncidentesPage() {
       </section>
 
       <section className="nk-card nk-incidents-table-card">
-        <div className="nk-table-wrapper"><table className="nk-table nk-incidents-table"><caption className="nk-visually-hidden">Incidentes</caption>
+        <div className="nk-table-wrapper nk-private-table-scroll" role="region" aria-label="Incidentes y no conformidades" tabIndex={0}><table className="nk-table nk-incidents-table nk-private-readable-table nk-private-table-dense"><caption className="nk-visually-hidden">Incidentes</caption>
           <thead><tr><th scope="col">Evento</th><th scope="col">Orden de servicio</th><th scope="col">Prioridad</th><th scope="col">Acción y plazo</th><th scope="col">Estado</th><th scope="col"></th></tr></thead>
           <tbody>{loading ? <tr><td colSpan="6">Cargando eventos…</td></tr> : filtered.length ? filtered.map(item => {
             const order = orderMap.get(String(item.mantId)); const priority = priorityOf(item)
