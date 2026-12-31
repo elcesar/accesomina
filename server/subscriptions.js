@@ -4,6 +4,7 @@ import { isValidRut, normalizeRut, sha256 } from './security.js';
 import { scheduleSubscriptionNotifications } from './subscription-notifications.js';
 import { isUfPrice, sumUfPrices, isTrialOffer, isTrialContract, assertManualClpQuote, trialContinuityStartAllowed, isTrialPaidRenewal } from './subscription-money.js';
 import { publicCatalogReady } from './subscription-readiness.js';
+import { hasSubscriptionDocumentLink, historicalDocumentFileId } from './subscription-document-links.js';
 
 export const SUBSCRIPTION_PLAN_CODES = ['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY'];
 export const SUBSCRIPTION_PACKAGE_CODES = ['EXTRA_100','EXTRA_200','EXTRA_400','EXTRA_500','EXTRA_800','EXTRA_1600'];
@@ -467,7 +468,18 @@ function normalizedDocuments(input={},existing={}) {
   return [name,{...(legacy?previous:{}),number,fileId,url:`/api/files/${fileId}`,...metadata,...(name==='quote'&&d.acceptedAt?{acceptedAt:iso(d.acceptedAt)}:{}),...(name==='quote'&&d.validUntil?{validUntil:iso(d.validUntil)}:{})}];
  }));
 }
-async function validateDocuments(client,tenantId,documents,now=new Date()) {
+async function requireDocumentLinks(client,tenantId,requestId,documents) {
+ for(const name of ['quote','purchaseOrder','invoice']) {
+  const document=documents?.[name];
+  const fileId=historicalDocumentFileId(document);
+  if(document && (!fileId || !(await client.query("SELECT id FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean'",[fileId,tenantId])).rows[0]))
+   fail('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','Un documento comercial no está disponible en esta empresa.',409);
+  if(document && !await hasSubscriptionDocumentLink(client,{tenantId,requestId,fileId}))
+   fail('SUBSCRIPTION_DOCUMENT_LINK_REQUIRED','Revisa y vuelve a cargar el archivo de esta solicitud antes de continuar.',409);
+ }
+}
+async function validateDocuments(client,tenantId,requestId,documents,now=new Date()) {
+ await requireDocumentLinks(client,tenantId,requestId,documents);
  for(const name of ['quote','purchaseOrder','invoice']){
   const d=documents[name];if(!d)fail('SUBSCRIPTION_DOCUMENT_REQUIRED','Completa cotización aceptada, orden de compra y factura antes de programar.');
   if(d.netAmount!==undefined){
@@ -479,7 +491,7 @@ async function validateDocuments(client,tenantId,documents,now=new Date()) {
   if(name==='quote'&&!validDate(d.acceptedAt))fail('SUBSCRIPTION_ACCEPTANCE_REQUIRED','Registra la aceptación de la cotización antes de programar.');
   if(name==='quote'&&new Date(d.acceptedAt)>new Date(now))fail('SUBSCRIPTION_ACCEPTANCE_REQUIRED','La aceptación no puede estar en el futuro.');
   if(name==='quote'&&d.validUntil&&new Date(d.acceptedAt)>new Date(d.validUntil))fail('SUBSCRIPTION_QUOTE_EXPIRED','La cotización no fue aceptada durante su vigencia. Requiere una nueva oferta.');
-  const file=(await client.query("SELECT id FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean'",[d.fileId,tenantId])).rows[0];
+  const file=(await client.query("SELECT id FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean'",[historicalDocumentFileId(d),tenantId])).rows[0];
   if(!file)fail('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','Un documento comercial no está disponible en esta empresa.',409);
  }
 }
@@ -517,7 +529,7 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  if(tenant?.status!=='active'&&!activatesPendingInitial)fail('SUBSCRIPTION_COMPANY_DISABLED','La empresa mantiene un bloqueo administrativo independiente.',403);
  const current=await currentContract(client,tenantId);
  if((current?.id||null)!==request.source_contract_id)fail('SUBSCRIPTION_SOURCE_CHANGED','La suscripción cambió después de revisar la solicitud. Requiere nueva revisión.');
- await validateDocuments(client,tenantId,request.documents,now);
+ await validateDocuments(client,tenantId,request.id,request.documents,now);
  validateQuotedMonthlyPrice(request,request.documents);
  const used=countSubscriptionWorkers(await readWorkers(client,tenantId));
  if(used>request.proposal.totalCapacity)fail('SUBSCRIPTION_DOWNGRADE_CAPACITY',`La dotación actual (${used}) supera la capacidad acordada (${request.proposal.totalCapacity}).`,409,{used,limit:request.proposal.totalCapacity});
@@ -546,7 +558,9 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  if(action==='execute')return executeSubscriptionRequest(client,{tenantId,requestId,userId,reason,now});
  if(action==='documents'){
   if(!['REQUESTED','UNDER_REVIEW','APPROVED'].includes(request.status))fail('SUBSCRIPTION_REQUEST_STATE','No se pueden modificar documentos en este estado.');
-  const documents={...request.documents,...normalizedDocuments(input.documents,request.documents)};
+  const updatedDocuments=normalizedDocuments(input.documents,request.documents);
+  await requireDocumentLinks(client,tenantId,request.id,updatedDocuments);
+  const documents={...request.documents,...updatedDocuments};
   const row=(await client.query('UPDATE subscription_requests SET documents=$3::jsonb,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *',[tenantId,requestId,JSON.stringify(documents)])).rows[0];
   await audit(client,tenantId,userId,'subscription.request.documents',requestId,{documents:request.documents},{documents,reason});
   return requestView(row);
@@ -558,9 +572,11 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  if(!transitions[action].includes(request.status))fail('SUBSCRIPTION_REQUEST_STATE','El estado de la solicitud no permite esta acción.');
  // A company user can never reach this handler; global approval is audited separately
  // from company acceptance, which must be evidenced by the accepted quote.
- let documents=input.documents?{...request.documents,...normalizedDocuments(input.documents,request.documents)}:request.documents,effective=request.effective_at;
+ const updatedDocuments=input.documents?normalizedDocuments(input.documents,request.documents):null;
+ if(updatedDocuments)await requireDocumentLinks(client,tenantId,request.id,updatedDocuments);
+ let documents=updatedDocuments?{...request.documents,...updatedDocuments}:request.documents,effective=request.effective_at;
  if(action==='schedule'){
-  await validateDocuments(client,tenantId,documents,now);
+  await validateDocuments(client,tenantId,request.id,documents,now);
   validateQuotedMonthlyPrice(request,documents);
   if(request.proposal?.pricingBasis==='UF')documents={...documents,quote:{...documents.quote,scheduledNetAmount:documents.quote.netAmount}};
   if(!validDate(input.effectiveAt))fail('SUBSCRIPTION_EFFECTIVE_DATE','Indica la fecha efectiva acordada.',400);

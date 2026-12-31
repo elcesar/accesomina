@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { createSubscriptionRequest, getSubscriptionAuditPage, processDueSubscriptionRequests, transitionSubscriptionRequest } from '../subscriptions.js';
 import { pool } from '../db.js';
+import { recordSubscriptionDocumentLink } from '../subscription-document-links.js';
 
 test('audita documentos sin revocar aprobación y atribuye la ejecución programada al sistema', async () => {
  const db = new PGlite();
@@ -22,7 +23,8 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   await transition(approver,{action:'approve'});
   const docs={};
   for(const name of ['quote','purchaseOrder','invoice']){
-   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenant,requester,`qa/${name}`])).rows[0];
+   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document',$3,'qa.pdf','application/pdf',5,'local',$4,'qa','clean') RETURNING id",[tenant,scheduler,req.id,`qa/${name}`])).rows[0];
+   assert.equal(await recordSubscriptionDocumentLink(db,{tenantId:tenant,requestId:req.id,fileId:file.id,userId:scheduler,documentKind:name}),true);
    docs[name]={number:`QA-${name}`,fileId:file.id,netAmount:req.proposal.monthlyNetPrice,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Ficticio',...(name==='quote'?{acceptedAt:now.toISOString()}:{})};
   }
   const changed=await transition(scheduler,{action:'documents',documents:docs});
@@ -46,12 +48,15 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   const second='33333333-3333-4333-8333-333333333333';
   await db.query("INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin) VALUES($1,'qa-second','Otra QA','77.777.777-7','qa2@example.test','active',false)",[second]);
   await db.query("INSERT INTO tenant_module_state(tenant_id,module_key,data) VALUES($1,'trabajadores','[]')",[second]);
-  const req2=await createSubscriptionRequest(db,{tenantId:second,userId:requester,input:{type:'INITIAL',planCode:'LA_UNION',reason:'Solicitud ficticia segunda',idempotencyKey:'qa-auditoria-r08-second'},now});
+  const requester2='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  await db.query("INSERT INTO app_users(id,tenant_id,email,full_name,role) VALUES($1,$2,'qa2@example.test','Solicitante QA 2','client_admin')",[requester2,second]);
+  const req2=await createSubscriptionRequest(db,{tenantId:second,userId:requester2,input:{type:'INITIAL',planCode:'LA_UNION',reason:'Solicitud ficticia segunda',idempotencyKey:'qa-auditoria-r08-second'},now});
   const change2=(userId,input)=>transitionSubscriptionRequest(db,{tenantId:second,requestId:req2.id,userId,input:{reason:'Validación QA',...input},now});
   await change2(approver,{action:'review'});await change2(approver,{action:'approve'});
   const docs2={};
   for(const name of ['quote','purchaseOrder','invoice']){
-   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[second,requester,`qa2/${name}`])).rows[0];
+   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document',$3,'qa.pdf','application/pdf',5,'local',$4,'qa','clean') RETURNING id",[second,scheduler,req2.id,`qa2/${name}`])).rows[0];
+   assert.equal(await recordSubscriptionDocumentLink(db,{tenantId:second,requestId:req2.id,fileId:file.id,userId:scheduler,documentKind:name}),true);
    docs2[name]={number:`QA2-${name}`,fileId:file.id,netAmount:req2.proposal.monthlyNetPrice,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Ficticio',...(name==='quote'?{acceptedAt:now.toISOString()}:{})};
   }
   await change2(scheduler,{action:'schedule',documents:docs2,effectiveAt:now.toISOString()});

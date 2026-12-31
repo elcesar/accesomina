@@ -50,6 +50,8 @@
 .nk-admin-control-form h3,.nk-admin-tickets h3{margin:var(--nk-space-0) var(--nk-space-0) var(--nk-space-3);color:var(--nk-ink);font:var(--nk-font-title-2)}
 .nk-admin-control-form label{display:grid;gap:var(--nk-space-1)}
 .nk-admin-control-form label>span{font-size:var(--nk-text-sm);font-weight:var(--nk-weight-semibold);color:var(--nk-ink)}
+/* Keep the form geometry stable when a blur error appears mid-click on the submit button. */
+.nk-admin-control-form label>.nk-company-field-error{font:var(--nk-font-body-sm);color:var(--nk-state-error);margin:0;min-block-size:2.8em;min-block-size:2lh;overflow-wrap:anywhere}
 .nk-admin-full-field{margin-top:var(--nk-space-3)}
 .nk-admin-tickets header p{margin:calc(var(--nk-space-1) * -2) var(--nk-space-0) var(--nk-space-3);color:var(--nk-ink-2);font:var(--nk-font-body-sm)}
 .nk-admin-ticket-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,calc(var(--nk-space-20) * 2)),1fr));gap:var(--nk-space-2);margin-bottom:var(--nk-space-3)}

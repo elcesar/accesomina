@@ -244,7 +244,8 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   const issuedAt=new Date(Date.now()-24*60*60*1000).toISOString().slice(0,10),acceptedAt=new Date(Date.now()-60*60*1000).toISOString();
   const docs={};
   for(const name of ['quote','purchaseOrder','invoice']){
-   const file=(await fixture.db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','http-initial','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenantId,created.body.user.id,`qa/http-initial/${tenantId}/${name}`])).rows[0];
+   const form=new FormData();form.append('file',new Blob([`%PDF-1.4 QA ${name}`],{type:'application/pdf'}),`qa-${name}.pdf`);form.append('entityType','subscription_document');form.append('entityId',created.body.initialPlan.request.id);
+   const response=await fetch(`${fixture.base}/api/subscriptions/admin/companies/${tenantId}/documents`,{method:'POST',headers:{'x-qa-account':'global'},body:form});assert.equal(response.status,201,`${name} debe cargarse en la empresa pendiente`);const file=await response.json();assert.equal(file.malware_status,'clean');
    docs[name]={number:`HTTP-${name}`,fileId:file.id,netAmount:1000,issuedAt,status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Aprobadora QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt}: {})};
   }
   const requestPath=`/subscriptions/admin/companies/${tenantId}/requests/${created.body.initialPlan.request.id}`;
