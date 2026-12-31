@@ -413,10 +413,15 @@ test('administración publica versión sin reescribir contrato y valida document
   await page.getByRole('button', { name: 'Programar', exact: true }).click()
   await expect(page.locator('#request-request-qa-quote-number')).toBeFocused()
   for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
-    await expect(page.locator(`#request-request-qa-${kind}-number`)).toHaveAttribute('aria-invalid', 'true')
-    await expect(page.locator(`#request-request-qa-${kind}-file`)).toHaveAttribute('aria-invalid', 'true')
-    await expect(page.locator(`#request-request-qa-${kind}-responsible`)).toHaveAttribute('aria-invalid', 'true')
+    for (const field of ['number', 'file', 'netAmount', 'issuedAt', 'status', 'responsible']) {
+      const control = page.locator(`#request-request-qa-${kind}-${field}`)
+      await expect(control).toHaveAttribute('aria-invalid', 'true')
+      await expect(control).toHaveAttribute('aria-describedby', `request-request-qa-${kind}-${field}-error`)
+    }
   }
+  await expect(page.locator('#request-request-qa-quote-acceptedAt')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('#request-request-qa-effectiveAt')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(state.calls.filter(item => item.method === 'PATCH')).toHaveLength(0)
   for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
     await page.locator(`#request-request-qa-${kind}-number`).fill(`${kind}-QA-001`)
@@ -481,4 +486,30 @@ test('ejecución anticipada explica la fecha efectiva en lugar de error genéric
   await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toBeVisible()
   await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toContainText('2035')
   expect(state.summary.requests[0].status).toBe('SCHEDULED')
+  const execution = state.calls.filter(call => call.method === 'PATCH' && call.payload?.action === 'execute')
+  expect(execution).toHaveLength(1)
+  expect(execution[0].payload).not.toHaveProperty('documents')
+})
+
+
+test('continuidad pagada exige todos los campos de documentos parciales sin bloquear referencias históricas intactas', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'FREE' })
+  summary.requests = [{ id: 'request-qa', tenantId: 'company-qa', type: 'RENEWAL', planCode: 'FREE', status: 'APPROVED', proposal: { commercialPhase: 'PAID', monthlyNetPrice: 1000, currency: 'CLP' }, documents: {
+    quote: { number: 'QA-COT', fileId: '11111111-1111-4111-8111-111111111111', acceptedAt: '2026-11-05T10:00:00Z' },
+    purchaseOrder: { number: 'QA-OC' },
+    invoice: { number: 'QA-FACT', fileId: '33333333-3333-4333-8333-333333333333' },
+  } }]
+  const state = await fixture(page, { role: 'domian_admin', summary })
+  await page.goto('/app/administracion-planes?empresa=company-qa')
+  await page.locator('#request-request-qa-reason').fill('Validación de documentación QA')
+  await page.getByRole('button', { name: 'Programar', exact: true }).click()
+  await expect(page.locator('#request-request-qa-purchaseOrder-file')).toBeFocused()
+  await expect(page.locator('#request-request-qa-purchaseOrder-file')).toHaveAttribute('aria-invalid', 'true')
+  for (const field of ['netAmount', 'issuedAt', 'status', 'responsible']) {
+    await expect(page.locator(`#request-request-qa-quote-${field}`)).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.locator(`#request-request-qa-purchaseOrder-${field}`)).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.locator(`#request-request-qa-invoice-${field}`)).toHaveAttribute('aria-invalid', 'false')
+  }
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(state.calls.filter(call => call.method === 'PATCH')).toHaveLength(0)
 })

@@ -57,17 +57,18 @@ async function request(code='LA_UNION',packages=[]){
  assert.equal(result.status,201,JSON.stringify(result.body));return result.body;
 }
 async function transition(id,action,extra={}){return api(requestPath(id),{account:'reviewer',method:'PATCH',body:{action,reason:'Decisión comercial QA',...extra}});}
-async function documents(){
+async function documents(requestId){
  const result={};
  for(const name of ['quote','purchaseOrder','invoice']){
   const file=(await fixture.db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[QA_IDS.legacy,QA_IDS.legacyAdmin,`qa/${randomUUID()}`])).rows[0];
+  await fixture.db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[QA_IDS.legacy,requestId,file.id,QA_IDS.super]);
   result[name]={number:`QA-${name}`,fileId:file.id,netAmount:1000,issuedAt:new Date(Date.now()-86400000).toISOString().slice(0,10),status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Sólo prueba',...(name==='quote'?{acceptedAt:new Date(Date.now()-60000).toISOString()}:{})};
  }return result;
 }
 async function approve(row){for(const action of ['review','approve'])assert.equal((await transition(row.id,action)).status,200);}
 async function execute(row){
  await approve(row);
- const docs=await documents();docs.quote.netAmount=row.proposal.monthlyNetPrice;
+ const docs=await documents(row.id);docs.quote.netAmount=row.proposal.monthlyNetPrice;
  const scheduled=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:docs});
  assert.equal(scheduled.status,200,JSON.stringify(scheduled.body));
  const result=await transition(row.id,'execute');assert.equal(result.status,200,JSON.stringify(result.body));return result.body;
@@ -147,7 +148,7 @@ test('edited package capacity and rules drive new offers without changing histor
 
 test('accepted quotes execute their approved snapshot after repricing or withdrawal and retain actors, usage and reason',async()=>{
  const row=await request();assert.deepEqual(row.proposal.company,{id:QA_IDS.legacy,name:'Empresa Legacy QA',rut:'76.666.330-5'});
- await approve(row);const scheduled=await transition(row.id,'schedule',{documents:await documents(),effectiveAt:new Date().toISOString()});assert.equal(scheduled.status,200,JSON.stringify(scheduled.body));
+ await approve(row);const scheduled=await transition(row.id,'schedule',{documents:await documents(row.id),effectiveAt:new Date().toISOString()});assert.equal(scheduled.status,200,JSON.stringify(scheduled.body));
  await publish('plan','LA_UNION',{monthlyPrice:2000,workerLimit:65,active:false});
  assert.equal((await transition(row.id,'execute',{reason:'Activación de cotización ya aceptada'})).status,200);
  const summary=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body;assert.equal(summary.contract.monthlyNetPrice,1000);assert.equal(summary.capacity.total,60);assert.equal(summary.contract.snapshot.plan.versionId,row.proposal.plan.versionId);
@@ -158,7 +159,7 @@ test('accepted quotes execute their approved snapshot after repricing or withdra
 });
 
 test('new commercial documents require complete metadata and accepted current evidence before activation',async()=>{
- const row=await request(),docs=await documents();await approve(row);
+ const row=await request(),docs=await documents(row.id);await approve(row);
  const missing=await transition(row.id,'documents',{documents:{...docs,invoice:{number:docs.invoice.number,fileId:docs.invoice.fileId}}});assert.equal(missing.status,400);assert.equal(missing.body.error,'SUBSCRIPTION_DOCUMENT_METADATA');
  for(const status of ['DRAFT','CANCELLED']){const result=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:{...docs,invoice:{...docs.invoice,status}}});assert.equal(result.status,409);assert.equal(result.body.error,'SUBSCRIPTION_DOCUMENT_NOT_CURRENT');}
  const unaccepted=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:{...docs,quote:{...docs.quote,status:'ISSUED'}}});assert.equal(unaccepted.status,409);assert.equal(unaccepted.body.error,'SUBSCRIPTION_ACCEPTANCE_REQUIRED');
@@ -171,7 +172,7 @@ test('new commercial documents require complete metadata and accepted current ev
 });
 
 test('legacy quotes without an explicit monthly amount require completion; grace periods remain unchanged',async()=>{
- const row=await request(),docs=await documents(),legacy=Object.fromEntries(Object.entries(docs).map(([name,d])=>[name,{number:d.number,fileId:d.fileId,...(name==='quote'?{acceptedAt:d.acceptedAt}:{})}]));
+ const row=await request(),docs=await documents(row.id),legacy=Object.fromEntries(Object.entries(docs).map(([name,d])=>[name,{number:d.number,fileId:d.fileId,...(name==='quote'?{acceptedAt:d.acceptedAt}:{})}]));
  await fixture.db.query('UPDATE subscription_requests SET documents=$2::jsonb WHERE id=$1',[row.id,JSON.stringify(legacy)]);
  await approve(row);assert.equal((await transition(row.id,'documents',{documents:legacy})).status,200);
  const incomplete=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString()});assert.equal(incomplete.status,409);assert.equal(incomplete.body.error,'SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED');
@@ -183,7 +184,7 @@ test('legacy quotes without an explicit monthly amount require completion; grace
 });
 
 test('quoted monthly total must match the approved proposal at scheduling and execution',async()=>{
- const row=await request(),docs=await documents();await approve(row);
+ const row=await request(),docs=await documents(row.id);await approve(row);
  const before=(await api(`/subscriptions/admin/companies/${QA_IDS.legacy}`)).body;
  docs.quote.netAmount=row.proposal.monthlyNetPrice+1;
  const bad=await transition(row.id,'schedule',{documents:docs,effectiveAt:new Date().toISOString()});
