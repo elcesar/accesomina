@@ -1,7 +1,8 @@
-import test,{beforeEach,afterEach} from 'node:test';
+import test,{beforeEach,afterEach,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {withTenant} from '../db.js';
+import { createSubscriptionFixtureFile,cleanupSubscriptionFixtureFiles } from './subscription-document-fixtures.js';
 import {activateInitialSubscription,calendarMonthsAfter,getSubscriptionSummary,recommendSubscription} from '../subscriptions.js';
 
 // Real HTTP routers, all migrations and an isolated PostgreSQL engine. This
@@ -17,6 +18,7 @@ beforeEach(async()=>{
  fixture.accounts.reviewer={...fixture.accounts.global,userId:reviewerId};
 });
 afterEach(async()=>{await fixture?.close();});
+after(async()=>{await cleanupSubscriptionFixtureFiles();});
 async function api(path,{account='global',method='GET',body}={}){
  const response=await fetch(`${fixture.base}/api${path}`,{method,headers:{'x-qa-account':account,'x-forwarded-for':`198.51.100.${++sequence%250+1}`,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
  return {status:response.status,body:await response.json()};
@@ -60,7 +62,7 @@ async function transition(id,action,extra={}){return api(requestPath(id),{accoun
 async function documents(requestId){
  const result={};
  for(const name of ['quote','purchaseOrder','invoice']){
-  const file=(await fixture.db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[QA_IDS.legacy,QA_IDS.legacyAdmin,`qa/${randomUUID()}`])).rows[0];
+  const file=await createSubscriptionFixtureFile(fixture.db,{tenantId:QA_IDS.legacy,userId:QA_IDS.legacyAdmin});
   await fixture.db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[QA_IDS.legacy,requestId,file.id,QA_IDS.super]);
   result[name]={number:`QA-${name}`,fileId:file.id,netAmount:1000,issuedAt:new Date(Date.now()-86400000).toISOString().slice(0,10),status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Sólo prueba',...(name==='quote'?{acceptedAt:new Date(Date.now()-60000).toISOString()}:{})};
  }return result;
