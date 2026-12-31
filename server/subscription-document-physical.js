@@ -11,6 +11,14 @@ const problem=(code,message,status)=>Object.assign(new Error(message),{code,stat
 const unavailable=()=>problem('SUBSCRIPTION_DOCUMENT_PHYSICAL_UNAVAILABLE','Un documento comercial ya no está disponible o no coincide con el archivo registrado. Contacta a soporte para revisarlo.',409);
 const unverified=()=>problem('SUBSCRIPTION_DOCUMENT_VERIFICATION_UNAVAILABLE','No fue posible verificar un documento comercial. Intenta nuevamente o contacta a soporte.',503);
 
+// Upload reuses its established 409 code for a confirmed missing or altered
+// object, but a transient verifier/storage failure must remain retryable.
+export function commercialVerificationError(error) {
+ if(error?.code==='SUBSCRIPTION_DOCUMENT_PHYSICAL_UNAVAILABLE')
+  return problem('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','No se pudo verificar el documento comercial almacenado. Contacta a soporte.',409);
+ return unverified();
+}
+
 // This is an integrity check at the time of the operation; it is not an
 // ownership certificate or a guarantee against subsequent storage changes.
 export async function verifySubscriptionDocumentPhysical(file,{client=s3,root=config.uploadDir,bucket=config.aws.bucket,expectedBytes}={}) {

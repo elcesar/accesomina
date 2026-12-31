@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
-import { verifySubscriptionDocumentPhysical } from '../subscription-document-physical.js';
+import { commercialVerificationError,verifySubscriptionDocumentPhysical } from '../subscription-document-physical.js';
 
 const bytes=Buffer.from('%PDF-1.4\nEvidencia ficticia');
 const hash=createHash('sha256').update(bytes).digest('hex');
@@ -40,4 +40,13 @@ test('S3 simulado: comprueba bytes, tamaño y errores sin revelar clave o contac
 test('metadatos históricos desconocidos o tamaños excesivos se detienen de forma conservadora',async()=>{
  for(const value of [{...fakeFile,sha256:'qa'},{...fakeFile,byte_size:25*1024*1024+1},{...fakeFile,storage_key:''}])
   await assert.rejects(()=>verifySubscriptionDocumentPhysical(value),denied);
+});
+
+test('recarga comercial diferencia ausencia confirmada de fallo temporal sin exponer la clave',()=>{
+ const confirmed=commercialVerificationError(Object.assign(new Error('private storage key'),{code:'SUBSCRIPTION_DOCUMENT_PHYSICAL_UNAVAILABLE'}));
+ assert.equal(confirmed.status,409);assert.equal(confirmed.code,'SUBSCRIPTION_DOCUMENT_UNAVAILABLE');assert.ok(!confirmed.message.includes('private storage key'));
+ for(const original of [Object.assign(new Error('private storage key'),{code:'SUBSCRIPTION_DOCUMENT_VERIFICATION_UNAVAILABLE'}),new Error('private storage key')]){
+  const mapped=commercialVerificationError(original);
+  assert.equal(mapped.status,503);assert.equal(mapped.code,'SUBSCRIPTION_DOCUMENT_VERIFICATION_UNAVAILABLE');assert.ok(!mapped.message.includes('private storage key'));
+ }
 });

@@ -14,7 +14,7 @@ import { assertSubscriptionFileAccess, separateServiceForEntity } from '../subsc
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { lockSubscriptionTenant } from '../subscriptions.js';
 import { historicalDocumentFileId, recordSubscriptionDocumentLink } from '../subscription-document-links.js';
-import { verifySubscriptionDocumentPhysical } from '../subscription-document-physical.js';
+import { commercialVerificationError,verifySubscriptionDocumentPhysical } from '../subscription-document-physical.js';
 
 export const filesRouter = Router();
 // This capability is set only by the verified global subscription route. It is
@@ -208,9 +208,8 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
           throw Object.assign(new Error('Los metadatos del documento comercial no permiten verificarlo.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
         const checked=await scanFile(req.file);
         if(checked==='blocked')throw Object.assign(new Error('Malware detected'),{status:422,code:'MALWARE_DETECTED'});
-        try{await verifySubscriptionDocumentPhysical(existing,{expectedBytes:req.file.buffer})}catch{
-          throw Object.assign(new Error('No se pudo verificar el documento comercial almacenado. Contacta a soporte.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
-        }
+        try{await verifySubscriptionDocumentPhysical(existing,{expectedBytes:req.file.buffer})}
+        catch(error){throw commercialVerificationError(error);}
       }
       await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:existing.id,action:'file.reused',newValue:{requestedEntityType:entityType,requestedEntityId:entityId,sha256:sha}});
       await markLinked(existing.id);
