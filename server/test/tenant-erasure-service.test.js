@@ -18,7 +18,7 @@ const TARGET_RUT = '13.848.379-7';
 const FILE_TABLES = ['file_objects', 'worker_documents', 'occupational_exams', 'courses', 'worker_items', 'digital_signatures'];
 // #521 forensic evidence intentionally survives tenant deletion; legacy cascade
 // fixtures must not fabricate cleanup of these append-only records.
-const PERSISTENT_REVIEW_TABLES = new Set(['storage_reconciliation_runs', 'storage_reconciliation_observations']);
+const PERSISTENT_REVIEW_TABLES = new Set(['storage_reconciliation_runs', 'storage_reconciliation_observations', 'storage_reconciliation_events', 'storage_reconciliation_generation_snapshots', 'storage_object_generations']);
 const fixtureKey = (tenant, table) => `tenants/${tenant}/QA-private-${table}.pdf`;
 const eraseInput = patch => ({ tenantId: TARGET, actorId: ACTOR, reasonCode: 'cuenta_prueba', confirmation: `ELIMINAR ${TARGET_RUT}`, ...patch });
 let db, tables, columns, foreignKeys;
@@ -67,7 +67,9 @@ const values = {
   subscription_operator_profiles: { profile: 'COMMERCIAL' },
   subscription_contracts: { plan_code: 'FREE', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
   subscription_periods: { snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z', grace_ends_at: '2030-02-01T00:00:00Z' },
-  subscription_contract_packages: { code: 'EXTRA_100', snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z' },
+  // Migration 041 allows UF prices and makes the legacy CLP field nullable;
+  // retain a valid historical CLP package when seeding the full schema.
+  subscription_contract_packages: { code: 'EXTRA_100', monthly_price: 1, snapshot: '{}', starts_at: '2030-01-01T00:00:00Z', ends_at: '2030-02-01T00:00:00Z' },
   subscription_requests: { type: 'RENEWAL', proposal: '{}' },
   subscription_notifications: { channel: 'EMAIL', days_before: 30 },
   tenant_integrations: { provider: 'smtp' },
@@ -479,3 +481,4 @@ test('pending cleanup survives a PGlite close/reopen and a new service without i
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+

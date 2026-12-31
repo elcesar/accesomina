@@ -122,3 +122,48 @@ for (const width of [375, 1440]) {
     expect(submitted).toEqual(['123450', '654321'])
   })
 }
+
+for (const width of [375, 1440]) {
+  test(`recuperación permite reintento completo y requiere confirmación (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 })
+    const submitted = []
+    let signedIn = false
+    const session = { user: { id: 'qa-user', name: 'Persona QA', role: 'client_admin', permissions: { modules: {} } }, tenant: { id: 'qa-tenant', name: 'Empresa QA' }, csrfToken: 'qa-csrf' }
+    await page.route('**/api/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname
+      const json = (body, status = 200) => route.fulfill({ status, json: body })
+      if (path === '/api/auth/me') return signedIn ? json(session) : json({ error: 'UNAUTHENTICATED' }, 401)
+      if (path === '/api/auth/login') {
+        const { mfaCode } = request.postDataJSON()
+        if (!mfaCode) return json({ error: 'MFA_REQUIRED' }, 401)
+        submitted.push(mfaCode)
+        if (mfaCode !== 'ABCD-1234') return json({ error: 'MFA_CODE_INVALID' }, 401)
+        signedIn = true
+        return json(session)
+      }
+      if (path === '/api/settings') return json({ settings: { modules: {}, branding: { theme: 'light' } } })
+      if (path === '/api/state') return json({ state: { trabajadores: [], mantenciones: [], restricted: [], asignaciones: [] } })
+      return json({})
+    })
+    await page.goto('/login')
+    await page.locator('#login-rut').fill('76.123.456-0')
+    await page.locator('#login-email').fill('qa@ejemplo.test')
+    await page.locator('#login-password').fill('ClaveFicticiaQA123')
+    await page.getByRole('button', { name: 'Ingresar', exact: true }).click()
+    await page.getByRole('button', { name: 'Usar código de recuperación' }).click()
+    const code = page.locator('#login-mfa')
+    await code.pressSequentially('abcd1234')
+    await expect(code).toHaveValue('abcd1234')
+    expect(submitted).toHaveLength(0)
+    await page.getByRole('button', { name: 'Verificar código' }).click()
+    await expect(page.getByRole('alert')).toContainText('Código de autenticación incorrecto')
+    await expect(code).toBeFocused()
+    await page.keyboard.type('ABCD-1234')
+    await expect(code).toHaveValue('ABCD-1234')
+    await expect(code).toBeFocused()
+    expect(submitted).toEqual(['abcd1234'])
+    await page.getByRole('button', { name: 'Verificar código' }).click()
+    await expect(page).toHaveURL(/\/app$/)
+    expect(submitted).toEqual(['abcd1234', 'ABCD-1234'])
+  })
+}

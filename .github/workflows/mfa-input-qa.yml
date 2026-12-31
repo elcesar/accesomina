@@ -1,0 +1,31 @@
+name: MFA input accessibility QA
+
+on:
+  pull_request:
+    paths:
+      - 'nexo-v2/src/pages/LoginPage.jsx'
+      - 'nexo-v2/src/components/ui/VisibleFeedback.jsx'
+      - 'nexo-v2/e2e/login-mfa-focus-559.spec.js'
+      - '.github/workflows/mfa-input-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mfa-input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: nexo-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run build
+      - run: pnpm exec playwright test e2e/login-mfa-focus-559.spec.js --workers=1

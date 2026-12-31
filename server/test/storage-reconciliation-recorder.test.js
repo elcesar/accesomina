@@ -23,6 +23,9 @@ async function setup(){
     CREATE POLICY file_owner ON file_objects
       USING(tenant_id::text=current_setting('app.current_tenant_id',true))
       WITH CHECK(tenant_id::text=current_setting('app.current_tenant_id',true));`);
+  await db.exec(await fs.readFile('database/postgres/037_storage_object_generations.sql','utf8'));
+  await db.exec(await fs.readFile('database/postgres/038_reconciliation_s3_identity.sql','utf8'));
+  await db.exec(await fs.readFile('database/postgres/040_global_storage_generation_fence.sql','utf8'));
   await db.query("SELECT set_config('app.current_tenant_id',$1,false)",[A]);
   const tenantQuery=async(tenantId,fn)=>{
     await db.exec('BEGIN');
@@ -33,7 +36,7 @@ async function setup(){
       return result;
     }catch(e){await db.exec('ROLLBACK');throw e;}
   };
-  return {db,record:createStorageReconciliationRecorder({tenantQuery})};
+  return {db,tenantQuery,record:createStorageReconciliationRecorder({tenantQuery})};
 }
 
 test('persists an orphan observation without deleting storage or declaring completeness',async()=>{
@@ -103,4 +106,49 @@ test('rejects unauthorized roles, invalid inventory and cross-tenant replay',asy
     await assert.rejects(record({actor,tenantId:B,runId}),{status:409});
     assert.equal((await db.query('SELECT count(*)::int n FROM storage_reconciliation_runs')).rows[0].n,1);
   }finally{await db.close();}
+});
+
+test('generation snapshot rejects changes following observation without authorizing deletion',async()=>{
+  const {db,record}=await setup();
+  try {
+    const r=await record({actor,tenantId:A,scope:'external_inventory_review',inventory});
+    const old=(await db.query('SELECT observed_generation FROM storage_reconciliation_generation_snapshots WHERE run_id=$1',[r.runId])).rows[0];
+    assert.equal(Number(old.observed_generation),0);
+    await db.query('INSERT INTO file_objects VALUES($1,$2,$3,$4)',[randomUUID(),A,'s3',aKey]);
+    const current=(await db.query('SELECT generation FROM storage_object_generations WHERE tenant_id=$1 AND storage_provider=$2 AND storage_key=$3',[A,'s3',aKey])).rows[0];
+    assert.ok(Number(current.generation)>Number(old.observed_generation));
+    assert.equal((await db.query('SELECT observed_generation FROM storage_reconciliation_generation_snapshots WHERE run_id=$1',[r.runId])).rows[0].observed_generation,old.observed_generation);
+  }finally{await db.close();}
+});
+
+test('records injected S3 HEAD identity without exposing raw object data',async()=>{
+ const {db,tenantQuery}=await setup();
+ try {
+  const head={status:'versioned',versionId:'version-qa-1',etag:'"etag-qa-1"',
+    contentLength:42,lastModified:'2026-12-01T01:00:00.000Z'};
+  const record=createStorageReconciliationRecorder({tenantQuery,probeObject:async()=>head});
+  const result=await record({actor,tenantId:A,scope:'external_inventory_review',inventory});
+  assert.equal(result.canDelete,false);
+  assert.equal(JSON.stringify(result).includes(head.etag),false);
+  const snap=(await db.query(`SELECT s3_identity_status,s3_version_id,s3_etag,s3_content_length
+    FROM storage_reconciliation_generation_snapshots WHERE run_id=$1`,[result.runId])).rows[0];
+  assert.equal(snap.s3_identity_status,'versioned');
+  assert.equal(snap.s3_version_id,'version-qa-1');
+  assert.equal(snap.s3_etag,'"etag-qa-1"');
+  assert.equal(Number(snap.s3_content_length),42);
+  await assert.rejects(db.query(`UPDATE storage_reconciliation_generation_snapshots
+    SET s3_etag='"tamper"'`),/append-only/);
+ }finally{await db.close();}
+});
+
+test('S3 HEAD failure is recorded as unverified, never proof of absence',async()=>{
+ const {db,tenantQuery}=await setup();
+ try {
+  const record=createStorageReconciliationRecorder({tenantQuery,probeObject:async()=>{throw Error('access denied with internal secret')}});
+  const r=await record({actor,tenantId:A,scope:'external_inventory_review',inventory});
+  const snap=(await db.query('SELECT s3_identity_status,s3_etag FROM storage_reconciliation_generation_snapshots WHERE run_id=$1',[r.runId])).rows[0];
+  assert.equal(snap.s3_identity_status,'unverified');
+  assert.equal(snap.s3_etag,null);
+  assert.equal(JSON.stringify(r).includes('internal secret'),false);
+ }finally{await db.close();}
 });

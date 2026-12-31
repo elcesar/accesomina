@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { enteringAccreditation } from '../accreditation-guard.js';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import Papa from 'papaparse';
@@ -181,6 +182,7 @@ dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
       next[key]=mode==='append'&&Array.isArray(value)&&!OPPORTUNITY_COLLECTIONS.includes(key)?[...(state[key]||[]),...value]:value;
     }
 const clean = validateTenantState(next, { previousState: state, legacyHelmetImportIds: legacyHelmetImportIds.size ? legacyHelmetImportIds : null });
+if (Object.hasOwn(importModules,'asignaciones') && enteringAccreditation(state.asignaciones,clean.asignaciones).length) throw Object.assign(new Error('El respaldo contiene nuevas acreditaciones. Revísalas y envíalas desde Gestión de trabajadores después de restaurar.'), {status:409,code:'ACCREDITATION_IMPORT_REQUIRES_REVIEW'});
 if(subscriptionTenant && Object.hasOwn(importModules,'trabajadores'))await assertSubscriptionWorkerCapacity(client,req.auth.tenantId,state.trabajadores,clean.trabajadores);
 
 if (Object.hasOwn(importModules, 'trabajadores')) {

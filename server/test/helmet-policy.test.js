@@ -81,6 +81,8 @@ test('renamed or inactive colours retain an unchanged historical worker snapshot
 
 test('delivery snapshots the physical helmet without mutating worker requirements', () => {
   const state = baseState();
+  state.mantenciones[0] = { ...state.mantenciones[0], inicio: '', termino: '', estado: 'activo' };
+  state.asignaciones = [{ id: 'a1', trabId: 'w1', mantId: 'os1', estado: 'confirmado' }];
   state.helmetColors = [{ code: 'azul', label: 'Azul' }];
   state.trabajadores[0].epp = requiredHelmet();
   const before = structuredClone(state.trabajadores[0].epp);

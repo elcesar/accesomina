@@ -7,6 +7,7 @@ import Sidebar, { portalTitleForPath } from './Sidebar.jsx'
 import Header from './Header.jsx'
 import ReadOnlySurface from './ReadOnlySurface.jsx'
 import { api } from '../../services/api.js'
+import { sessionScope } from '../../services/session-scope.js'
 import { applyTenantBranding } from '../../services/theme.js'
 import { pageDomain } from '../../config/page-domains.js'
 import { ModuleAccessProvider, useModuleAccess } from '../../services/module-access.jsx'
@@ -15,6 +16,7 @@ import { useAuth } from '../../services/auth.jsx'
 import { SubscriptionProvider, useSubscription } from '../../services/subscription.jsx'
 import { FreePlanNotice } from '../ui/SubscriptionComponents.jsx'
 import { requiresExplicitModuleGrant } from '../../../../shared/role-access.js'
+import { isTrialContract } from '../../services/subscriptions.js'
 import '../../styles/layout/app-layout.css'
 
 function ModuleOutlet() {
@@ -43,7 +45,7 @@ function ModuleOutlet() {
     return <ErrorPage as="section" title="Este servicio requiere contratación independiente" description="Libro de Obra y Gestor de Oportunidades tienen condiciones propias. Consulta a tu administrador para habilitar el servicio." icon={IconLock} actions={<Link className="nk-button nk-button-primary" to="/app/mi-plan">Ver mi plan</Link>} />
   }
   if (summary?.managed && summary.canOperate === false && pathname !== '/app/mi-plan' && !pathname.startsWith('/app/administracion-') && !separateAllowed && !retainedRead) {
-    const freeEnded = summary.contract?.planCode === 'FREE'
+    const freeEnded = isTrialContract(summary.contract)
     return <section className="nk-module-page"><header className="nk-module-header"><div><h1>{freeEnded ? 'Tu período gratuito de Nexo Klar ha finalizado' : summary.contract ? 'Tu plan requiere renovación' : 'Tu plan está pendiente de activación'}</h1><p>Tu información permanece registrada. Gestiona la contratación o renovación desde Mi plan.</p></div></header>{freeEnded && <Link className="nk-button nk-button-primary" to="/planes">Ver planes</Link>} <Link className="nk-button nk-button-secondary" to="/app/mi-plan">Ir a Mi plan</Link></section>
   }
   if (moduleKey === 'administracion-clientes' && !isNexoAdmin) {
@@ -95,11 +97,14 @@ function AppLayoutContent() {
     }
 
     const loadBranding = async () => {
+      const scope = sessionScope.capture()
       try {
         const data = await api.get('/settings')
+        if (!sessionScope.isSettingsCurrent(scope)) return
         applyBranding(data?.settings?.branding || {})
         if (active) setModules(data?.settings?.modules || {})
       } catch {
+        if (!sessionScope.isSettingsCurrent(scope)) return
         applyBranding({ theme: 'light' })
         if (active) setModules({})
       } finally {
@@ -173,4 +178,8 @@ function AppLayoutContent() {
   )
 }
 
-export default function AppLayout() { return <SubscriptionProvider><AppLayoutContent /></SubscriptionProvider> }
+export default function AppLayout() {
+  const { sessionEpoch } = useAuth()
+  return <SubscriptionProvider key={sessionEpoch}><AppLayoutContent /></SubscriptionProvider>
+}
+
