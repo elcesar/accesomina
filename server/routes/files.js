@@ -194,16 +194,26 @@ filesRouter.post('/', fileEditors, requireFileInfrastructure, upload.single('fil
     };
     const existing=(await client.query(`SELECT id,original_name,content_type,byte_size,malware_status,created_at,deleted_at,storage_key,storage_provider,sha256
       FROM file_objects WHERE tenant_id=$1 AND storage_key=$2 FOR UPDATE`,[req.auth.tenantId,storageKey])).rows[0];
-    if(reviewFileId) {
-      if(!existing || existing.id!==reviewFileId || existing.deleted_at || existing.malware_status!=='clean')
-        throw Object.assign(new Error('El documento histórico ya no está disponible.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
-      const checked=await scanFile(req.file);
-      if(checked==='blocked')throw Object.assign(new Error('Malware detected'),{status:422,code:'MALWARE_DETECTED'});
-      let stored;
-      try{stored=await readStoredFile(existing)}catch{throw Object.assign(new Error('No se pudo verificar el documento histórico.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});}
-      if(!stored.equals(req.file.buffer))throw Object.assign(new Error('El archivo no coincide con el documento histórico.'),{status:409,code:'SUBSCRIPTION_REVIEW_FILE_MISMATCH'});
-    }
+    if(reviewFileId && (!existing || existing.id!==reviewFileId || existing.deleted_at))
+      throw Object.assign(new Error('El documento histórico ya no está disponible.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
     if(existing && !existing.deleted_at){
+      // A commercial link certifies a new presentation of the stored bytes,
+      // not just knowledge of a matching hash or an active metadata row.
+      // Under the tenant/key/row locks, fail closed before recording the link
+      // if the existing object cannot be verified. Do not restore/overwrite it.
+      if(commercial){
+        if(existing.malware_status!=='clean' || existing.storage_provider!==config.fileStorage ||
+          existing.sha256!==sha || Number(existing.byte_size)!==req.file.size)
+          throw Object.assign(new Error('Los metadatos del documento comercial no permiten verificarlo.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
+        const checked=await scanFile(req.file);
+        if(checked==='blocked')throw Object.assign(new Error('Malware detected'),{status:422,code:'MALWARE_DETECTED'});
+        let stored;
+        try{stored=await readStoredFile(existing)}catch{
+          throw Object.assign(new Error('No se pudo verificar el documento comercial almacenado. Contacta a soporte.'),{status:409,code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
+        }
+        if(!stored.equals(req.file.buffer))
+          throw Object.assign(new Error('El archivo almacenado no coincide con los bytes presentados.'),{status:409,code:reviewFileId?'SUBSCRIPTION_REVIEW_FILE_MISMATCH':'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
+      }
       await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'file',entityId:existing.id,action:'file.reused',newValue:{requestedEntityType:entityType,requestedEntityId:entityId,sha256:sha}});
       await markLinked(existing.id);
       const {deleted_at,storage_key,storage_provider,sha256,...active}=existing;

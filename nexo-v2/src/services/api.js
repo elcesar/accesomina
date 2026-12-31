@@ -35,6 +35,7 @@ const ERROR_MESSAGES = {
   ACCOUNT_DISABLED: 'Tu cuenta o empresa no está habilitada para ingresar.',
   SUBSCRIPTION_PENDING_DOCUMENT_UNAVAILABLE: 'La contratación inicial ya no permite adjuntar documentos. Actualiza la solicitud y revisa su estado.',
   SUBSCRIPTION_DOCUMENT_LINK_REQUIRED: 'Para continuar, revisa y vuelve a cargar el archivo correspondiente a esta solicitud.',
+  SUBSCRIPTION_DOCUMENT_UNAVAILABLE: 'No fue posible verificar el documento comercial almacenado. Revisa su disponibilidad o contacta a soporte antes de continuar.',
   SUBSCRIPTION_REVIEW_FILE_MISMATCH: 'Carga exactamente el archivo ya registrado. Para cambiar documentos, inicia una nueva solicitud.',
   SUBSCRIPTION_DOCUMENT_REQUEST_UNAVAILABLE: 'La solicitud ya no permite cargar documentos. Actualiza su estado.',
   SUBSCRIPTION_DOCUMENT_COMPANY_UNAVAILABLE: 'La empresa no está disponible para adjuntar documentos comerciales. Revisa su estado antes de continuar.',

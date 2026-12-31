@@ -69,6 +69,27 @@ test('an old file ID cannot cross requests until the same bytes are newly upload
   const doc={number:'QA-COT',fileId:oldFile.body.id,netAmount:1000,issuedAt:new Date(Date.now()-86400000).toISOString().slice(0,10),status:'ACCEPTED',responsible:'Responsable QA',acceptedAt:new Date(Date.now()-3600000).toISOString()};
   let saved=await api(newPath,'PATCH',{action:'documents',reason:'Documento QA',documents:{quote:doc}});
   assert.equal(saved.status,409);assert.equal(saved.body.error,'SUBSCRIPTION_DOCUMENT_LINK_REQUIRED');
+  // An active metadata row must not authorize a new link when its physical
+  // object is absent, corrupted, or inconsistent with the presented bytes.
+  const stored=(await f.db.query('SELECT storage_key,sha256,byte_size FROM file_objects WHERE tenant_id=$1 AND id=$2',[tenant,oldFile.body.id])).rows[0];
+  const target=path.join(uploadDir,stored.storage_key);
+  const assertNoLink=async()=>{
+   assert.equal((await f.db.query('SELECT count(*)::int n FROM subscription_document_links WHERE tenant_id=$1 AND request_id=$2',[tenant,newRequest])).rows[0].n,0);
+   assert.equal((await f.db.query('SELECT count(*)::int n FROM file_upload_intents WHERE tenant_id=$1 AND storage_key=$2 AND state=\'pending\'',[tenant,stored.storage_key])).rows[0].n,0);
+   assert.equal((await f.db.query("SELECT count(*)::int n FROM audit_log WHERE tenant_id=$1 AND action='subscription.document.upload_linked' AND new_value->>'requestId'=$2",[tenant,newRequest])).rows[0].n,0);
+  };
+  await fs.rm(target);
+  let denied=await upload(newRequest);assert.equal(denied.status,409);assert.equal(denied.body.error,'SUBSCRIPTION_DOCUMENT_UNAVAILABLE');
+  await assertNoLink();await assert.rejects(()=>fs.stat(target),{code:'ENOENT'});
+  const corrupt=Buffer.from(bytes);corrupt[corrupt.length-1]^=1;
+  await fs.writeFile(target,corrupt);
+  denied=await upload(newRequest);assert.equal(denied.status,409);assert.equal(denied.body.error,'SUBSCRIPTION_DOCUMENT_UNAVAILABLE');
+  await assertNoLink();assert.deepEqual(await fs.readFile(target),corrupt);
+  await fs.writeFile(target,bytes);
+  await f.db.query('UPDATE file_objects SET byte_size=$3 WHERE tenant_id=$1 AND id=$2',[tenant,oldFile.body.id,bytes.length+1]);
+  denied=await upload(newRequest);assert.equal(denied.status,409);assert.equal(denied.body.error,'SUBSCRIPTION_DOCUMENT_UNAVAILABLE');
+  await assertNoLink();assert.deepEqual(await fs.readFile(target),bytes);
+  await f.db.query('UPDATE file_objects SET byte_size=$3 WHERE tenant_id=$1 AND id=$2',[tenant,oldFile.body.id,stored.byte_size]);
   const uploadedAgain=await upload(newRequest);assert.equal(uploadedAgain.status,200);assert.equal(uploadedAgain.body.id,oldFile.body.id);
   assert.equal((await upload(newRequest)).status,200);
   assert.equal((await f.db.query('SELECT count(*)::int n FROM subscription_document_links WHERE tenant_id=$1 AND file_id=$2',[tenant,oldFile.body.id])).rows[0].n,2);
