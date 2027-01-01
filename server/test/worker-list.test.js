@@ -2,11 +2,40 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import Papa from 'papaparse'
 import { matchesWorkerSearch, workerClientIds, workerListCsv } from '../../nexo-v2/src/services/worker-list.js'
-import { operationalStatus, workerOperationalAssignments } from '../../nexo-v2/src/services/worker-segments.js'
+import { hasOperationalProjectAssignment, operationalStatus, workerOperationalAssignments } from '../../nexo-v2/src/services/worker-segments.js'
 
 const worker = { id: 'qa-person', nombre: 'QA Ronda 02 Persona Ficticia', rut: '11.111.111-1', disponibilidad: 'disponible', mineras: [] }
 const activeProject = { id: 'qa-order', minaId: 'qa-client', estado: 'activo' }
 const active = { trabId: worker.id, mantId: activeProject.id, estado: 'confirmado' }
+
+test('a pending order reserves its assigned person exactly like an active order', () => {
+  const pending = { ...activeProject, estado: 'pendiente' }
+  for (const order of [pending, activeProject]) {
+    const groups = workerOperationalAssignments(worker, [active], [order], '2026-12-03')
+    assert.equal(groups.current.length, 1)
+    assert.equal(groups.inconsistent.length, 0)
+    assert.equal(operationalStatus(worker, [active], [], [order], '2026-12-03'), 'asignado')
+    assert.equal(hasOperationalProjectAssignment(worker, [active], [order], '2026-12-03'), true)
+    assert.deepEqual(workerClientIds(worker, [active], [order]), ['qa-client'])
+  }
+})
+
+test('pending orders respect the same dates, closed states and assignment status as active orders', () => {
+  for (const estado of ['pendiente', 'activo']) {
+    const future = { ...activeProject, estado, inicio: '2026-12-04' }
+    const past = { ...activeProject, estado, termino: '2026-12-02' }
+    assert.equal(workerOperationalAssignments(worker, [active], [future], '2026-12-03').scheduled.length, 1)
+    assert.equal(operationalStatus(worker, [active], [], [future], '2026-12-03'), 'disponible')
+    assert.equal(operationalStatus(worker, [active], [], [past], '2026-12-03'), 'disponible')
+    assert.equal(operationalStatus(worker, [{ ...active, estado: 'retirado' }], [], [{ ...activeProject, estado }], '2026-12-03'), 'disponible')
+    assert.equal(operationalStatus(worker, [active], [{ workerId: worker.id, activa: true }], [{ ...activeProject, estado }], '2026-12-03'), 'restringido')
+  }
+  for (const estado of ['cerrado', 'cancelado']) {
+    assert.equal(operationalStatus(worker, [active], [], [{ ...activeProject, estado }], '2026-12-03'), 'disponible')
+  }
+  // Product has not defined whether an order in review reserves the worker.
+  assert.equal(operationalStatus(worker, [active], [], [{ ...activeProject, estado: 'en_revision' }], '2026-12-03'), 'regularizacion')
+})
 
 test('the list can resolve an operational client without a direct worker client link', () => {
   assert.deepEqual(workerClientIds(worker, [active], [activeProject]), ['qa-client'])
