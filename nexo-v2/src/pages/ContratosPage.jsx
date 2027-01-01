@@ -1,3 +1,4 @@
+import { resolveContractClientId as resolveClientId } from '../../../shared/contract-client.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { formatChileCount } from '../services/chile-format.js'
@@ -19,7 +20,6 @@ const CONTRACT_EDIT_ROLES=new Set(['domian_admin','client_admin'])
 const emptyContract=()=>({numero:'',nombre:'',minaId:'',tipo:'',fechaInicio:'',fechaTermino:'',estado:'vigente',responsable:'',observacion:'',fileId:'',archivo:'',archivoTipo:'',archivoTamano:0,archivoFecha:''})
 const normalize=value=>String(value||'').trim().toLowerCase()
 const normalizeContractStatus=value=>({activo:'vigente',pendiente:'borrador',en_revision:'borrador'}[normalize(value)]||normalize(value)||'vigente')
-const resolveClientId=(contract,clients)=>{if(contract?.minaId)return contract.minaId;const legacy=String(contract?.vinculo||contract?.clienteId||contract?.cliente||'').trim();if(!legacy)return'';return clients.find(client=>String(client.id)===legacy||normalize(client.nombre)===normalize(legacy))?.id||''}
 const contractDraft=(contract,clients=[])=>({...emptyContract(),...(contract||{}),minaId:resolveClientId(contract,clients),fechaInicio:contract?.fechaInicio||contract?.inicio||'',fechaTermino:contract?.fechaTermino||contract?.termino||'',estado:normalizeContractStatus(contract?.estado),observacion:contract?.observacion||contract?.alcance||contract?.descripcion||''})
 const formatNumber=value=>new Intl.NumberFormat('es-CL').format(Number(value)||0)
 function SummaryField({label,value}){return <div className="nk-contract-summary-field"><strong>{value}</strong><span>{label}</span></div>}

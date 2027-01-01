@@ -1,3 +1,4 @@
+import { contractBelongsToClient } from '../shared/contract-client.js';
 import { z } from 'zod';
 import { roleCanWriteStateKey } from '../shared/role-access.js';
 import { isPermittedWorkerRating } from '../shared/worker-performance-rating.js';
@@ -1003,7 +1004,7 @@ export function validateAppendChanges(current, proposed, keys, { today = operati
     if (project.minaId && !mineIds.has(String(project.minaId))) conflict('La orden de servicio referencia un cliente inexistente.', 'INVALID_REFERENCE');
     if (project.contratoId && !contractIds.has(String(project.contratoId))) conflict('La orden de servicio referencia un contrato inexistente.', 'INVALID_REFERENCE');
     const contract = contracts.find(row => String(row?.id) === String(project.contratoId));
-    if (contract?.minaId && project.minaId && String(contract.minaId) !== String(project.minaId)) conflict('El contrato no pertenece al cliente seleccionado.', 'INVALID_REFERENCE');
+    if (project.contratoId && !contractBelongsToClient(contract, project.minaId, mines)) conflict('El contrato no pertenece de forma verificable al cliente seleccionado.', 'INVALID_REFERENCE');
     if (project.inicio && project.termino && project.inicio > project.termino) conflict('Las fechas de la orden de servicio no son válidas.', 'INVALID_DATES');
   }
   ensureUniqueNew(
@@ -1126,8 +1127,19 @@ export function validateTenantState(input, { previousState = null, legacyHelmetI
     if (p.minaId && !mineIds.has(String(p.minaId))) throw Object.assign(new Error(`Project ${p.id} references an unknown mine`), { status: 409, code: 'INVALID_REFERENCE' });
     if (p.contratoId && !contractIds.has(String(p.contratoId))) throw Object.assign(new Error(`Project ${p.id} references an unknown contract`), { status: 409, code: 'INVALID_REFERENCE' });
     const relatedContract = contracts.find(c => String(c.id) === String(p.contratoId));
-    if (relatedContract?.minaId && p.minaId && String(relatedContract.minaId) !== String(p.minaId)) {
-      throw Object.assign(new Error(`Project ${p.id} and its contract belong to different mines`), { status: 409, code: 'INVALID_REFERENCE' });
+    // Preserve existing historical associations on unrelated edits. A newly
+    // created or changed association must be verifiable, including aliases.
+    const beforeProject = collection(previousState, 'mantenciones').find(row => String(row?.id || '') === String(p.id || ''));
+    const sameAssociation = Boolean(beforeProject && String(beforeProject.minaId || '') === String(p.minaId || '') && String(beforeProject.contratoId || '') === String(p.contratoId || ''));
+    const beforeContract = collection(previousState, 'contratos').find(row => String(row?.id || '') === String(p.contratoId || ''));
+    const ownerSignature = row => ['minaId', 'clientId', 'clienteId', 'vinculo', 'cliente'].map(key => String(row?.[key] || '').trim()).join('\u0000');
+    const sameOwnerReferences = Boolean(beforeContract && relatedContract && ownerSignature(beforeContract) === ownerSignature(relatedContract));
+    const beforeWasCompatible = sameAssociation && contractBelongsToClient(beforeContract, beforeProject.minaId, collection(previousState, 'minas'));
+    const currentCompatible = contractBelongsToClient(relatedContract, p.minaId, mines);
+    const mustVerify = !sameAssociation || !sameOwnerReferences || beforeWasCompatible;
+    if ((relatedContract?.minaId && p.minaId && String(relatedContract.minaId) !== String(p.minaId)) ||
+        (p.contratoId && mustVerify && !currentCompatible)) {
+      throw Object.assign(new Error(`Project ${p.id} and its contract belong to different mines or cannot be verified`), { status: 409, code: 'INVALID_REFERENCE' });
     }
     if (p.inicio && p.termino && p.inicio > p.termino) throw Object.assign(new Error(`Project ${p.id} has invalid dates`), { status: 409, code: 'INVALID_DATES' });
   }
