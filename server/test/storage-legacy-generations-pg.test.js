@@ -11,13 +11,48 @@ const enabled = process.env.NEXO_DISPOSABLE_LEGACY_QA === '1';
 const sources = ['worker_documents', 'occupational_exams', 'courses', 'worker_items', 'digital_signatures'];
 
 function requireDisposable(value) {
-  if (process.env.GITHUB_ACTIONS !== 'true' || process.env.CI !== 'true' || !value) {
+  // Pin the target and the originating job. Do not accept connection-string
+  // options or an arbitrary local database just because its name matches.
+  if (process.env.GITHUB_ACTIONS !== 'true' || process.env.CI !== 'true' ||
+      process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+      process.env.GITHUB_EVENT_NAME !== 'pull_request' ||
+      process.env.GITHUB_WORKFLOW !== 'Storage legacy reference PostgreSQL QA' ||
+      process.env.NODE_ENV !== 'test' || !value) {
     throw new Error('Disposable GitHub Actions database required');
   }
   const target = new URL(value);
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(target.hostname) ||
-      target.pathname !== '/nexo_legacy_generations_qa' || target.username !== 'qa') {
+  if (target.protocol !== 'postgres:' || target.hostname !== '127.0.0.1' ||
+      target.port !== '5432' || target.pathname !== '/nexo_legacy_generations_qa' ||
+      target.username !== 'qa' || target.password !== 'disposable-qa-only' ||
+      target.search || target.hash) {
     throw new Error('Refusing a database outside the disposable QA job');
+  }
+  return {host: '127.0.0.1', port: 5432, database: 'nexo_legacy_generations_qa',
+    user: 'qa', password: target.password, ssl: false, connectionTimeoutMillis: 5000};
+}
+
+async function assertFreshDisposableDatabase(db) {
+  // Read-only preflight before any DDL. A pre-populated or unexpected
+  // database is never initialized, altered, or cleaned by this test.
+  const result = await db.query(`SELECT current_database() AS database_name,
+    current_user AS role_name, current_setting('server_version_num')::int AS version,
+    EXISTS (
+      SELECT 1 FROM pg_catalog.pg_namespace n
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema','public')
+        AND n.nspname NOT LIKE 'pg_toast%'
+        AND n.nspname NOT LIKE 'pg_temp_%'
+    ) OR EXISTS (
+      SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public'
+    ) OR EXISTS (
+      SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public'
+    ) AS has_existing_objects`);
+  const state = result.rows[0];
+  if (!state || state.database_name !== 'nexo_legacy_generations_qa' ||
+      state.role_name !== 'qa' || state.version < 160000 || state.version >= 170000 ||
+      state.has_existing_objects !== false) {
+    throw new Error('Refusing to initialize a nonempty or unexpected QA database');
   }
 }
 
@@ -30,11 +65,11 @@ async function migration(number) {
 
 test('legacy references invalidate tenant generations in real PostgreSQL, including rollback',
   { skip: !enabled, timeout: 90000 }, async () => {
-    requireDisposable(databaseUrl);
-    const db = new pg.Client({ connectionString: databaseUrl });
+    const db = new pg.Client(requireDisposable(databaseUrl));
     await db.connect();
     try {
       await db.query("SET statement_timeout = '20s'");
+      await assertFreshDisposableDatabase(db);
       for (const n of [34, 35, 36]) await db.query(await migration(n));
       await db.query(`CREATE TABLE file_objects (
         id UUID PRIMARY KEY, tenant_id UUID NOT NULL,

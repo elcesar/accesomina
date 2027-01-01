@@ -35,15 +35,25 @@ const customerOffer=offer=>!offer?offer:offer.code==='FREE'?{...offer,monthlyPri
  offer.pricingBasis==='UF'&&offer.priceVisibility==='PUBLISHED'?offer:
  {...offer,monthlyPrice:null,netPrice:null,monthlyPriceUfCents:null,postTrialPriceUfCents:null,priceVisibility:'QUOTE'};
 function customerRequest(request){
- if(!request||request.status==='EXECUTED'||!request.proposal)return request;
+ if(!request||request.status==='EXECUTED')return request;
+ const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>{
+  if(!value||typeof value!=='object'||Array.isArray(value))return [key,value];
+  const masked={...value};
+  for(const field of ['netAmount','scheduledNetAmount'])if(field in masked)masked[field]=null;
+  return [key,masked];
+ })):request.documents;
  const proposal=request.proposal;
- const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>[key,value&&typeof value==='object'&&'netAmount' in value?{...value,netAmount:null}:value])):request.documents;
+ // Mask document amounts even for historical rows without a usable proposal.
+ if(!proposal)return {...request,documents};
  const showUf=proposal.pricingBasis==='UF'&&proposal.plan?.priceVisibility==='PUBLISHED'&&(proposal.packages||[]).every(p=>p.priceVisibility==='PUBLISHED');
  return {...request,documents,proposal:{...proposal,plan:customerOffer(proposal.plan),packages:(proposal.packages||[]).map(customerOffer),monthlyNetPrice:null,monthlyNetPriceUfCents:showUf?proposal.monthlyNetPriceUfCents:null}};
 }
 function customerAudit(page){
- const clean=value=>value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([key])=>!['monthlyPrice','monthlyPriceUfCents','postTrialPriceUfCents'].includes(key))):value;
- return {...page,events:(page.events||[]).map(event=>event.entityType==='subscription_catalog'?{...event,oldValue:clean(event.oldValue),newValue:clean(event.newValue)}:event)};
+ // The customer history never exposes internal commercial operator identifiers.
+ // Global subscription administrators retain the full values on /subscriptions/admin.
+ const clean=(value,catalog)=>value&&typeof value==='object'
+  ?Object.fromEntries(Object.entries(value).filter(([key])=>!['approvedBy','scheduledBy'].includes(key)&&(!catalog||!['monthlyPrice','monthlyPriceUfCents','postTrialPriceUfCents'].includes(key)))):value;
+ return {...page,events:(page.events||[]).map(event=>({...event,oldValue:clean(event.oldValue,event.entityType==='subscription_catalog'),newValue:clean(event.newValue,event.entityType==='subscription_catalog')}))};
 }
 // Company and operational users only need service status, not the agreement's
 // private reference or arbitrary historical metadata stored alongside it.
@@ -210,8 +220,9 @@ subscriptionRouter.patch('/subscriptions/admin/companies/:id/requests/:requestId
  const {result,pendingInvitation}=await withSubscriptionAdmin(async client=>{
   const result=await transitionSubscriptionRequest(client,{tenantId,requestId,userId:req.auth.userId,input});
   if(!result.tenantActivated)return {result,pendingInvitation:null};
-  const admin=(await client.query("SELECT t.company_name,t.rut,u.id,u.email,u.full_name FROM tenants t JOIN app_users u ON u.tenant_id=t.id WHERE t.id=$1 AND u.role='client_admin' AND u.active ORDER BY u.created_at LIMIT 1 FOR UPDATE",[tenantId])).rows[0];
-  if(!admin)return {result,pendingInvitation:null};
+  const administrators=(await client.query("SELECT t.company_name,t.rut,u.id,u.email,u.full_name FROM tenants t JOIN app_users u ON u.tenant_id=t.id WHERE t.id=$1 AND u.role='client_admin' AND u.active ORDER BY u.created_at FOR UPDATE",[tenantId])).rows;
+  const admin=administrators.find(user=>z.string().email().max(254).safeParse(user.email).success);
+  if(!admin)fail('SUBSCRIPTION_INITIAL_ADMIN_REQUIRED','La empresa necesita un administrador activo con correo válido antes de ejecutar la contratación inicial.',409);
   const invitation=await createUserInvitation(client,{tenantId,userId:admin.id,requestedBy:req.auth.userId});
   return {result,pendingInvitation:{admin,invitation}};
  },tenantId);
