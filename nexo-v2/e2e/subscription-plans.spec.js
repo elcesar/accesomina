@@ -544,6 +544,27 @@ test('una mejora programada de empresa activa no muestra aviso de alta manual', 
   await expect(page.getByRole('status').filter({ hasText: 'Esta contratación inicial no se ejecuta automáticamente.' })).toHaveCount(0)
 })
 
+for (const terminalStatus of ['CANCELLED', 'REJECTED']) {
+  test(`contratación inicial ${terminalStatus}: orienta a crear una solicitud nueva`, async ({ page }) => {
+    const company = { id:'qa-terminal-company', company_name:'Empresa QA terminal', rut:'11.111.111-1', status:'suspended', subscription_managed:true, initialSubscriptionStatus:terminalStatus, canRestorePendingInitial:false }
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname
+      const json = body => route.fulfill({ json:body })
+      if (path === '/api/auth/me') return json({user:{id:'qa',name:'Admin QA',role:'domian_admin',permissions:{modules:{}}},tenant:{id:'platform',name:'Nexo QA'},csrfToken:'qa'})
+      if (path === '/api/settings') return json({settings:{modules:{},branding:{theme:'light'}}})
+      if (path === '/api/subscription') return json({legacy:true,managed:false,canOperate:true,requests:[],packages:[],separateServices:{}})
+      if (path === '/api/tenants') return json([company])
+      if (path === '/api/tenants/erasure-cleanups') return json([])
+      if (path === '/api/subscriptions/admin/catalog') return json({plans:[],packages:[]})
+      return json({})
+    })
+    await page.goto('/app/administracion-clientes')
+    await expect(page.getByText('La solicitud inicial fue cancelada o rechazada.', { exact:false })).toBeVisible()
+    await expect(page.getByRole('link',{name:'Continuar contratación'})).toHaveAttribute('href','/app/administracion-planes?empresa=qa-terminal-company')
+    await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toHaveCount(0)
+  })
+}
+
 test('al suspender una empresa la recuperación aparece sin recargar', async ({ page }) => {
   const company={ id:'qa-pending-company', company_name:'Empresa QA suspendible', rut:'11.111.111-1', status:'active', subscription_managed:true, initialSubscriptionStatus:'SCHEDULED', canRestorePendingInitial:false }
   const writes=[]
