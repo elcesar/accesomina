@@ -27,7 +27,7 @@ const registrationErrorMessages = {
 }
 
 export function CustomerAccessPanel() {
-  const [config, setConfig] = useState({ registrationEnabled: false })
+  const [config, setConfig] = useState(null)
   const [message, setMessage] = useState('')
   const [messageType, setMessageType] = useState('status')
   const [busy, setBusy] = useState(false)
@@ -37,7 +37,7 @@ export function CustomerAccessPanel() {
   const [showTerms, setShowTerms] = useState(false)
 
   useEffect(() => {
-    api.get('/auth/config').then(setConfig).catch(() => {})
+    api.get('/auth/config').then(setConfig).catch(() => setConfig({ registrationEnabled: false, unavailable: true }))
   }, [])
 
   const update = key => event => {
@@ -104,7 +104,7 @@ export function CustomerAccessPanel() {
 
   const buttonLabel = busy
     ? 'Creando…'
-    : config.registrationEnabled
+    : config?.registrationEnabled
       ? 'Crear sitio privado vacío'
       : 'Registro mediante invitación'
 
@@ -120,7 +120,16 @@ export function CustomerAccessPanel() {
         </p>
       </div>
 
-      <form className="nk-access-form" noValidate onSubmit={submitRegistration} onBlur={event => {
+      <p className="nk-access-note">Las condiciones comerciales de nuevas cuentas se informarán tras la revisión y aprobación correspondiente.</p>
+
+      {!config && <p className="nk-access-note" role="status">Consultando disponibilidad del registro…</p>}
+      {config && !config.registrationEnabled && (
+        <p className="nk-access-note" role="status">
+          {config.unavailable ? 'No pudimos verificar si el registro está disponible.' : 'El registro está cerrado temporalmente.'}{' '}
+          Para solicitar información, escribe a <a href="mailto:contacto@nexoklar.com">contacto@nexoklar.com</a>.
+        </p>
+      )}
+      {config?.registrationEnabled && <form className="nk-access-form" noValidate onSubmit={submitRegistration} onBlur={event => {
         const key = event.target.name
         // Keep a server-rejected invitation visible until its value changes.
         // Clearing it on blur would move the reveal button before pointer-up.
@@ -234,13 +243,11 @@ export function CustomerAccessPanel() {
           </label>
         </div>
 
-        <p className="nk-access-note">Las condiciones comerciales de nuevas cuentas se informarán tras la revisión y aprobación correspondiente.</p>
         <button type="button" className="nk-button nk-button-quiet" onClick={() => setShowTerms(true)}>Leer términos y privacidad</button>
         <label className="nk-plan-consent"><input id="registration-acceptedTerms" name="acceptedTerms" type="checkbox" checked={registration.acceptedTerms} onChange={event => { setRegistration(current => ({ ...current, acceptedTerms: event.target.checked })); setFieldErrors(current => ({ ...current, acceptedTerms: '' })) }} aria-invalid={Boolean(fieldErrors.acceptedTerms)} aria-describedby={fieldErrors.acceptedTerms ? 'registration-acceptedTerms-error' : undefined} /><span>He leído y acepto los términos y la política de privacidad.</span></label>
         {fieldErrors.acceptedTerms && <span id="registration-acceptedTerms-error" className="nk-field-error" role="alert">{fieldErrors.acceptedTerms}</span>}
 
         <button type="button" className="nk-button nk-button-quiet" onClick={() => setShowInvite(value => !value)} aria-pressed={showInvite} aria-controls="registration-inviteCode">{showInvite ? 'Ocultar código' : 'Mostrar código de invitación'}</button>
-        {!config.registrationEnabled && <p className="nk-access-note" role="status">El registro está cerrado temporalmente. Solicita una invitación a <a href="mailto:contacto@nexoklar.com">contacto@nexoklar.com</a>.</p>}
         <button
           className="nk-button nk-button-primary"
           type="submit"
@@ -253,7 +260,7 @@ export function CustomerAccessPanel() {
         <p className="nk-access-note">
           Cada empresa parte con una base independiente y un administrador propio. El acceso de usuarios existentes se realiza únicamente desde el botón Acceso del sitio.
         </p>
-      </form>
+      </form>}
 
       {showTerms && <InformationDialog kind="terms" onClose={() => setShowTerms(false)} />}
       {message && (
