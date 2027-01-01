@@ -54,6 +54,13 @@ for (const width of [375, 1440]) {
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(writes).toBe(0)
     await email.fill('qa@ejemplo.test')
+    // Keyboard submission must restore focus to the form's action after cancel.
+    await email.press('Enter')
+    const freeDialog = page.getByRole('dialog')
+    await expect(freeDialog).toBeVisible()
+    await freeDialog.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(form.getByRole('button', { name: 'Crear empresa', exact: true })).toBeFocused()
+    expect(writes).toBe(0)
     await form.getByLabel('Plan inicial (obligatorio)').selectOption('PUERTO_OCTAY')
     const quantity = form.getByLabel('Bolsa QA (opcional, máximo 1)')
     await quantity.fill('0.5')
