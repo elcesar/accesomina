@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {pool,withTenant} from '../db.js';
+import { createSubscriptionFixtureFile,cleanupSubscriptionFixtureFiles } from './subscription-document-fixtures.js';
 import {activateFreeSubscription,activateInitialSubscription,assertSubscriptionOperational,assertSubscriptionWorkerCapacity,calendarMonthsAfter,countSubscriptionWorkers,
  createSubscriptionRequest,executeSubscriptionRequest,getSubscriptionCatalog,getPublicSubscriptionCatalog,publicSubscriptionRecommendation,getSubscriptionSummary,lockSubscriptionTenant,
  processDueSubscriptionRequests,reactivateSubscriptionAfterPayment,recommendSubscription,refreshSubscriptionLifecycle,resolvePackageComposition,saveSubscriptionCatalogVersion,
@@ -19,7 +20,7 @@ before(async()=>{
  mock.method(pool,'connect',async()=>{const previous=queue;let release;queue=new Promise(resolve=>{release=resolve;});await previous;return{query:(sql,params)=>db.query(sql,params),release};});
  mock.method(pool,'query',(sql,params)=>db.query(sql,params));
 });
-after(async()=>{mock.restoreAll();await db?.close();});
+after(async()=>{mock.restoreAll();await db?.close();await cleanupSubscriptionFixtureFiles();});
 beforeEach(async()=>{
  await db.exec('TRUNCATE tenants CASCADE');
  await db.query('INSERT INTO subscription_plan_versions SELECT * FROM jsonb_populate_recordset(NULL::subscription_plan_versions,$1::jsonb)',[JSON.stringify(initialPlans)]);
@@ -37,7 +38,7 @@ async function setWorkers(n){await db.query("UPDATE tenant_module_state SET data
 async function free(now=NOW){return tx(client=>activateFreeSubscription(client,{tenantId:TENANT,userId:ADMIN,now}));}
 async function documents(tenantId=TENANT,requestId=null){
  const result={};
- for(const name of ['quote','purchaseOrder','invoice']){const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenantId,tenantId===TENANT?ADMIN:null,`qa/subscription/${++sequence}`])).rows[0];if(requestId)await db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[tenantId,requestId,file.id,SUPER]);result[name]={number:`QA-${name}-${sequence}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt:NOW.toISOString()}:{})};}
+ for(const name of ['quote','purchaseOrder','invoice']){const file=await createSubscriptionFixtureFile(db,{tenantId,userId:tenantId===TENANT?ADMIN:null});++sequence;if(requestId)await db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[tenantId,requestId,file.id,SUPER]);result[name]={number:`QA-${name}-${sequence}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt:NOW.toISOString()}:{})};}
  return result;
 }
 async function request(input={}){return tx(client=>createSubscriptionRequest(client,{tenantId:TENANT,userId:ADMIN,input:{type:'INITIAL',planCode:'LA_UNION',reason:'Solicitud QA',idempotencyKey:`request-qa-${++sequence}`,...input},now:NOW}));}
@@ -88,6 +89,9 @@ test('all five plans enforce exact hard worker capacity; inhabilitated/archive r
  await tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(20),workers(20),{now:NOW}));
  for(const [code,limit]of [['LA_UNION',60],['PURRANQUE',180],['FRUTILLAR',360],['PUERTO_OCTAY',720]]){
   if((await db.query('SELECT count(*)::int n FROM subscription_contracts')).rows[0].n)await db.exec('TRUNCATE subscription_contracts CASCADE');
+  // Each iteration emulates a separate existing legacy company: removing its
+  // fictitious contract must not leave a managed account with no contract.
+  await db.query('UPDATE tenants SET subscription_managed=false WHERE id=$1',[TENANT]);
   await paid(code);await tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(limit-1),workers(limit),{now:NOW}));
   await assert.rejects(()=>tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(limit),workers(limit+1),{now:NOW})),{code:'SUBSCRIPTION_WORKER_LIMIT'});
  }
@@ -264,7 +268,7 @@ test('a pending paid initial request activates the tenant only after the authori
  assert.equal((await db.query('SELECT count(*)::int n FROM subscription_free_benefits WHERE tenant_id=$1',[pendingTenant])).rows[0].n,0);
  const docs={};
  for(const name of ['quote','purchaseOrder','invoice']){
-  const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','pending-initial','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[pendingTenant,pendingAdmin,`qa/pending/${name}`])).rows[0];
+  const file=await createSubscriptionFixtureFile(db,{tenantId:pendingTenant,userId:pendingAdmin,entityId:'pending-initial'});
   await db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[pendingTenant,created.id,file.id,SUPER]);
   docs[name]={number:`PENDING-${name}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento QA',...(name==='quote'?{acceptedAt:NOW.toISOString()}: {})};
  }
