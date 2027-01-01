@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { runSubscriptionNotificationTick } from '../subscription-notifications.js';
 import { processDueSubscriptionRequests, executeSubscriptionRequest } from '../subscriptions.js';
 import { withTenant } from '../db.js';
+import { createSubscriptionFixtureFile, cleanupSubscriptionFixtureFiles } from './subscription-document-fixtures.js';
 
 // Import only the fixture: do not register or run its unrelated test cases.
 const previousFixtureMode=process.env.SUBSCRIPTIONS_FIXTURE_SERVER;
@@ -20,8 +21,7 @@ test('pending initial cannot execute automatically; authorized manual execution 
    const out=await api('/tenants','POST',{companyName,rut,adminName:'Responsable ficticio QA',email,phone:'+56912345678',initialPlan:{planCode:'LA_UNION',versionId:plan.versionId,packages:[]}});
    assert.equal(out.status,201);const tenant=out.body.tenant.id,request=out.body.initialPlan.request.id,docs={},amount=out.body.initialPlan.request.proposal.monthlyNetPrice,now=Date.now();
    for(const kind of ['quote','purchaseOrder','invoice']){
-    const id=crypto.randomUUID();
-    await f.db.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'subscription_document',$4,'ficticio.pdf','application/pdf',1,'local',$5,'fixture','clean')",[id,tenant,out.body.user.id,request,`qa/${tenant}/${kind}`]);
+    const {id}=await createSubscriptionFixtureFile(f.db,{tenantId:tenant,userId:out.body.user.id,entityId:request});
     await f.db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id) VALUES($1,$2,$3)',[tenant,request,id]);
     docs[kind]={number:`QA-${kind}`,fileId:id,netAmount:amount,issuedAt:new Date(now-86400000).toISOString().slice(0,10),status:kind==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',...(kind==='quote'?{acceptedAt:new Date(now-3600000).toISOString()}: {})};
    }
@@ -121,8 +121,7 @@ test('pending initial cannot execute automatically; authorized manual execution 
   const upgrade=await api(`/subscriptions/admin/companies/${QA_IDS.tenant}/requests`,'POST',{type:'UPGRADE',planCode:'LA_UNION',versionId:plan.versionId,packages:[],reason:'Mejora ficticia QA',idempotencyKey:'manual-guard-upgrade-qa'});
   assert.equal(upgrade.status,201);const req=upgrade.body,docs={},now=Date.now();
   for(const kind of ['quote','purchaseOrder','invoice']){
-   const id=crypto.randomUUID();
-   await f.db.query("INSERT INTO file_objects(id,tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,$3,'subscription_document',$4,'ficticio.pdf','application/pdf',1,'local',$5,'fixture','clean')",[id,QA_IDS.tenant,QA_IDS.admin,req.id,`qa/upgrade/${kind}`]);
+   const {id}=await createSubscriptionFixtureFile(f.db,{tenantId:QA_IDS.tenant,userId:QA_IDS.admin,entityId:req.id});
    await f.db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id) VALUES($1,$2,$3)',[QA_IDS.tenant,req.id,id]);
    docs[kind]={number:`QA-UP-${kind}`,fileId:id,netAmount:req.proposal.monthlyNetPrice,issuedAt:new Date(now-86400000).toISOString().slice(0,10),status:kind==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',...(kind==='quote'?{acceptedAt:new Date(now-3600000).toISOString()}: {})};
   }
@@ -133,5 +132,5 @@ test('pending initial cannot execute automatically; authorized manual execution 
   const upgradeAudit=(await f.db.query("SELECT user_id,new_value FROM audit_log WHERE tenant_id=$1 AND action='subscription.changed' AND entity_id=$2",[QA_IDS.tenant,req.id])).rows[0];
   assert.equal(upgradeAudit.user_id,null);assert.equal(upgradeAudit.new_value.approvedBy,QA_IDS.approver);
 
- } finally { await f.close(); }
+ } finally { try { await f.close(); } finally { await cleanupSubscriptionFixtureFiles(); } }
 });

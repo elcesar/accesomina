@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { activateFreeSubscription, createSubscriptionRequest, getSubscriptionAuditPage, processDueSubscriptionRequests, transitionSubscriptionRequest } from '../subscriptions.js';
 import { pool } from '../db.js';
 import { recordSubscriptionDocumentLink } from '../subscription-document-links.js';
+import { createSubscriptionFixtureFile, cleanupSubscriptionFixtureFiles } from './subscription-document-fixtures.js';
 
 test('audita documentos sin revocar aprobación y atribuye la ejecución programada al sistema', async () => {
  const db = new PGlite();
@@ -24,7 +25,7 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   await transition(approver,{action:'approve'});
   const docs={};
   for(const name of ['quote','purchaseOrder','invoice']){
-   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document',$3,'qa.pdf','application/pdf',5,'local',$4,'qa','clean') RETURNING id",[tenant,scheduler,req.id,`qa/${name}`])).rows[0];
+   const file=await createSubscriptionFixtureFile(db,{tenantId:tenant,userId:scheduler,entityId:req.id});
    assert.equal(await recordSubscriptionDocumentLink(db,{tenantId:tenant,requestId:req.id,fileId:file.id,userId:scheduler,documentKind:name}),true);
    docs[name]={number:`QA-${name}`,fileId:file.id,netAmount:req.proposal.monthlyNetPrice,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Ficticio',...(name==='quote'?{acceptedAt:now.toISOString()}:{})};
   }
@@ -67,7 +68,7 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   await change2(approver,{action:'review'});await change2(approver,{action:'approve'});
   const docs2={};
   for(const name of ['quote','purchaseOrder','invoice']){
-   const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document',$3,'qa.pdf','application/pdf',5,'local',$4,'qa','clean') RETURNING id",[second,scheduler,req2.id,`qa2/${name}`])).rows[0];
+   const file=await createSubscriptionFixtureFile(db,{tenantId:second,userId:scheduler,entityId:req2.id});
    assert.equal(await recordSubscriptionDocumentLink(db,{tenantId:second,requestId:req2.id,fileId:file.id,userId:scheduler,documentKind:name}),true);
    docs2[name]={number:`QA2-${name}`,fileId:file.id,netAmount:req2.proposal.monthlyNetPrice,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Persona QA',observations:'Ficticio',...(name==='quote'?{acceptedAt:now.toISOString()}:{})};
   }
@@ -94,5 +95,5 @@ test('audita documentos sin revocar aprobación y atribuye la ejecución program
   assert.deepEqual((await db.query('SELECT status,last_error FROM subscription_requests WHERE id=$1',[req3.id])).rows[0],{status:'SCHEDULED',last_error:null});
   assert.equal((await db.query('SELECT count(*)::int AS n FROM subscription_contracts WHERE tenant_id=$1',[third])).rows[0].n,0);
 
- } finally { mock.restoreAll(); await db.close(); }
+ } finally { mock.restoreAll(); try { await db.close(); } finally { await cleanupSubscriptionFixtureFiles(); } }
 });

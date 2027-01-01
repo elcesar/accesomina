@@ -5,6 +5,7 @@ import { scheduleSubscriptionNotifications } from './subscription-notifications.
 import { isUfPrice, sumUfPrices, isTrialOffer, isTrialContract, assertManualClpQuote, trialContinuityStartAllowed, isTrialPaidRenewal } from './subscription-money.js';
 import { publicCatalogReady } from './subscription-readiness.js';
 import { hasSubscriptionDocumentLink, historicalDocumentFileId } from './subscription-document-links.js';
+import { verifySubscriptionDocumentPhysical } from './subscription-document-physical.js';
 
 export const SUBSCRIPTION_PLAN_CODES = ['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY'];
 export const SUBSCRIPTION_PACKAGE_CODES = ['EXTRA_100','EXTRA_200','EXTRA_400','EXTRA_500','EXTRA_800','EXTRA_1600'];
@@ -472,10 +473,13 @@ async function requireDocumentLinks(client,tenantId,requestId,documents) {
  for(const name of ['quote','purchaseOrder','invoice']) {
   const document=documents?.[name];
   const fileId=historicalDocumentFileId(document);
-  if(document && (!fileId || !(await client.query("SELECT id FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean'",[fileId,tenantId])).rows[0]))
-   fail('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','Un documento comercial no está disponible en esta empresa.',409);
-  if(document && !await hasSubscriptionDocumentLink(client,{tenantId,requestId,fileId}))
-   fail('SUBSCRIPTION_DOCUMENT_LINK_REQUIRED','Revisa y vuelve a cargar el archivo de esta solicitud antes de continuar.',409);
+  if(document) {
+   const file=fileId?(await client.query("SELECT id,storage_provider,storage_key,byte_size,sha256 FROM file_objects WHERE id=$1 AND tenant_id=$2 AND entity_type='subscription_document' AND deleted_at IS NULL AND malware_status='clean' FOR SHARE",[fileId,tenantId])).rows[0]:null;
+   if(!file)fail('SUBSCRIPTION_DOCUMENT_UNAVAILABLE','Un documento comercial no está disponible en esta empresa.',409);
+   if(!await hasSubscriptionDocumentLink(client,{tenantId,requestId,fileId}))
+    fail('SUBSCRIPTION_DOCUMENT_LINK_REQUIRED','Revisa y vuelve a cargar el archivo de esta solicitud antes de continuar.',409);
+   await verifySubscriptionDocumentPhysical(file);
+  }
  }
 }
 async function validateDocuments(client,tenantId,requestId,documents,now=new Date()) {
@@ -564,8 +568,8 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  if(action==='documents'){
   if(!['REQUESTED','UNDER_REVIEW','APPROVED'].includes(request.status))fail('SUBSCRIPTION_REQUEST_STATE','No se pueden modificar documentos en este estado.');
   const updatedDocuments=normalizedDocuments(input.documents,request.documents);
-  await requireDocumentLinks(client,tenantId,request.id,updatedDocuments);
   const documents={...request.documents,...updatedDocuments};
+  await requireDocumentLinks(client,tenantId,request.id,documents);
   const row=(await client.query('UPDATE subscription_requests SET documents=$3::jsonb,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *',[tenantId,requestId,JSON.stringify(documents)])).rows[0];
   await audit(client,tenantId,userId,'subscription.request.documents',requestId,{documents:request.documents},{documents,reason});
   return requestView(row);
@@ -578,8 +582,9 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  // A company user can never reach this handler; global approval is audited separately
  // from company acceptance, which must be evidenced by the accepted quote.
  const updatedDocuments=input.documents?normalizedDocuments(input.documents,request.documents):null;
- if(updatedDocuments)await requireDocumentLinks(client,tenantId,request.id,updatedDocuments);
  let documents=updatedDocuments?{...request.documents,...updatedDocuments}:request.documents,effective=request.effective_at;
+ // Scheduling validates the full combined set below; do not read every object twice.
+ if(updatedDocuments&&action!=='schedule')await requireDocumentLinks(client,tenantId,request.id,documents);
  if(action==='schedule'){
   await validateDocuments(client,tenantId,request.id,documents,now);
   validateQuotedMonthlyPrice(request,documents);
