@@ -19,3 +19,13 @@
 @media(max-width:1120px){.nk-audit-table{min-width:900px}}
 @media(max-width:900px){.nk-audit-page{padding:var(--space-4)}.nk-audit-header{flex-direction:column}.nk-audit-control{grid-template-columns:repeat(2,1fr)}.nk-audit-filters{grid-template-columns:1fr}}
 @media(max-width:640px){.nk-audit-control{grid-template-columns:1fr}}
+
+@media (max-width: 767px) {
+  .nk-audit-table-card .nk-context-link,
+  .nk-audit-table-card .nk-button {
+    min-width: var(--nk-touch-min);
+    min-height: var(--nk-touch-min);
+    display: inline-flex;
+    align-items: center;
+  }
+}
