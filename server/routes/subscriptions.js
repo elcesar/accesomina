@@ -220,8 +220,9 @@ subscriptionRouter.patch('/subscriptions/admin/companies/:id/requests/:requestId
  const {result,pendingInvitation}=await withSubscriptionAdmin(async client=>{
   const result=await transitionSubscriptionRequest(client,{tenantId,requestId,userId:req.auth.userId,input});
   if(!result.tenantActivated)return {result,pendingInvitation:null};
-  const admin=(await client.query("SELECT t.company_name,t.rut,u.id,u.email,u.full_name FROM tenants t JOIN app_users u ON u.tenant_id=t.id WHERE t.id=$1 AND u.role='client_admin' AND u.active ORDER BY u.created_at LIMIT 1 FOR UPDATE",[tenantId])).rows[0];
-  if(!admin)return {result,pendingInvitation:null};
+  const administrators=(await client.query("SELECT t.company_name,t.rut,u.id,u.email,u.full_name FROM tenants t JOIN app_users u ON u.tenant_id=t.id WHERE t.id=$1 AND u.role='client_admin' AND u.active ORDER BY u.created_at FOR UPDATE",[tenantId])).rows;
+  const admin=administrators.find(user=>z.string().email().max(254).safeParse(user.email).success);
+  if(!admin)fail('SUBSCRIPTION_INITIAL_ADMIN_REQUIRED','La empresa necesita un administrador activo con correo válido antes de ejecutar la contratación inicial.',409);
   const invitation=await createUserInvitation(client,{tenantId,userId:admin.id,requestedBy:req.auth.userId});
   return {result,pendingInvitation:{admin,invitation}};
  },tenantId);
