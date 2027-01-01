@@ -299,3 +299,29 @@ test('popup Free espera MFA, no se repite al recargar y reaparece en un nuevo in
   const first = await page.evaluate(() => sessionStorage.getItem('nexo:login-instance')); await popup.getByRole('button', { name: 'Continuar', exact: true }).click(); await page.reload(); await expect(popup).not.toBeVisible(); expect(await page.evaluate(() => sessionStorage.getItem('nexo:login-instance'))).toBe(first)
   await page.getByRole('button', { name: 'Salir', exact: true }).click(); await expect(page.locator('#login-rut')).toBeVisible(); await login(); await expect(popup).toBeVisible(); expect(await page.evaluate(() => sessionStorage.getItem('nexo:login-instance'))).not.toBe(first)
 })
+
+for (const width of [375, 1440]) {
+  test(`textos y tablas de suscripciones son legibles y accesibles a ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const summary = summaryFixture()
+    summary.requests = [{ id: 'request-qa', type: 'UPGRADE', status: 'REQUESTED', createdAt: '2026-12-01T10:00:00Z', reason: 'Solicitud ficticia' }]
+    await fixture(page, { summary })
+    await page.route('**/api/subscription/audit?*', route => route.fulfill({ json: { events: [{ id: 'audit-qa', action: 'subscription.changed', createdAt: '2026-12-01T10:00:00Z', oldValue: { name: 'Antes' }, newValue: { name: 'Después' } }] } }))
+    await page.goto('/app/mi-plan')
+    await expect(page.getByText('Solicitud ficticia')).toBeVisible()
+    await page.getByText('Ver cambios', { exact: true }).click()
+    await expect(page.getByRole('table', { name: 'Condiciones antes y después de la actualización' })).toBeVisible()
+    const size = locator => locator.evaluateAll(nodes => nodes.map(node => Number.parseFloat(getComputedStyle(node).fontSize)))
+    const privateSizes = await size(page.locator('.nk-subscription-page small'))
+    expect(privateSizes.length).toBeGreaterThan(0)
+    expect(privateSizes.every(value => value >= 13)).toBe(true)
+    await openEditor(page, 'Purranque')
+    const adminSizes = await size(page.locator('.nk-subscription-admin small'))
+    expect(adminSizes.length).toBeGreaterThan(0)
+    expect(adminSizes.every(value => value >= 13)).toBe(true)
+    const headingSizes = await size(page.locator('.nk-subscription-admin h3'))
+    expect(headingSizes.length).toBeGreaterThan(0)
+    expect(headingSizes.every(value => value >= 13 && Number.isInteger(value))).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  })
+}
