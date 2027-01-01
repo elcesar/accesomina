@@ -5,6 +5,33 @@ const publicPages = Object.values(PUBLIC_PAGES).filter(page => (
   page.path !== '/crear-empresa' && (PUBLIC_PLANS_APPROVED || page.path !== '/planes')
 ))
 
+test('los títulos públicos usan roles tipográficos enteros por tramo', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.route('**/api/**', route => route.fulfill({ json: {} }))
+  const paths = [...new Set([...publicPages.map(section => section.path), '/crear-empresa'])]
+  for (const width of [320, 375, 768, 1024, 1199, 1200, 1280, 1366, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const path of paths) {
+      await test.step(`${path} a ${width}px`, async () => {
+        await page.goto(path)
+        const heading = page.locator('main .nk-public-section h1').first()
+        await expect(heading).toBeVisible()
+        const metrics = await heading.evaluate(element => ({
+          size: parseFloat(getComputedStyle(element).fontSize),
+          viewport: document.documentElement.clientWidth,
+          content: document.documentElement.scrollWidth,
+          token: getComputedStyle(document.documentElement).getPropertyValue(
+            innerWidth < 1200 ? '--nk-text-3xl' : '--nk-text-4xl',
+          ).trim(),
+        }))
+        expect(Number.isInteger(metrics.size)).toBe(true)
+        expect(metrics.size).toBe(parseFloat(metrics.token))
+        expect(metrics.content).toBeLessThanOrEqual(metrics.viewport + 1)
+      })
+    }
+  }
+})
+
 async function installPrivatePlanApi(page) {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname

@@ -819,7 +819,10 @@
 }
 
 /* Public views and paired fields share an explicit top alignment. */
-.nk-public-section h1 { color: var(--nk-ink); font-family: var(--nk-font-heading-family, Manrope, sans-serif); font-size: clamp(28px, 3vw, 44px); line-height: 1.15; }
+.nk-public-section h1 { color: var(--nk-ink); font-family: var(--nk-font-heading-family, Manrope, sans-serif); font-size: var(--nk-text-4xl); line-height: 1.15; }
+@media (max-width: 1199px) {
+  .nk-public-section h1 { font-size: var(--nk-text-3xl); }
+}
 .nk-public-form > label { align-content: start; grid-template-rows: auto var(--nk-control-min) auto; }
 .nk-public-form > label.wide { grid-template-rows: auto auto; }
 .nk-caption { color: #475569; font-size: 14px; }
