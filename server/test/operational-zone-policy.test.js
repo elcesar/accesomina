@@ -37,3 +37,13 @@ test('only explicit confirmation returns a server action to record the validated
   const result = planOperationalZoneUpdate({ currentCatalogs:{}, incomingCatalogs:{ operationalTimeZone:'Asia/Tokyo' }, explicitConfirmation:true });
   assert.deepEqual(result, { catalogs:{ operationalTimeZone:'Asia/Tokyo' }, confirmZone:'Asia/Tokyo' });
 });
+
+test('explicit confirmation accepts named IANA zones, not numeric UTC offsets', () => {
+  for (const zone of ['+03:00', '-03', '+0530']) {
+    assert.deepEqual(operationalZoneStatus({operationalTimeZone:zone}, zone), {effective:'America/Santiago', confirmed:false});
+    assert.throws(() => planOperationalZoneUpdate({incomingCatalogs:{operationalTimeZone:zone}, explicitConfirmation:true}), {code:'INVALID_OPERATIONAL_TIME_ZONE'});
+  }
+  for (const zone of ['UTC', 'Etc/GMT+3', 'America/Santiago']) {
+    assert.equal(planOperationalZoneUpdate({incomingCatalogs:{operationalTimeZone:zone}, explicitConfirmation:true}).confirmZone, zone);
+  }
+});

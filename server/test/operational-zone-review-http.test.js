@@ -94,6 +94,7 @@ test('zone settings, roles, restore, audit and RLS in isolated HTTP QA', { skip:
     assert.equal((await call('/api/settings/operational-time-zone/confirm',{account:'reader',method:'POST',body:{zone:'Europe/Madrid'}})).status,403);
     assert.equal((await backup('Europe/Madrid','reader')).status,403);
     assert.equal((await call('/api/settings/operational-time-zone/confirm',{method:'POST',body:{zone:'No/Such_Zone'}})).status,400);
+    assert.equal((await call('/api/settings/operational-time-zone/confirm',{method:'POST',body:{zone:'+03:00'}})).status,400);
     result = await call('/api/settings/operational-time-zone/confirm',{method:'POST',body:{zone:'Europe/Madrid'}});
     assert.equal(result.status,200);
     assert.deepEqual(result.body.operationalZone,{effective:'Europe/Madrid',confirmed:true});

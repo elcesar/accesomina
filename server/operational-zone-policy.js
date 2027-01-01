@@ -6,6 +6,9 @@ const record = value => value && typeof value === 'object' && !Array.isArray(val
 export function validOperationalZone(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
   const zone = value.trim();
+  // Recent Intl versions also accept numeric UTC offsets; require a named IANA zone
+  // so DST rules and browser/backend interpretation remain consistent.
+  if (/^[+-]/.test(zone)) return null;
   try { new Intl.DateTimeFormat('en-US', { timeZone: zone }).format(); return zone; }
   catch { return null; }
 }
