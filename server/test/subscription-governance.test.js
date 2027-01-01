@@ -48,7 +48,7 @@ before(async()=>{
 after(async()=>{if(server?.listening)await new Promise(resolve=>server.close(resolve));mock.restoreAll();await db?.close();await fs.rm(uploadDir,{recursive:true,force:true});});
 async function api(route,{account='super',method='GET',body}={}) {
  const response=await fetch(`${base}${route}`,{method,headers:{'x-qa-account':account,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
- const text=await response.text();return{status:response.status,body:text?JSON.parse(text):null};
+ const text=await response.text();return{status:response.status,body:text?JSON.parse(text):null,cacheControl:response.headers.get('cache-control')};
 }
 const operatorsPath='/subscriptions/admin/operators';
 const policiesPath='/subscriptions/admin/policies';
@@ -66,6 +66,34 @@ test('access is based on active global database identity and keeps delegated pro
  // A real role revoked after authentication is authoritative on the next call.
  await db.query("UPDATE app_users SET role='consulta' WHERE id=$1",[ids.super]);
  try{assert.equal((await api('/subscriptions/admin/access')).status,403);}finally{await db.query("UPDATE app_users SET role='domian_admin' WHERE id=$1",[ids.super]);}
+});
+test('only global decision makers see the live count of new requests without company data',async()=>{
+ const endpoint='/subscriptions/admin/new-request-count';
+ const initial=await api(endpoint);assert.equal(initial.status,200);assert.deepEqual(Object.keys(initial.body),['count']);
+ assert.equal(initial.cacheControl,'private, no-store');
+ for(const account of ['commercial','operations','unassigned','inactive','client','forgedSuper'])assert.equal((await api(endpoint,{account})).status,403,account);
+ const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' LIMIT 1")).rows[0];
+ const prefix='qa-count-'+randomUUID(),leadId=randomUUID();
+ try{
+  // Count independently of the historical limit and of the current inbox page.
+  await db.query(`INSERT INTO subscription_requests(tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+    SELECT $1::uuid,'UPGRADE','REQUESTED',$2::uuid,'{}'::jsonb,'Solicitud QA',$3::text||'-'||n,'qa'
+    FROM generate_series(1,507) AS n`,[ids.company,plan.id,prefix]);
+  await db.query(`INSERT INTO subscription_commercial_requests(id,company_name,rut,contact_name,contact_last_name,contact_email,phone,workers_quantity,requested_plan_code,proposal,terms_version,idempotency_key,payload_hash) VALUES($1,'Empresa QA','11.111.111-1','Persona','QA','qa@example.test','123',10,'LA_UNION','{}','qa',$2,'qa')`,[leadId,prefix]);
+  assert.equal((await api(endpoint)).body.count,initial.body.count+508);
+  const page=await api('/subscriptions/admin/requests-pending?limit=30');
+  assert.equal(page.status,200);assert.equal(page.body.items.length,30);assert.ok(page.body.nextCursor);
+  await db.query("UPDATE subscription_requests SET status='UNDER_REVIEW' WHERE idempotency_key=$1",[prefix+'-1']);
+  await db.query("UPDATE subscription_commercial_requests SET status='REJECTED' WHERE id=$1",[leadId]);
+  assert.equal((await api(endpoint)).body.count,initial.body.count+506);
+  // Revocation is checked with the current DB identity, not the stale session.
+  await db.query("UPDATE app_users SET role='consulta' WHERE id=$1",[ids.super]);
+  try{assert.equal((await api(endpoint)).status,403);}finally{await db.query("UPDATE app_users SET role='domian_admin' WHERE id=$1",[ids.super]);}
+ }finally{
+  await db.query('DELETE FROM subscription_requests WHERE tenant_id=$1 AND idempotency_key LIKE $2',[ids.company,prefix+'-%']);
+  await db.query('DELETE FROM subscription_commercial_requests WHERE id=$1',[leadId]);
+ }
+ assert.equal((await api(endpoint)).body.count,initial.body.count);
 });
 test('delegated commercial and operations profiles can read but cannot mutate subscriptions or nonpayment holds',async()=>{
  const companyPath=`/subscriptions/admin/companies/${ids.company}`;
