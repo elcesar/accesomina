@@ -8,6 +8,7 @@ on:
       - 'nexo-v2/src/components/ui/EmptyState*'
       - 'nexo-v2/e2e/qa-empty-state-consistency.spec.js'
       - 'nexo-v2/e2e/qa-empty-state-behavior.spec.js'
+      - 'nexo-v2/e2e/people-mobile-ux.spec.js'
       - '.github/workflows/qa-empty-state-85.yml'
   workflow_dispatch:
 
@@ -30,7 +31,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm run build
-      - run: pnpm exec playwright test e2e/qa-empty-state-consistency.spec.js e2e/qa-empty-state-behavior.spec.js --workers=1
+      - run: pnpm exec playwright test e2e/qa-empty-state-consistency.spec.js e2e/qa-empty-state-behavior.spec.js e2e/people-mobile-ux.spec.js --workers=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
