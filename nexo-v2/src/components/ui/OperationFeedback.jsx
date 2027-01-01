@@ -27,14 +27,21 @@ export default function OperationFeedback({ children }) {
       timerRef.current = setTimeout(() => setMessage(''), 8000)
     }
     const failed = event => setFailure(event.detail || { status: 503 })
+    const recovered = () => {
+      retryRef.current += 1
+      setFailure(null)
+      setRetrying(false)
+    }
     window.addEventListener('nexo:mutation-started', started)
     window.addEventListener('nexo:mutation-completed', completed)
     window.addEventListener('nexo:load-failed', failed)
+    window.addEventListener('nexo:state-load-succeeded', recovered)
     return () => {
       clearTimeout(timerRef.current)
       window.removeEventListener('nexo:mutation-started', started)
       window.removeEventListener('nexo:mutation-completed', completed)
       window.removeEventListener('nexo:load-failed', failed)
+      window.removeEventListener('nexo:state-load-succeeded', recovered)
     }
   }, [])
 

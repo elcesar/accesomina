@@ -164,3 +164,18 @@ test('Panel de control: 200 → error de red → 200 conserva datos y recupera s
   await expect(update).toBeEnabled()
   await expect(page).toHaveURL(/\/app$/)
 })
+
+test('Panel: Actualizar exitoso elimina el aviso de error previo', async ({ page }) => {
+  const api = await mockDashboardApi(page, { failureStatus: 503 })
+  await page.goto('/app')
+  await expect(metric(page, 'Personas registradas')).toContainText('2')
+  const update = page.getByRole('button', { name: 'Actualizar', exact: true })
+  api.armRefreshFailure()
+  await update.click()
+  const alert = page.locator('.nk-operation-feedback-error')
+  await expect(alert).toHaveCount(1)
+  await expect(update).toBeEnabled()
+  await update.click()
+  await expect(metric(page, 'Personas registradas')).toContainText('3')
+  await expect(alert).toHaveCount(0)
+})
