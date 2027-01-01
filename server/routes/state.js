@@ -1,3 +1,5 @@
+import { operationalDay, normalizeOperationalTimeZone } from '../../shared/operational-date.js';
+import { assignmentWriteDay } from '../operational-write-day.js';
 import { patchWorkerProfile, recordRevision } from '../worker-records.js';
 import fs from 'node:fs/promises';
 import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
@@ -16,7 +18,7 @@ import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS } from '../../sha
 import { materializeHelmetState, stampHelmetConfiguration } from '../../shared/helmet-policy.js';
 import { assertWorkerDocumentFileReferences, changedWorkerDocuments } from '../worker-document-evidence.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
-import { assertSubscriptionWorkerCapacity } from '../subscriptions.js';
+import { assertSubscriptionWorkerCapacity, lockSubscriptionTenant } from '../subscriptions.js';
 
 export const stateRouter = Router();
 const editors = allowRoles('domian_admin','client_admin','rrhh','prevencion','acreditacion');
@@ -323,6 +325,7 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   const versionConflict = new Error('MODULE_VERSION_CONFLICT');
   let result;
   try { result=await withTenant(req.auth.tenantId,async client=>{
+    if (requestedKeys.includes('asignaciones') && typeof req.auth.subscriptionManaged !== 'boolean') await lockSubscriptionTenant(client,req.auth.tenantId);
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:requestedKeys});
     await ensureModules(client,req.auth.tenantId,req.auth.userId);
     const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricted'])]:keys;
@@ -343,13 +346,16 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
       normalizeTenantState(current),
       { actorId:req.auth.userId }
     );
+    const today = requestedKeys.includes('asignaciones')
+      ? await assignmentWriteDay(client, req.auth.tenantId)
+      : operationalDay(new Date(), normalizeOperationalTimeZone(req.auth.operationalTimeZone));
     let clean;
     try {
-      clean = validateTenantState(normalized, { previousState: current });
+      clean = validateTenantState(normalized, { previousState: current, today });
     } catch (error) {
       // Legacy data can contain stale links from before modular state validation.
       // Allow append-only creation only after validating the new records and their direct links.
-      if (!validateAppendChanges(current, normalized, requestedKeys)) throw error;
+      if (!validateAppendChanges(current, normalized, requestedKeys, { today })) throw error;
       clean = sanitizeJson(normalized);
     }
     await assertAccreditationSnapshot(client,req.auth.tenantId,accreditation,current,clean,versions);

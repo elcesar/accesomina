@@ -49,7 +49,7 @@ export function AuthProvider({ children }) {
     // combine /auth/me from one cookie with /settings from another.
     const previous = current.current
     if (sameIdentity(previous, data) && readScope && !sessionScope.isSettingsCurrent(readScope)) {
-      data = { ...data, tenant: { ...data.tenant, operationalTimeZone: previous.tenant.operationalTimeZone } }
+      data = { ...data, tenant: { ...data.tenant, operationalTimeZone: previous.tenant.operationalTimeZone, operationalTimeZoneConfirmed: previous.tenant.operationalTimeZoneConfirmed } }
     }
     if (!sameIdentity(previous, data) && previous) applyTenantBranding({ theme: 'light' })
     const scope = sessionScope.accept(data)
@@ -173,9 +173,11 @@ export function AuthProvider({ children }) {
   }
 
   const commitOperationalSettings = useCallback((scope, result) => {
-    if (!current.current || !result?.catalogs || !Object.hasOwn(result.catalogs, 'operationalTimeZone') || !sessionScope.commitSettings(scope, result?.tenantId)) return false
-    const operationalTimeZone = setOperationalTimeZone(result?.catalogs?.operationalTimeZone)
-    const next = { ...current.current, tenant: { ...current.current.tenant, operationalTimeZone } }
+    const value = result?.operationalZone?.effective ?? result?.catalogs?.operationalTimeZone
+    if (!current.current || !value || !sessionScope.commitSettings(scope, result?.tenantId)) return false
+    const operationalTimeZone = setOperationalTimeZone(value)
+    const operationalTimeZoneConfirmed = result?.operationalZone?.confirmed ?? current.current.tenant.operationalTimeZoneConfirmed
+    const next = { ...current.current, tenant: { ...current.current.tenant, operationalTimeZone, operationalTimeZoneConfirmed } }
     current.current = next
     setSession(next)
     notifyOtherTabs('settings')

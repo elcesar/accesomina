@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { normalizeOperationalTimeZone } from '../../shared/operational-date.js';
+import { operationalZoneStatus } from '../operational-zone-policy.js';
 import rateLimit from 'express-rate-limit';
 import { query, withTenant } from '../db.js';
 import { getSubscriptionAccess } from '../subscription-permissions.js';
@@ -89,9 +89,10 @@ authRouter.post('/login', limiter, async (req, res) => {
   // Bind the zone to the authenticated tenant before issuing its cookie. A DB
   // failure is an auth failure, not evidence that the company uses Santiago.
   const zoneRow=await withTenant(tenant.id,async client=>(await client.query(
-    "SELECT catalogs->>'operationalTimeZone' AS operational_time_zone FROM tenant_settings WHERE tenant_id=$1",[tenant.id]
+    "SELECT s.catalogs->>'operationalTimeZone' AS operational_time_zone,c.zone AS confirmed_operational_zone FROM tenant_settings s LEFT JOIN tenant_operational_zone_confirmation c ON c.tenant_id=s.tenant_id WHERE s.tenant_id=$1",[tenant.id]
   )).rows[0]);
-  const operationalTimeZone=normalizeOperationalTimeZone(zoneRow?.operational_time_zone);
+  const operationalZone=operationalZoneStatus({operationalTimeZone:zoneRow?.operational_time_zone},zoneRow?.confirmed_operational_zone);
+  const operationalTimeZone=operationalZone.effective, operationalTimeZoneConfirmed=operationalZone.confirmed;
   const token = randomToken(), csrf = randomToken(24), expires = new Date(Date.now() + config.sessionTtlHours * 3600_000);
   await query(`INSERT INTO user_sessions (tenant_id,user_id,token_hash,csrf_token,ip_address,user_agent,expires_at,mfa_verified)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [tenant.id, user.id, sha256(token), csrf, clientIp(req), req.get('user-agent')?.slice(0, 500), expires,mfaVerified]);
@@ -101,7 +102,7 @@ authRouter.post('/login', limiter, async (req, res) => {
   });
   setSessionCookie(res, token);
   const subscriptionAdminEligible = await eligibleForGlobalSubscriptionAccess(tenant.id, user.id);
-  res.json({ csrfToken: csrf, user: { id: user.id, email: user.email, name: user.full_name, role: user.role, subscriptionAdminEligible, permissions:user.permissions||{modules:{}}, mustChangePassword:user.must_change_password,mfaEnabled:user.mfa_enabled,mfaEnrollmentRequired }, tenant: { id: tenant.id, name: tenant.company_name, operationalTimeZone } });
+  res.json({ csrfToken: csrf, user: { id: user.id, email: user.email, name: user.full_name, role: user.role, subscriptionAdminEligible, permissions:user.permissions||{modules:{}}, mustChangePassword:user.must_change_password,mfaEnabled:user.mfa_enabled,mfaEnrollmentRequired }, tenant: { id: tenant.id, name: tenant.company_name, operationalTimeZone, operationalTimeZoneConfirmed } });
 });
 
 authRouter.post('/forgot-password', passwordResetLimiter, async (req, res) => {
@@ -225,7 +226,7 @@ authRouter.post('/reset-password', passwordResetLimiter, async (req, res) => {
   return res.status(204).end();
 });
 
-authRouter.get('/me', authenticate, async (req, res) => {const result=await withTenant(req.auth.tenantId,client=>client.query('SELECT must_change_password,permissions,mfa_enabled FROM app_users WHERE id=$1',[req.auth.userId])),user=result.rows[0]||{};const subscriptionAdminEligible=await eligibleForGlobalSubscriptionAccess(req.auth.tenantId, req.auth.userId);res.json({ csrfToken: req.auth.csrfToken, user: { id: req.auth.userId, email: req.auth.email, name: req.auth.name, role: req.auth.role, subscriptionAdminEligible, permissions:user.permissions||{modules:{}}, mustChangePassword:user.must_change_password||false,mfaEnabled:user.mfa_enabled||false,mfaEnrollmentRequired:config.mfaRequired&&!user.mfa_enabled }, tenant: { id: req.auth.tenantId, name: req.auth.companyName, rut: req.auth.rut, operationalTimeZone: req.auth.operationalTimeZone } });});
+authRouter.get('/me', authenticate, async (req, res) => {const result=await withTenant(req.auth.tenantId,client=>client.query('SELECT must_change_password,permissions,mfa_enabled FROM app_users WHERE id=$1',[req.auth.userId])),user=result.rows[0]||{};const subscriptionAdminEligible=await eligibleForGlobalSubscriptionAccess(req.auth.tenantId, req.auth.userId);res.json({ csrfToken: req.auth.csrfToken, user: { id: req.auth.userId, email: req.auth.email, name: req.auth.name, role: req.auth.role, subscriptionAdminEligible, permissions:user.permissions||{modules:{}}, mustChangePassword:user.must_change_password||false,mfaEnabled:user.mfa_enabled||false,mfaEnrollmentRequired:config.mfaRequired&&!user.mfa_enabled }, tenant: { id: req.auth.tenantId, name: req.auth.companyName, rut: req.auth.rut, operationalTimeZone: req.auth.operationalTimeZone, operationalTimeZoneConfirmed:req.auth.operationalTimeZoneConfirmed } });});
 
 authRouter.post('/mfa/setup',authenticate,requireCsrf,async(req,res)=>{const {currentPassword}=req.body||{},result=await withTenant(req.auth.tenantId,client=>client.query('SELECT password_hash,password_salt,email,mfa_enabled FROM app_users WHERE id=$1',[req.auth.userId])),user=result.rows[0];if(!user||!await verifyPassword(currentPassword,user.password_salt,user.password_hash))return res.status(401).json({error:'INVALID_CREDENTIALS'});if(user.mfa_enabled)return res.status(409).json({error:'MFA_ALREADY_ENABLED'});const secret=generateTotpSecret(),encrypted=encryptJson({secret});await withTenant(req.auth.tenantId,client=>client.query('UPDATE app_users SET mfa_pending_secret_encrypted=$1,updated_at=now() WHERE id=$2',[encrypted,req.auth.userId]));const issuer=encodeURIComponent('Nexo Klar'),account=encodeURIComponent(`${req.auth.companyName}:${user.email}`);res.json({secret,otpauthUri:`otpauth://totp/${issuer}:${account}?secret=${secret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`});});
 

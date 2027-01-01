@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { normalizeOperationalTimeZone } from '../shared/operational-date.js';
+import { normalizeOperationalTimeZone, operationalDay } from '../shared/operational-date.js';
+import { operationalZoneStatus } from './operational-zone-policy.js';
 import { staffingAssignmentStage } from '../nexo-v2/src/services/staffing-coverage.js';
 import { hasActiveRestriction } from '../nexo-v2/src/services/worker-segments.js';
 import { verifiedWorkerSummary } from '../nexo-v2/src/services/verified-document-status.js';
@@ -29,6 +30,9 @@ export function enteringAccreditation(before, after) {
 // no database locks. The write transaction subsequently checks the snapshot.
 export async function prepareAccreditation({ auth, changes, withTenant, assertModuleAccess, assertEntityTypeAccess, assertSubscriptionFileAccess, statLocal, headS3, uploadDir, deadlineMs = 12000, clock = () => new Date() }) {
   if (!Object.hasOwn(changes, 'asignaciones')) return null;
+  // Resolve the authenticated tenant's civil day for every request; never a process-global zone.
+  const timeZone = normalizeOperationalTimeZone(auth.operationalTimeZone);
+  const today = operationalDay(clock(), timeZone);
   const snapshot = await withTenant(auth.tenantId, async client => {
     const states = (await client.query('SELECT module_key,data,version FROM tenant_module_state WHERE tenant_id=$1 AND module_key=ANY($2::text[])', [auth.tenantId, dependencies])).rows;
     const state = Object.fromEntries(states.map(x => [x.module_key, x.data]));
@@ -41,7 +45,7 @@ export async function prepareAccreditation({ auth, changes, withTenant, assertMo
     const restrictions = changes.restricted?.data ?? state.restricted;
     const targets = transitions.map(a => rows(workers).find(w => identity(w?.id) === identity(a.trabId)));
     if (targets.some(w => !w)) throw denied();
-    if (targets.some(w => w.bloqueado || w.restringido || /bloquead|restringid/.test(String(w.operationalStatus || w.disponibilidad || '').toLowerCase()) || hasActiveRestriction(w, rows(restrictions)))) throw denied();
+    if (targets.some(w => w.bloqueado || w.restringido || /bloquead|restringid/.test(String(w.operationalStatus || w.disponibilidad || '').toLowerCase()) || hasActiveRestriction(w, rows(restrictions), today))) throw denied();
     const ids = [...new Set(targets.flatMap(w => rows(w.workerItems).filter(item => workerComplianceRequirements(w).some(requirement => workerItemMatchesRequirement(item,requirement))).flatMap(workerDocumentFileIds)).filter(id => uuid.test(id)).map(id => id.toLowerCase()))];
     if (ids.length > 1000) throw denied('ACCREDITATION_TOO_MANY_EVIDENCES');
     const files = ids.length ? (await client.query('SELECT id,tenant_id,entity_type,storage_provider,storage_key,malware_status,deleted_at FROM file_objects WHERE tenant_id=$1 AND id=ANY($2::uuid[])', [auth.tenantId,ids])).rows : [];
@@ -49,7 +53,6 @@ export async function prepareAccreditation({ auth, changes, withTenant, assertMo
   });
   if (!snapshot) return null;
   // Request-scoped identity/zone from the authenticated tenant, never a process-global setter.
-  const timeZone = normalizeOperationalTimeZone(auth.operationalTimeZone);
   const statuses = {};
   let expired = false, timer;
   const verify = async () => {
@@ -89,8 +92,12 @@ export async function assertAccreditationSnapshot(client, tenantId, snapshot, cu
   // Recheck the operational zone under a row lock and the civil day after
   // metadata locks; an expiry at midnight between verification and write must not pass.
   const zoneRow = (await client.query("SELECT catalogs->>'operationalTimeZone' AS operational_time_zone FROM tenant_settings WHERE tenant_id=$1 FOR SHARE", [tenantId])).rows[0];
-  const effectiveZone = normalizeOperationalTimeZone(zoneRow?.operational_time_zone);
+  const effectiveZone = operationalZoneStatus({operationalTimeZone:zoneRow?.operational_time_zone},null).effective;
   if (effectiveZone !== snapshot.timeZone) throw denied('ACCREDITATION_VERSION_CONFLICT');
   const evaluatedAt = clock();
-  for (const worker of snapshot.targets) if (verifiedWorkerSummary(worker,snapshot.statuses,evaluatedAt,effectiveZone).checks.some(check => !check.status.ok)) throw denied();
+  const today = operationalDay(evaluatedAt, effectiveZone);
+  for (const worker of snapshot.targets) {
+    if (hasActiveRestriction(worker, rows(clean.restricted), today)) throw denied();
+    if (verifiedWorkerSummary(worker,snapshot.statuses,evaluatedAt,effectiveZone).checks.some(check => !check.status.ok)) throw denied();
+  }
 }

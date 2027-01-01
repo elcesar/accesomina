@@ -144,6 +144,9 @@ const ERROR_MESSAGES = {
   INVALID_TICKET_STATUS: 'El estado seleccionado para la solicitud de soporte no es válido.',
   TICKET_NOT_FOUND: 'No encontramos la solicitud de soporte.',
 
+  OPERATIONAL_SETTINGS_UNAVAILABLE: 'No se pudo validar la zona horaria de la empresa. Pide al administrador que la confirme en Configuración o contacte a soporte.',
+  INVALID_OPERATIONAL_TIME_ZONE: 'Ingresa una zona horaria válida que corresponda a tu empresa; si tienes dudas, consulta a soporte.',
+  OPERATIONAL_ZONE_CONFIRMATION_REQUIRED: 'Confirma el cambio de zona operacional en Configuración antes de continuar.',
   INVALID_LOGO_URL: 'La dirección del logo no es válida. Utiliza una dirección HTTPS.',
   INVALID_ALERT_THRESHOLDS: 'El plazo crítico de alertas no puede ser mayor que el plazo de advertencia.',
   UNKNOWN_PROVIDER: 'La integración seleccionada no está disponible.',

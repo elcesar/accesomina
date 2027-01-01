@@ -27,6 +27,11 @@ test('only advances with all required evidence available and an unchanged snapsh
  const f=fixture(); const snap=await prepareAccreditation(f.args);
  await assertAccreditationSnapshot(f.client,tenantId,snap,f.state,{...f.state,asignaciones:next},{trabajadores:1,asignaciones:1,restricted:1});
 });
+test('legacy whitespace around a valid non-Santiago zone does not create a false conflict',async()=>{
+ const f=fixture({zone:'Asia/Tokyo'}); const snap=await prepareAccreditation(f.args);
+ const legacyClient={query:async(sql,...args)=>sql.includes('tenant_settings')?{rows:[{operational_time_zone:' Asia/Tokyo '}]}:f.client.query(sql,...args)};
+ await assertAccreditationSnapshot(legacyClient,tenantId,snap,f.state,{...f.state,asignaciones:next},{trabajadores:1,asignaciones:1,restricted:1});
+});
 test('rejects missing, expired, restricted, forbidden and storage-failure evidence',async()=>{
  for(const f of [fixture({file:null}),fixture({person:{...worker,workerItems:worker.workerItems.slice(1)}}),fixture({person:{...worker,workerItems:worker.workerItems.map(x=>({...x,vence:'2000-01-01'}))}}),fixture({restrictions:[{workerId:'w',estado:'activa'}]}),fixture({permitted:false}),fixture({stat:async()=>{throw new Error('I/O')}})]) await assert.rejects(prepareAccreditation(f.args),{code:'ACCREDITATION_EVIDENCE_REQUIRED'});
 });

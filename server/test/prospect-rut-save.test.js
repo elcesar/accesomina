@@ -12,7 +12,9 @@ let db;
 
 before(async () => {
   db = new PGlite();
-  await db.exec(`CREATE TABLE tenant_module_state (tenant_id text, module_key text, data jsonb, version bigint DEFAULT 1, updated_by text, updated_at timestamptz DEFAULT now(), PRIMARY KEY (tenant_id,module_key));
+  await db.exec(`CREATE TABLE tenants (id text PRIMARY KEY,subscription_managed boolean,subscription_services jsonb,status text,is_domian_admin boolean,rut text,company_name text); INSERT INTO tenants(id,status) VALUES('qa-tenant','active');
+    CREATE TABLE tenant_settings (tenant_id text PRIMARY KEY,branding jsonb,modules jsonb,alerts jsonb,catalogs jsonb,updated_by text,updated_at timestamptz DEFAULT now());
+    CREATE TABLE tenant_module_state (tenant_id text, module_key text, data jsonb, version bigint DEFAULT 1, updated_by text, updated_at timestamptz DEFAULT now(), PRIMARY KEY (tenant_id,module_key));
     CREATE TABLE audit_log (tenant_id text,user_id text,entity_type text,entity_id text,action text,old_value jsonb,new_value jsonb);`);
   mock.method(pool, 'connect', async () => ({ query: (sql, params) => db.query(sql, params), release() {} }));
 });

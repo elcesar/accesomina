@@ -1,7 +1,7 @@
 import { query, withTenant } from './db.js';
 import { config } from './config.js';
 import { sha256 } from './security.js';
-import { normalizeOperationalTimeZone } from '../shared/operational-date.js';
+import { operationalZoneStatus } from './operational-zone-policy.js';
 import { hasReadSessionMismatch } from './session-binding.js';
 
 export const SESSION_COOKIE = '__Host-nexo_klar_session';
@@ -30,16 +30,19 @@ export async function authenticate(req, res, next) {
     if (hasReadSessionMismatch(req.method, expectedCsrf, session.csrf_token)) {
       return res.status(409).json({ error: 'SESSION_CHANGED' });
     }
-    const identity = await withTenant(session.tenant_id, client => client.query(`SELECT u.id,u.tenant_id,u.email,u.full_name,u.role,u.active,u.permissions,t.company_name,t.rut,t.status,t.subscription_managed,t.subscription_services,COALESCE(s.modules, '{}'::jsonb) AS tenant_modules,s.catalogs->>'operationalTimeZone' AS operational_time_zone
+    const identity = await withTenant(session.tenant_id, client => client.query(`SELECT u.id,u.tenant_id,u.email,u.full_name,u.role,u.active,u.permissions,t.company_name,t.rut,t.status,t.subscription_managed,t.subscription_services,COALESCE(s.modules, '{}'::jsonb) AS tenant_modules,s.catalogs->>'operationalTimeZone' AS operational_time_zone,c.zone AS confirmed_operational_zone
       FROM app_users u
       JOIN tenants t ON t.id=u.tenant_id
       LEFT JOIN tenant_settings s ON s.tenant_id=u.tenant_id
+      LEFT JOIN tenant_operational_zone_confirmation c ON c.tenant_id=u.tenant_id
       WHERE u.id=$1 AND u.tenant_id=$2`, [session.user_id, session.tenant_id]));
     const user = identity.rows[0];
     if (!user?.active || user.status !== 'active') { clearSessionCookie(res); return res.status(403).json({ error: 'ACCOUNT_DISABLED' }); }
     req.auth = { sessionId: session.id, csrfToken: session.csrf_token, mfaVerified:session.mfa_verified===true, tenantId: user.tenant_id, userId: user.id, email: user.email, name: user.full_name, role: user.role, permissions:user.permissions||{modules:{}}, tenantModules:user.tenant_modules||{}, companyName: user.company_name, rut: user.rut, subscriptionManaged:user.subscription_managed===true };
     req.auth.subscriptionServices=user.subscription_services||{};
-    req.auth.operationalTimeZone=normalizeOperationalTimeZone(user.operational_time_zone);
+    const operationalZone=operationalZoneStatus({operationalTimeZone:user.operational_time_zone},user.confirmed_operational_zone);
+    req.auth.operationalTimeZone=operationalZone.effective;
+    req.auth.operationalTimeZoneConfirmed=operationalZone.confirmed;
     query('UPDATE user_sessions SET last_seen_at=now() WHERE id=$1', [session.id]).catch(() => {});
     next();
   } catch (error) { next(error); }
