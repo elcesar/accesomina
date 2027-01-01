@@ -546,7 +546,7 @@ test('una mejora programada de empresa activa no muestra aviso de alta manual', 
 
 for (const terminalStatus of ['CANCELLED', 'REJECTED']) {
   test(`contratación inicial ${terminalStatus}: orienta a crear una solicitud nueva`, async ({ page }) => {
-    const company = { id:'qa-terminal-company', company_name:'Empresa QA terminal', rut:'11.111.111-1', status:'suspended', subscription_managed:true, initialSubscriptionStatus:terminalStatus, canRestorePendingInitial:false }
+    const company = { id:'qa-terminal-company', company_name:'Empresa QA terminal', rut:'11.111.111-1', status:'suspended', subscription_managed:true, initialSubscriptionStatus:terminalStatus, initialSubscriptionHasCurrentContract:false, canRestorePendingInitial:false }
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname
       const json = body => route.fulfill({ json:body })
@@ -561,6 +561,13 @@ for (const terminalStatus of ['CANCELLED', 'REJECTED']) {
     await page.goto('/app/administracion-clientes')
     await expect(page.getByText('Si no hay contrato vigente, se requiere una nueva solicitud inicial autorizada.', { exact:false })).toBeVisible()
     await expect(page.getByRole('link',{name:'Continuar contratación'})).toHaveAttribute('href','/app/administracion-planes?empresa=qa-terminal-company')
+    await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toHaveCount(0)
+    // An old terminal initial must not hide reactivation for a real contract.
+    company.initialSubscriptionHasCurrentContract=true
+    await page.reload()
+    await expect(page.getByText('Si no hay contrato vigente, se requiere una nueva solicitud inicial autorizada.', { exact:false })).toHaveCount(0)
+    await expect(page.getByRole('link',{name:'Continuar contratación'})).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'Activar',exact:true})).toBeVisible()
     await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toHaveCount(0)
   })
 }

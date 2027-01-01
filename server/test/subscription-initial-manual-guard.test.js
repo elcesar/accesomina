@@ -51,7 +51,8 @@ test('pending initial cannot execute automatically; authorized manual execution 
   assert.equal(manual.status,200);assert.equal(manual.body.status,'EXECUTED');assert.equal(f.invitationDeliveries.length,1);
   assert.equal((await f.db.query('SELECT count(*)::int AS n FROM user_invitations WHERE tenant_id=$1',[scheduled.tenant])).rows[0].n,1);
   for(const action of ['subscription.changed','tenant.activated_by_initial_subscription']) {
-   const audit=(await f.db.query('SELECT user_id FROM audit_log WHERE tenant_id=$1 AND action=$2',[scheduled.tenant,action])).rows[0];assert.equal(audit.user_id,QA_IDS.super);
+   const audit=(await f.db.query('SELECT user_id,new_value FROM audit_log WHERE tenant_id=$1 AND action=$2',[scheduled.tenant,action])).rows[0];assert.equal(audit.user_id,QA_IDS.super);
+   if(action==='subscription.changed')assert.equal(audit.new_value.approvedBy,QA_IDS.approver);
   }
   const repeat=await api(`/subscriptions/admin/companies/${scheduled.tenant}/requests/${scheduled.request}`,'PATCH',{action:'execute',reason:'Repetir ejecución ficticia'});
   assert.equal(repeat.status,200);assert.equal(f.invitationDeliveries.length,1);
@@ -95,6 +96,7 @@ test('pending initial cannot execute automatically; authorized manual execution 
   const currentContract=(await f.db.query('SELECT id FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[QA_IDS.tenant])).rows[0].id;
   assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'suspended'})).status,200);
   const companyList=await api('/tenants');assert.equal(companyList.body.find(row=>row.id===QA_IDS.tenant).canRestorePendingInitial,false);
+  assert.equal(companyList.body.find(row=>row.id===QA_IDS.tenant).initialSubscriptionHasCurrentContract,true);
   assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'pending'})).status,409);
   assert.equal((await api(`/tenants/${QA_IDS.tenant}`,'PATCH',{status:'active'})).status,200);
   assert.equal((await f.db.query('SELECT id FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[QA_IDS.tenant])).rows[0].id,currentContract);
@@ -128,6 +130,8 @@ test('pending initial cannot execute automatically; authorized manual execution 
   assert.deepEqual(await processDueSubscriptionRequests(QA_IDS.tenant),{executed:1,failed:0});
   assert.equal((await f.db.query('SELECT status FROM subscription_requests WHERE id=$1',[req.id])).rows[0].status,'EXECUTED');
   assert.equal(f.invitationDeliveries.length,2);
+  const upgradeAudit=(await f.db.query("SELECT user_id,new_value FROM audit_log WHERE tenant_id=$1 AND action='subscription.changed' AND entity_id=$2",[QA_IDS.tenant,req.id])).rows[0];
+  assert.equal(upgradeAudit.user_id,null);assert.equal(upgradeAudit.new_value.approvedBy,QA_IDS.approver);
 
  } finally { await f.close(); }
 });

@@ -49,8 +49,11 @@ function customerRequest(request){
  return {...request,documents,proposal:{...proposal,plan:customerOffer(proposal.plan),packages:(proposal.packages||[]).map(customerOffer),monthlyNetPrice:null,monthlyNetPriceUfCents:showUf?proposal.monthlyNetPriceUfCents:null}};
 }
 function customerAudit(page){
- const clean=value=>value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([key])=>!['monthlyPrice','monthlyPriceUfCents','postTrialPriceUfCents'].includes(key))):value;
- return {...page,events:(page.events||[]).map(event=>event.entityType==='subscription_catalog'?{...event,oldValue:clean(event.oldValue),newValue:clean(event.newValue)}:event)};
+ // The customer history never exposes internal commercial operator identifiers.
+ // Global subscription administrators retain the full values on /subscriptions/admin.
+ const clean=(value,catalog)=>value&&typeof value==='object'
+  ?Object.fromEntries(Object.entries(value).filter(([key])=>!['approvedBy','scheduledBy'].includes(key)&&(!catalog||!['monthlyPrice','monthlyPriceUfCents','postTrialPriceUfCents'].includes(key)))):value;
+ return {...page,events:(page.events||[]).map(event=>({...event,oldValue:clean(event.oldValue,event.entityType==='subscription_catalog'),newValue:clean(event.newValue,event.entityType==='subscription_catalog')}))};
 }
 // Company and operational users only need service status, not the agreement's
 // private reference or arbitrary historical metadata stored alongside it.
