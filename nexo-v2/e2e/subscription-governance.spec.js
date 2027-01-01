@@ -2,10 +2,10 @@ import { test, expect } from '@playwright/test'
 
 const allCapabilities = ['read', 'catalog.manage', 'operators.manage', 'policies.manage', 'requests.create', 'requests.review', 'requests.approve', 'requests.reject', 'requests.schedule', 'requests.cancel', 'requests.documents', 'requests.execute', 'services.manage', 'suspensions.suspend', 'suspensions.reactivate']
 const readOnlyCapabilities = ['read']
-async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policiesUnavailable = false, nonpayment = false, held = false } = {}) {
+async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policiesUnavailable = false, nonpayment = false, held = false, trial = false, paidFree = false } = {}) {
   const detailedHold = nonpayment && held ? { id: 'hold-qa', status: 'SUSPENDED_NONPAYMENT', effectiveAt: '2026-11-21T12:00:00.000Z', createdAt: '2026-11-21T12:00:00.000Z', reason: 'Factura vencida QA', billingReference: 'FAC-PRIVADA-QA-001' } : null
   const hold = profile === 'SUPER_ADMIN' ? detailedHold : detailedHold ? { id: detailedHold.id, status: detailedHold.status, effectiveAt: detailedHold.effectiveAt, createdAt: detailedHold.createdAt } : null
-  const state = { calls: [], policiesUnavailable, companies: nonpayment ? [{ id: 'company-qa', name: 'Empresa QA', rut: '13.848.379-7', managed: true }] : [], summary: nonpayment ? { legacy: false, managed: true, canOperate: !hold, contract: { id: 'contract-qa', planName: 'La Unión', status: hold ? hold.status : 'ACTIVE', monthlyNetPrice: 1000, currency: 'CLP', startsAt: '2026-11-01T12:00:00.000Z', endsAt: '2026-12-01T12:00:00.000Z', graceEndsAt: '2026-12-31T12:00:00.000Z' }, capacity: { base: 60, additional: 0, total: 60, used: 3, available: 57 }, requests: [], packages: [], separateServices: {}, nonpaymentHold: hold, nonpaymentHolds: hold ? [hold] : [] } : null, operators: [
+  const state = { calls: [], policiesUnavailable, companies: nonpayment ? [{ id: 'company-qa', name: 'Empresa QA', rut: '13.848.379-7', managed: true }] : [], summary: nonpayment ? { legacy: false, managed: true, canOperate: !hold, contract: { id: 'contract-qa', planCode: trial || paidFree ? 'FREE' : 'LA_UNION', commercialPhase: paidFree ? 'PAID' : trial ? 'TRIAL' : 'PAID', planName: trial || paidFree ? 'Semilla' : 'La Unión', status: hold ? hold.status : 'ACTIVE', monthlyNetPrice: 1000, currency: 'CLP', startsAt: '2026-11-01T12:00:00.000Z', endsAt: '2026-12-01T12:00:00.000Z', graceEndsAt: '2026-12-31T12:00:00.000Z' }, capacity: { base: 60, additional: 0, total: 60, used: 3, available: 57 }, requests: [], packages: [], separateServices: {}, nonpaymentHold: hold, nonpaymentHolds: hold ? [hold] : [] } : null, operators: [
     { userId: 'self', name: 'Responsable QA', email: 'responsable@ejemplo.test', role: 'domian_admin', active: true, profile: null },
     { userId: 'delegated', name: 'Persona QA', email: 'persona@ejemplo.test', role: 'consulta', active: true, profile: null },
   ], policies: capped ? Array.from({ length: 200 }, (_, index) => ({ id: `cancel-${203 - index}`, kind: 'CANCELLATION', version: 203 - index, status: 'DRAFT', noticeDays: null, retentionDays: null, reference: '', reason: 'Versión histórica QA' })) : [], latestVersions: { CANCELLATION: capped ? 203 : 0, RETENTION: capped ? 7 : 0 } }
@@ -159,4 +159,30 @@ test('Operaciones sólo consulta el estado de no pago y no las referencias comer
   await expect(page.getByText('FAC-PRIVADA-QA-001', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Factura vencida QA', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Tu perfil sólo puede consultar el estado. La reactivación corresponde al Administrador de Nexo Klar.', { exact: true })).toBeVisible()
+})
+
+for (const width of [375, 1440]) {
+  test(`gratuidad no ofrece suspensión por no pago (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 })
+    const state = await fixture(page, { nonpayment: true, trial: true })
+    await page.goto('/app/administracion-planes?vista=empresas&empresa=company-qa')
+    await page.getByText('Suspensión por no pago', { exact: true }).click()
+    await expect(page.getByText('La suspensión por no pago corresponde a contratos pagados.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Suspender por no pago', exact: true })).toHaveCount(0)
+    expect(state.calls.filter(call => call.path.endsWith('/nonpayment-suspensions') && call.method === 'POST')).toHaveLength(0)
+  })
+}
+test('continuidad pagada Semilla identifica empresa y contrato al confirmar', async ({ page }) => {
+  const state = await fixture(page, { nonpayment: true, paidFree: true })
+  await page.goto('/app/administracion-planes?vista=empresas&empresa=company-qa')
+  await page.getByText('Suspensión por no pago', { exact: true }).click()
+  await page.getByLabel('Motivo de no pago *').fill('Pago pendiente QA')
+  await page.getByLabel('Referencia de cobranza o factura *').fill('FAC-QA')
+  await page.getByRole('button', { name: 'Suspender por no pago', exact: true }).click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText('Empresa QA')
+  await expect(dialog).toContainText('13.848.379-7')
+  await expect(dialog).toContainText('Semilla')
+  await expect(dialog).toContainText('contract-qa')
+  expect(state.calls.filter(call => call.path.endsWith('/nonpayment-suspensions') && call.method === 'POST')).toHaveLength(0)
 })
