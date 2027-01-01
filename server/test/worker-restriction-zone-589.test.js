@@ -82,3 +82,9 @@ test('el error de configuración ausente orienta al administrador', async () => 
   assert.match(message, /administrador/i);
   assert.match(message, /configuración|soporte/i);
 });
+
+test('los errores de zona indican una acción clara al administrador', async () => {
+  const { friendlyApiError } = await import('../../nexo-v2/src/services/api.js');
+  assert.match(friendlyApiError('INVALID_OPERATIONAL_TIME_ZONE',400), /zona horaria.*válida/i);
+  assert.match(friendlyApiError('OPERATIONAL_ZONE_CONFIRMATION_REQUIRED',409), /confirma.*configuración/i);
+});
