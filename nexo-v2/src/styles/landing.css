@@ -544,6 +544,21 @@
   font: var(--nk-font-label);
 }
 
+/* The registration consent is a single, generously sized click target. */
+.nk-access-form label.nk-plan-consent {
+  display: flex;
+  align-items: flex-start;
+  min-height: var(--nk-touch-min);
+}
+
+.nk-access-form .nk-plan-consent input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
 /* Keep paired fields aligned when a specialized input renders helper/error text. */
 .nk-access-form-row > label {
   align-content: start;
