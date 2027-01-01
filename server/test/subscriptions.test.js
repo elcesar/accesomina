@@ -89,6 +89,9 @@ test('all five plans enforce exact hard worker capacity; inhabilitated/archive r
  await tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(20),workers(20),{now:NOW}));
  for(const [code,limit]of [['LA_UNION',60],['PURRANQUE',180],['FRUTILLAR',360],['PUERTO_OCTAY',720]]){
   if((await db.query('SELECT count(*)::int n FROM subscription_contracts')).rows[0].n)await db.exec('TRUNCATE subscription_contracts CASCADE');
+  // Each iteration emulates a separate existing legacy company: removing its
+  // fictitious contract must not leave a managed account with no contract.
+  await db.query('UPDATE tenants SET subscription_managed=false WHERE id=$1',[TENANT]);
   await paid(code);await tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(limit-1),workers(limit),{now:NOW}));
   await assert.rejects(()=>tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(limit),workers(limit+1),{now:NOW})),{code:'SUBSCRIPTION_WORKER_LIMIT'});
  }

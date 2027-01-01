@@ -211,7 +211,7 @@ function nonpaymentHoldView(row,{includeDetails=false,now=new Date()}={}) {
 }
 function safeAuditValue(value) {
  if(!value||typeof value!=='object')return null;
- const fields=['code','name','version','planCode','status','contractId','reason','effectiveAt','startsAt','endsAt','type','requiresPaidActivation','workerLimit','workersQuantity','monthlyPrice','pricingBasis','monthlyPriceUfCents','postTrialPriceUfCents','totalCapacity','trialMonths','active','displayOrder','workersAtRequest','description','ctaText','publicVisible','recommended','priceVisibility','taxRate','graceDays','warningPercent','criticalPercent','repeatable','stackable','maxQuantity','referenceFingerprint'];
+ const fields=['approvedBy','scheduledBy','code','name','version','planCode','status','contractId','reason','effectiveAt','startsAt','endsAt','type','requiresPaidActivation','workerLimit','workersQuantity','monthlyPrice','pricingBasis','monthlyPriceUfCents','postTrialPriceUfCents','totalCapacity','trialMonths','active','displayOrder','workersAtRequest','description','ctaText','publicVisible','recommended','priceVisibility','taxRate','graceDays','warningPercent','criticalPercent','repeatable','stackable','maxQuantity','referenceFingerprint'];
  const result=Object.fromEntries(fields.filter(k=>['string','number','boolean'].includes(typeof value[k])||value[k]===null).map(k=>[k,value[k]]));
  for(const field of ['publicFeatures','allowedUpgradeTargets'])if(Array.isArray(value[field]))result[field]=value[field].filter(v=>typeof v==='string');
  return result;
@@ -238,7 +238,7 @@ export async function getSubscriptionAuditPage(client,tenantId,{cursor,limit=200
    AND ($2::timestamptz IS NULL OR (a.created_at,a.id)<($2::timestamptz,$3::uuid))
   ORDER BY a.created_at DESC,a.id DESC LIMIT $4`,[tenantId,after?.at||null,after?.id||null,Number(limit)+1])).rows;
  const page=rows.slice(0,Number(limit)),last=page.at(-1);
- return {events:page.map(row=>({id:row.id,action:row.action,entityType:row.entity_type,entityId:row.entity_id,createdAt:iso(row.created_at),actorId:row.user_id,actorName:row.actor_name||'Sistema',requestedBy:row.requested_by||null,requesterName:row.requester_name||null,contractCreatedBy:row.contract_created_by||null,reason:row.new_value?.reason||row.old_value?.reason||'',oldValue:safeAuditValue(row.old_value),newValue:safeAuditValue(row.new_value)})),nextCursor:rows.length>Number(limit)?Buffer.from(JSON.stringify({at:last.cursor_created_at,id:last.id})).toString('base64url'):null};
+ return {events:page.map(row=>({id:row.id,action:row.action,entityType:row.entity_type,entityId:row.entity_id,createdAt:iso(row.created_at),actorId:row.user_id,actorName:row.user_id?(row.actor_name||'Usuario no disponible'):'Sistema',requestedBy:row.requested_by||null,requesterName:row.requester_name||null,contractCreatedBy:row.contract_created_by||null,reason:row.new_value?.reason||row.old_value?.reason||'',oldValue:safeAuditValue(row.old_value),newValue:safeAuditValue(row.new_value)})),nextCursor:rows.length>Number(limit)?Buffer.from(JSON.stringify({at:last.cursor_created_at,id:last.id})).toString('base64url'):null};
 }
 export async function getSubscriptionSummary(client,tenantId,{now=new Date(),includeAudit=false,includeEnforcementDetails=false}={}) {
  const tenant=(await client.query('SELECT id,subscription_managed,subscription_services,status,rut FROM tenants WHERE id=$1',[tenantId])).rows[0];
@@ -521,17 +521,21 @@ function validateQuotedMonthlyPrice(request,documents) {
   fail('SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH','El monto mensual neto de la cotización no coincide con la propuesta. Revisa la oferta y crea una nueva solicitud con el precio aprobado.',409);
 }
 
-export async function executeSubscriptionRequest(client,{tenantId,requestId,userId,reason='Ejecución programada de una solicitud previamente aprobada.',now=new Date()}) {
+export async function executeSubscriptionRequest(client,{tenantId,requestId,userId,executionOrigin='system',reason='Ejecución programada de una solicitud previamente aprobada.',now=new Date()}) {
  await lockSubscriptionTenant(client,tenantId);
  const request=(await client.query('SELECT * FROM subscription_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE',[tenantId,requestId])).rows[0];
  if(!request)fail('SUBSCRIPTION_REQUEST_NOT_FOUND','No encontramos la solicitud.',404);
  if(request.status==='EXECUTED')return requestView(request);
  if(!['SCHEDULED','EXECUTION_FAILED'].includes(request.status))fail('SUBSCRIPTION_REQUEST_STATE','La solicitud no está aprobada y programada.');
  if(new Date(request.effective_at)>new Date(now))fail('SUBSCRIPTION_NOT_DUE','Todavía no se cumple la fecha acordada.');
- const tenant=(await client.query('SELECT status FROM tenants WHERE id=$1',[tenantId])).rows[0];
- const activatesPendingInitial=tenant?.status==='pending'&&request.type==='INITIAL'&&request.source_contract_id===null;
- if(tenant?.status!=='active'&&!activatesPendingInitial)fail('SUBSCRIPTION_COMPANY_DISABLED','La empresa mantiene un bloqueo administrativo independiente.',403);
+ const tenant=(await client.query('SELECT status,subscription_managed FROM tenants WHERE id=$1',[tenantId])).rows[0];
  const current=await currentContract(client,tenantId);
+ const initialWithoutContract=request.type==='INITIAL'&&request.source_contract_id===null&&(tenant?.status==='pending'||(tenant?.subscription_managed&&!current));
+ const activatesPendingInitial=initialWithoutContract&&tenant?.status==='pending';
+ // A managed new company must return to pending and be activated only through
+ // the authenticated global route that creates its administrator invitation.
+ if(initialWithoutContract&&(!activatesPendingInitial||executionOrigin!=='manual'||!userId))fail('SUBSCRIPTION_INITIAL_MANUAL_REQUIRED','La contratación inicial requiere una empresa pendiente y ejecución manual por administración global.',409);
+ if(tenant?.status!=='active'&&!activatesPendingInitial)fail('SUBSCRIPTION_COMPANY_DISABLED','La empresa mantiene un bloqueo administrativo independiente.',403);
  if((current?.id||null)!==request.source_contract_id)fail('SUBSCRIPTION_SOURCE_CHANGED','La suscripción cambió después de revisar la solicitud. Requiere nueva revisión.');
  await validateDocuments(client,tenantId,request.id,request.documents,now);
  validateQuotedMonthlyPrice(request,request.documents);
@@ -540,15 +544,16 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  const start=new Date(request.effective_at);
  if(!trialContinuityStartAllowed(request,current,start))fail('SUBSCRIPTION_TRIAL_CONTINUITY_DATE','La continuidad pagada no puede comenzar antes del fin gratuito ni de la aprobación. Cancela y vuelve a tramitar la fecha.',409);
  const offer=request.proposal.pricingBasis==='UF'?{...request.proposal,monthlyNetPrice:request.documents.quote.netAmount,currency:'CLP',commercialCurrency:'UF',conversionMethod:'MANUAL_QUOTE_UNVERIFIED'}:request.proposal;
- const contract=await createContract(client,{tenantId,userId:userId||request.approved_by,offer,start,now,
+ const executionActor=executionOrigin==='manual'?userId||null:null;
+ const contract=await createContract(client,{tenantId,userId:executionActor,offer,start,now,
   anchorDay:request.type==='RENEWAL'&&!(isTrialPaidRenewal(request,current)&&start.getTime()>new Date(current.ends_at).getTime())?current?.anchor_day:undefined});
  if(activatesPendingInitial){
   const activated=(await client.query("UPDATE tenants SET status='active',updated_at=now() WHERE id=$1 AND status='pending' RETURNING id,status",[tenantId])).rows[0];
   if(!activated)fail('SUBSCRIPTION_COMPANY_DISABLED','No fue posible habilitar la empresa tras ejecutar la contratación inicial.',409);
-  await appendAudit(client,{tenantId,userId:userId||request.approved_by,entityType:'tenant',entityId:tenantId,action:'tenant.activated_by_initial_subscription',oldValue:{status:'pending'},newValue:{status:'active',contractId:contract.id,requestId}});
+  await appendAudit(client,{tenantId,userId:executionActor,entityType:'tenant',entityId:tenantId,action:'tenant.activated_by_initial_subscription',oldValue:{status:'pending'},newValue:{status:'active',contractId:contract.id,requestId}});
  }
  const result=(await client.query("UPDATE subscription_requests SET status='EXECUTED',executed_at=$3,result_contract_id=$4,last_error=NULL,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *",[tenantId,requestId,iso(now),contract.id])).rows[0];
- await audit(client,tenantId,userId||request.approved_by,request.type==='RENEWAL'?'subscription.renewed':'subscription.changed',requestId,current?{contractId:current.id}:null,{contractId:contract.id,proposal:request.proposal,reason});
+ await audit(client,tenantId,executionActor,request.type==='RENEWAL'?'subscription.renewed':'subscription.changed',requestId,current?{contractId:current.id}:null,{contractId:contract.id,proposal:request.proposal,reason,approvedBy:request.approved_by||null,scheduledBy:request.reviewed_by||null});
  return {...requestView(result),tenantActivated:activatesPendingInitial};
 }
 
@@ -559,7 +564,7 @@ export async function transitionSubscriptionRequest(client,{tenantId,requestId,u
  const action=text(input.action),reason=text(input.reason);
  if(reason.length<3||reason.length>2000)fail('SUBSCRIPTION_REASON_REQUIRED','Indica el motivo de la decisión.',400);
  if(action==='approve'&&request.requested_by===userId)fail('SUBSCRIPTION_SELF_APPROVAL_DENIED','La solicitud debe ser aprobada por una persona distinta de quien la creó.',403);
- if(action==='execute')return executeSubscriptionRequest(client,{tenantId,requestId,userId,reason,now});
+ if(action==='execute')return executeSubscriptionRequest(client,{tenantId,requestId,userId,executionOrigin:'manual',reason,now});
  if(action==='documents'){
   if(!['REQUESTED','UNDER_REVIEW','APPROVED'].includes(request.status))fail('SUBSCRIPTION_REQUEST_STATE','No se pueden modificar documentos en este estado.');
   const updatedDocuments=normalizedDocuments(input.documents,request.documents);
@@ -614,11 +619,16 @@ export async function refreshSubscriptionLifecycle(client,tenantId,{now=new Date
 }
 
 export async function processDueSubscriptionRequests(tenantId,{now=new Date()}={}) {
- const requests=await withTenant(tenantId,async client=>(await client.query("SELECT id FROM subscription_requests WHERE tenant_id=$1 AND status='SCHEDULED' AND effective_at<=$2 ORDER BY effective_at,id LIMIT 50",[tenantId,iso(now)])).rows);
+ const requests=await withTenant(tenantId,async client=>(await client.query("SELECT r.id FROM subscription_requests r JOIN tenants t ON t.id=r.tenant_id WHERE r.tenant_id=$1 AND r.status='SCHEDULED' AND r.effective_at<=$2 AND NOT (r.type='INITIAL' AND r.source_contract_id IS NULL AND (t.status='pending' OR (t.subscription_managed AND NOT EXISTS (SELECT 1 FROM subscription_contracts c WHERE c.tenant_id=t.id AND c.is_current)))) ORDER BY r.effective_at,r.id LIMIT 50",[tenantId,iso(now)])).rows);
  let executed=0,failed=0;
  for(const request of requests){
   try{await withTenant(tenantId,client=>executeSubscriptionRequest(client,{tenantId,requestId:request.id,now}));executed++;}
-  catch(error){failed++;await withTenant(tenantId,async client=>{await lockSubscriptionTenant(client,tenantId);await client.query("UPDATE subscription_requests SET status='EXECUTION_FAILED',last_error=$3,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND status='SCHEDULED'",[tenantId,request.id,String(error.code||'EXECUTION_FAILED').slice(0,100)]);});}
+  catch(error){
+   // The candidate list is outside the execution transaction. If the locked
+   // state now requires manual initial activation, leave it scheduled.
+   if(error.code==='SUBSCRIPTION_INITIAL_MANUAL_REQUIRED')continue;
+   failed++;await withTenant(tenantId,async client=>{await lockSubscriptionTenant(client,tenantId);await client.query("UPDATE subscription_requests SET status='EXECUTION_FAILED',last_error=$3,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND status='SCHEDULED'",[tenantId,request.id,String(error.code||'EXECUTION_FAILED').slice(0,100)]);});
+  }
  }
  return {executed,failed};
 }

@@ -73,6 +73,31 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   return contract;
  }
 
+ test('HTTP customer history hides commercial actor identifiers while global audit retains them and tenants stay isolated',async()=>{
+  const action='subscription.qa.actor-isolation';
+  const oldValue={approvedBy:QA_IDS.approver,scheduledBy:QA_IDS.super,status:'APPROVED'};
+  const newValue={approvedBy:QA_IDS.approver,scheduledBy:QA_IDS.super,status:'EXECUTED',reason:'Ejecución automática QA'};
+  for(const tenant of [QA_IDS.tenant,QA_IDS.legacy])await fixture.db.query("INSERT INTO audit_log(tenant_id,entity_type,entity_id,action,old_value,new_value) VALUES($1,'subscription',$1,$2,$3::jsonb,$4::jsonb)",[tenant,action,JSON.stringify(oldValue),JSON.stringify(newValue)]);
+  for(const path of ['/subscription','/subscription/audit']){
+   const result=await api(path);assert.equal(result.status,200);
+   const events=path.endsWith('/audit')?result.body.events:result.body.audit;
+   const event=events.find(row=>row.action===action);assert.ok(event);assert.equal(event.entityId,QA_IDS.tenant);
+   for(const value of [event.oldValue,event.newValue]){
+    assert.equal(Object.hasOwn(value,'approvedBy'),false);assert.equal(Object.hasOwn(value,'scheduledBy'),false);
+   }
+   assert.equal(event.newValue.status,'EXECUTED');assert.equal(event.newValue.reason,'Ejecución automática QA');
+   assert.equal(events.filter(row=>row.action===action).length,1);
+  }
+  assert.equal((await api(`/subscriptions/admin/companies/${QA_IDS.legacy}/audit`)).status,403);
+  for(const path of [`/subscriptions/admin/companies/${QA_IDS.tenant}`,`/subscriptions/admin/companies/${QA_IDS.tenant}/audit`]){
+   const result=await api(path,{account:'global'});assert.equal(result.status,200);
+   const events=path.endsWith('/audit')?result.body.events:result.body.audit;
+   const event=events.find(row=>row.action===action);assert.ok(event);assert.equal(event.entityId,QA_IDS.tenant);
+   for(const value of [event.oldValue,event.newValue]){assert.equal(value.approvedBy,QA_IDS.approver);assert.equal(value.scheduledBy,QA_IDS.super);}
+   assert.equal(events.filter(row=>row.action===action).length,1);
+  }
+  const legacy=await api('/subscription/audit',{account:'legacy'});assert.equal(legacy.status,200);const legacyEvents=legacy.body.events.filter(row=>row.action===action);assert.equal(legacyEvents.length,1);assert.equal(legacyEvents[0].entityId,QA_IDS.legacy);assert.equal(Object.hasOwn(legacyEvents[0].newValue,'approvedBy'),false);
+ });
  test('HTTP hides unapproved public plans while keeping private catalogue available',async()=>{
   const publicPlans=await api('/plans');assert.equal(publicPlans.status,404);assert.equal(publicPlans.body.error,'PUBLIC_PLANS_NOT_AVAILABLE');
   const publicRecommendation=await api('/plans/recommend',{method:'POST',body:{workers:850}});assert.equal(publicRecommendation.status,404);

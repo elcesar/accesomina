@@ -19,6 +19,7 @@ test('almacenamiento local de solo lectura: detecta ausencia, hash incorrecto y 
  await verifySubscriptionDocumentPhysical(document,{root});
  await assert.rejects(()=>verifySubscriptionDocumentPhysical({...document,sha256:'a'.repeat(64)},{root}),denied);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical({...document,storage_key:'archivo-qa-inexistente-629.pdf'},{root}),denied);
+ await assert.rejects(()=>verifySubscriptionDocumentPhysical(document,{root:path.join(root,'directorio-qa-inexistente-629')}),retry);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical({...document,storage_key:'/etc/passwd'},{root}),denied);
 });
 
@@ -33,12 +34,13 @@ test('S3 simulado: comprueba bytes, tamaño y errores sin revelar clave o contac
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client({Body:Readable.from([Buffer.alloc(bytes.length+1,120)])}),bucket:'qa-bucket'}),denied);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client(Object.assign(new Error('clave reservada qa/comercial.pdf'),{name:'NoSuchKey'})),bucket:'qa-bucket'}),denied);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client(Object.assign(new Error('clave reservada qa/comercial.pdf'),{name:'AccessDenied'})),bucket:'qa-bucket'}),retry);
+ await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client(Object.assign(new Error('almacenamiento no disponible'),{name:'NoSuchBucket',$metadata:{httpStatusCode:404}})),bucket:'qa-bucket'}),retry);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client(new Error('caída temporal qa/comercial.pdf')),bucket:'qa-bucket'}),retry);
  await assert.rejects(()=>verifySubscriptionDocumentPhysical(file,{client:client({}),bucket:''}),retry);
 });
 
 test('metadatos históricos desconocidos o tamaños excesivos se detienen de forma conservadora',async()=>{
- for(const value of [{...fakeFile,sha256:'qa'},{...fakeFile,byte_size:25*1024*1024+1},{...fakeFile,storage_key:''}])
+ for(const value of [{...fakeFile,sha256:'qa'},{...fakeFile,byte_size:25*1024*1024+1},{...fakeFile,byte_size:null},{...fakeFile,byte_size:''},{...fakeFile,storage_key:''}])
   await assert.rejects(()=>verifySubscriptionDocumentPhysical(value),denied);
 });
 

@@ -8,6 +8,7 @@ import { tenantErasureService } from '../tenant-erasure-service.js';
 import { createUploadIntentReviewRouter } from './upload-intent-review.js';
 import { deliverAccountApproval } from '../account-approval-email.js';
 import { activateInitialSubscription, createSubscriptionRequest, lockSubscriptionTenant } from '../subscriptions.js';
+import { hasEffectiveNonpaymentHold } from '../tenant-commercial-status.js';
 
 export const tenantsRouter=Router();
 tenantsRouter.use(allowRoles('domian_admin'));
@@ -43,10 +44,19 @@ function initialPlanSelection(value){
  return plan;
 }
 
+
+// Keep list and mutation responses consistent under the same tenant lock.
+async function initialSubscriptionSnapshot(client,tenantId){
+ return client.query("SELECT status,EXISTS(SELECT 1 FROM subscription_contracts WHERE tenant_id=$1 AND is_current) AS has_current_contract FROM subscription_requests WHERE tenant_id=$1 AND type='INITIAL' ORDER BY created_at DESC LIMIT 1",[tenantId]);
+}
+function canRestorePendingInitial(tenant,initial){
+ return Boolean(tenant.status==='suspended'&&tenant.subscription_managed&&initial&&!['EXECUTED','REJECTED','CANCELLED'].includes(initial.status)&&!initial.has_current_contract);
+}
+
 async function tenantOr404(id,res){const row=(await query('SELECT id,company_name,rut,admin_email,phone,status,is_domian_admin,subscription_managed,created_at,updated_at FROM tenants WHERE id=$1',[id])).rows[0];if(!row){res.status(404).json({error:'TENANT_NOT_FOUND'});return null;}return row;}
 function controlPayload(body={}){const planCode=text(body.planCode||'esencial'),defaults=plans[planCode];if(!defaults)return null;return {planCode,monthlyPriceClp:Math.max(0,Number(body.monthlyPriceClp)||0),setupPriceClp:Math.max(0,Number(body.setupPriceClp)||0),includedUsers:Math.max(1,Number(body.includedUsers)||defaults.users),includedWorkers:Math.max(0,Number(body.includedWorkers)||defaults.workers),storageLimitMb:Math.max(0,Number(body.storageLimitMb)||defaults.storage),enabledModules:Array.isArray(body.enabledModules)?body.enabledModules.slice(0,100):[],paymentStatus:text(body.paymentStatus||'cortesia'),renewalDate:date(body.renewalDate),discountPercent:Math.max(0,Math.min(100,Number(body.discountPercent)||0)),billingContact:text(body.billingContact).slice(0,200),accountOwner:text(body.accountOwner).slice(0,200),lifecycleStatus:text(body.lifecycleStatus||'activo'),suspensionReason:text(body.suspensionReason).slice(0,1000),graceUntil:date(body.graceUntil),readOnlyUntil:date(body.readOnlyUntil),offboardingAt:date(body.offboardingAt),onboardingStep:Math.max(1,Math.min(7,Number(body.onboardingStep)||1)),onboardingCompleted:body.onboardingCompleted===true,notes:text(body.notes).slice(0,5000)};}
 
-tenantsRouter.get('/',async(req,res)=>{const tenants=(await query('SELECT id,company_name,rut,admin_email,phone,status,is_domian_admin,subscription_managed,created_at,updated_at FROM tenants ORDER BY is_domian_admin DESC,created_at DESC')).rows;const rows=await Promise.all(tenants.map(async tenant=>{const data=await withTenant(tenant.id,async client=>{const [profile,users,sessions,tickets,initial]=await Promise.all([client.query('SELECT plan_code,payment_status,renewal_date,lifecycle_status,onboarding_step,onboarding_completed FROM tenant_commercial_profiles WHERE tenant_id=$1',[tenant.id]),client.query('SELECT count(*)::int AS active_users FROM app_users WHERE tenant_id=$1 AND active',[tenant.id]),client.query("SELECT count(*)::int AS active_sessions,max(last_seen_at) AS last_access_at FROM user_sessions WHERE tenant_id=$1 AND revoked_at IS NULL AND expires_at>now()",[tenant.id]),client.query("SELECT count(*)::int AS open_tickets FROM tenant_support_tickets WHERE tenant_id=$1 AND status NOT IN ('resuelto','cerrado')",[tenant.id]),client.query("SELECT status FROM subscription_requests WHERE tenant_id=$1 AND type='INITIAL' ORDER BY created_at DESC LIMIT 1",[tenant.id])]);return {...(profile.rows[0]||{}),...users.rows[0],...sessions.rows[0],...tickets.rows[0],initialSubscriptionStatus:initial.rows[0]?.status||null};});return {...tenant,...data};}));res.json(rows);});
+tenantsRouter.get('/',async(req,res)=>{const tenants=(await query('SELECT id,company_name,rut,admin_email,phone,status,is_domian_admin,subscription_managed,created_at,updated_at FROM tenants ORDER BY is_domian_admin DESC,created_at DESC')).rows;const rows=await Promise.all(tenants.map(async tenant=>{const data=await withTenant(tenant.id,async client=>{const [profile,users,sessions,tickets,initial,nonpaymentSuspended]=await Promise.all([client.query('SELECT plan_code,payment_status,renewal_date,lifecycle_status,onboarding_step,onboarding_completed FROM tenant_commercial_profiles WHERE tenant_id=$1',[tenant.id]),client.query('SELECT count(*)::int AS active_users FROM app_users WHERE tenant_id=$1 AND active',[tenant.id]),client.query("SELECT count(*)::int AS active_sessions,max(last_seen_at) AS last_access_at FROM user_sessions WHERE tenant_id=$1 AND revoked_at IS NULL AND expires_at>now()",[tenant.id]),client.query("SELECT count(*)::int AS open_tickets FROM tenant_support_tickets WHERE tenant_id=$1 AND status NOT IN ('resuelto','cerrado')",[tenant.id]),initialSubscriptionSnapshot(client,tenant.id),tenant.subscription_managed ? hasEffectiveNonpaymentHold(client,tenant.id) : Promise.resolve(false)]);return {...(profile.rows[0]||{}),...users.rows[0],...sessions.rows[0],...tickets.rows[0],initialSubscriptionStatus:initial.rows[0]?.status||null,initialSubscriptionHasCurrentContract:Boolean(initial.rows[0]?.has_current_contract),commercialNonpaymentSuspended:nonpaymentSuspended,canRestorePendingInitial:canRestorePendingInitial(tenant,initial.rows[0])};});return {...tenant,...data};}));res.json(rows);});
 
 tenantsRouter.post('/',async(req,res)=>{
  const companyName=text(req.body?.companyName),rut=text(req.body?.rut),adminName=text(req.body?.adminName),email=normalizeEmail(req.body?.email),phone=text(req.body?.phone);
@@ -128,7 +138,7 @@ tenantsRouter.post('/',async(req,res)=>{
 
 tenantsRouter.patch('/:id',async(req,res)=>{
   const status=req.body.status;
-  if(!['active','suspended'].includes(status))return res.status(400).json({error:'INVALID_STATUS'});
+  if(!['active','suspended','pending'].includes(status))return res.status(400).json({error:'INVALID_STATUS'});
   const before=await tenantOr404(req.params.id,res);
   if(!before)return;
   if(before.is_domian_admin&&status!=='active')return res.status(409).json({error:'DOMIAN_ACCOUNT_PROTECTED'});
@@ -136,17 +146,23 @@ tenantsRouter.patch('/:id',async(req,res)=>{
     const locked=await lockSubscriptionTenant(client,req.params.id);
     if(locked.is_domian_admin&&status!=='active')throw Object.assign(new Error('La cuenta global está protegida.'),{status:409,code:'DOMIAN_ACCOUNT_PROTECTED'});
     const approved=status==='active'&&locked.status==='pending';
-    // A paid initial request must complete its independently reviewed commercial
-    // workflow. Generic account activation must never consume Free or bypass it.
-    if(approved&&locked.subscription_managed){
+    // Check the commercial state, not just the prior tenant status. Otherwise a
+    // pending initial could be suspended and then activated without a contract.
+    if((status==='active'||status==='pending')&&locked.subscription_managed){
       const initialRequest=(await client.query("SELECT id,status FROM subscription_requests WHERE tenant_id=$1 AND type='INITIAL' ORDER BY created_at DESC LIMIT 1",[req.params.id])).rows[0];
-      if(initialRequest&&initialRequest.status!=='EXECUTED')throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING','La empresa tiene una contratación inicial sin ejecutar. No se puede activar ni consumir Free hasta resolverla explícitamente desde Planes y suscripciones.',409);
-    }
+      const current=(await client.query('SELECT id FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[req.params.id])).rows[0];
+      const unresolved=Boolean(initialRequest&&initialRequest.status!=='EXECUTED'&&!current);
+      const resumable=Boolean(initialRequest&&!['EXECUTED','REJECTED','CANCELLED'].includes(initialRequest.status)&&!current);
+      if(status==='active'&&unresolved)throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING','La empresa tiene una contratación inicial sin ejecutar. Restablece su estado pendiente y continúa la contratación desde Planes y suscripciones.',409);
+      if(status==='pending'&&!(locked.status==='suspended'&&resumable))throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING_RESTORE_INVALID','Solo se puede retomar una contratación inicial suspendida y sin contrato.',409);
+    }else if(status==='pending')throw tenantInputError('SUBSCRIPTION_INITIAL_PENDING_RESTORE_INVALID','Solo se puede retomar una contratación inicial suspendida y sin contrato.',409);
     const result=(await client.query('UPDATE tenants SET status=$2,updated_at=now() WHERE id=$1 RETURNING id,company_name,rut,admin_email,status,is_domian_admin,subscription_managed,updated_at',[req.params.id,status])).rows[0];
     // The benefit begins at first valid approval, not while registration waits.
     if(approved&&locked.subscription_managed)await activateInitialSubscription(client,{tenantId:req.params.id,userId:req.auth.userId});
     await appendAudit(client,{tenantId:req.params.id,userId:req.auth.userId,entityType:'tenant',entityId:req.params.id,action:`tenant.${status}`,oldValue:locked,newValue:result});
-    return {tenant:result,approved};
+    // Derive the action from the same locked state; the UI must not retain a stale flag.
+    const initial=(await initialSubscriptionSnapshot(client,req.params.id)).rows[0];
+    return {tenant:{...result,initialSubscriptionStatus:initial?.status||null,initialSubscriptionHasCurrentContract:Boolean(initial?.has_current_contract),canRestorePendingInitial:canRestorePendingInitial(result,initial)},approved};
   });
   if(status==='suspended')await query('UPDATE user_sessions SET revoked_at=now() WHERE tenant_id=$1',[req.params.id]);
   let approvalEmail=null;

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { config } from './config.js';
@@ -23,18 +23,28 @@ export function commercialVerificationError(error) {
 // ownership certificate or a guarantee against subsequent storage changes.
 export async function verifySubscriptionDocumentPhysical(file,{client=s3,root=config.uploadDir,bucket=config.aws.bucket,expectedBytes}={}) {
  const expectedHash=String(file?.sha256||'').toLowerCase();
- const expectedSize=Number(file?.byte_size);
+ const sizeMetadata=file?.byte_size;
+ const sizeKnown=typeof sizeMetadata==='number'||typeof sizeMetadata==='bigint'||typeof sizeMetadata==='string'&&/^\d+$/.test(sizeMetadata);
+ const expectedSize=sizeKnown?Number(sizeMetadata):NaN;
  const key=String(file?.storage_key||'');
  if(!/^[a-f0-9]{64}$/.test(expectedHash)||!Number.isSafeInteger(expectedSize)||expectedSize<0||expectedSize>MAX_DOCUMENT_BYTES||!key||
    (expectedBytes!==undefined&&(!Buffer.isBuffer(expectedBytes)||expectedBytes.length!==expectedSize)))throw unavailable();
  const signal=AbortSignal.timeout(10000);
+ let stream,onAbort;
+ const within=(base,target)=>{const relative=path.relative(base,target);return Boolean(relative)&&relative!=='..'&&!relative.startsWith(`..${path.sep}`)&&!path.isAbsolute(relative);};
  try {
-  let stream;
   if(file.storage_provider==='local') {
-   const base=await realpath(root);
-   const target=await realpath(path.resolve(base,key));
-   const relative=path.relative(base,target);
-   if(!relative||relative==='..'||relative.startsWith(`..${path.sep}`)||path.isAbsolute(relative))throw unavailable();
+   // A missing or inaccessible storage root is an infrastructure failure,
+   // not evidence that this particular document disappeared.
+   let base;
+   try{base=await realpath(root);if(!(await stat(base)).isDirectory())throw unverified();}catch{throw unverified();}
+   const candidate=path.resolve(base,key);
+   if(!within(base,candidate))throw unavailable();
+   const target=await realpath(candidate);
+   if(!within(base,target))throw unavailable();
+   const metadata=await stat(target);
+   if(!metadata.isFile()||metadata.size!==expectedSize)throw unavailable();
+   signal.throwIfAborted();
    stream=createReadStream(target,{signal});
   } else if(file.storage_provider==='s3') {
    if(!bucket)throw unverified();
@@ -42,10 +52,13 @@ export async function verifySubscriptionDocumentPhysical(file,{client=s3,root=co
    if(object.ContentLength!==undefined&&Number(object.ContentLength)!==expectedSize){object.Body?.destroy?.();throw unavailable();}
    stream=object.Body;
    if(!stream||typeof stream[Symbol.asyncIterator]!=='function')throw unverified();
-   signal.addEventListener('abort',()=>stream.destroy?.(),{once:true});
+   onAbort=()=>stream.destroy?.(signal.reason);
+   signal.addEventListener('abort',onAbort,{once:true});
+   signal.throwIfAborted();
   } else throw unverified();
   let size=0;const digest=createHash('sha256');
   for await(const chunk of stream) {
+   signal.throwIfAborted();
    const bytes=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
    const previousSize=size;
    size+=bytes.length;
@@ -53,10 +66,15 @@ export async function verifySubscriptionDocumentPhysical(file,{client=s3,root=co
    if(expectedBytes&&!bytes.equals(expectedBytes.subarray(previousSize,size))){stream.destroy?.();throw unavailable();}
    digest.update(bytes);
   }
+  signal.throwIfAborted();
   if(size!==expectedSize||digest.digest('hex')!==expectedHash)throw unavailable();
  } catch(error) {
   if(error?.code==='SUBSCRIPTION_DOCUMENT_PHYSICAL_UNAVAILABLE'||error?.code==='SUBSCRIPTION_DOCUMENT_VERIFICATION_UNAVAILABLE')throw error;
+  if(error?.name==='NoSuchBucket'||signal.aborted)throw unverified();
   if(error?.code==='ENOENT'||error?.name==='NoSuchKey'||error?.name==='NotFound'||error?.$metadata?.httpStatusCode===404)throw unavailable();
   throw unverified();
+ } finally {
+  if(onAbort)signal.removeEventListener('abort',onAbort);
+  stream?.destroy?.();
  }
 }
