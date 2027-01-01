@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeOperationalTimeZone, operationalDay } from '../shared/operational-date.js';
+import { operationalZoneStatus } from './operational-zone-policy.js';
 import { staffingAssignmentStage } from '../nexo-v2/src/services/staffing-coverage.js';
 import { hasActiveRestriction } from '../nexo-v2/src/services/worker-segments.js';
 import { verifiedWorkerSummary } from '../nexo-v2/src/services/verified-document-status.js';
@@ -91,7 +92,7 @@ export async function assertAccreditationSnapshot(client, tenantId, snapshot, cu
   // Recheck the operational zone under a row lock and the civil day after
   // metadata locks; an expiry at midnight between verification and write must not pass.
   const zoneRow = (await client.query("SELECT catalogs->>'operationalTimeZone' AS operational_time_zone FROM tenant_settings WHERE tenant_id=$1 FOR SHARE", [tenantId])).rows[0];
-  const effectiveZone = normalizeOperationalTimeZone(zoneRow?.operational_time_zone);
+  const effectiveZone = operationalZoneStatus({operationalTimeZone:zoneRow?.operational_time_zone},null).effective;
   if (effectiveZone !== snapshot.timeZone) throw denied('ACCREDITATION_VERSION_CONFLICT');
   const evaluatedAt = clock();
   const today = operationalDay(evaluatedAt, effectiveZone);

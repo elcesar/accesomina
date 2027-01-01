@@ -96,6 +96,25 @@ test('API drops a settings PUT response received after logout before notifying s
   }
 })
 
+test('confirmation from an old tenant is discarded after switching accounts', async () => {
+  const originalFetch = globalThis.fetch
+  const delayed = deferred()
+  try {
+    sessionScope.accept(session('A', 'csrf-a'))
+    setCsrf('csrf-a')
+    globalThis.fetch = async () => delayed.promise
+    const pending = api.post('/settings/operational-time-zone/confirm', { zone:'Asia/Tokyo' })
+    sessionScope.accept(session('B', 'csrf-b'))
+    setCsrf('csrf-b')
+    delayed.resolve(json({ tenantId:'A', operationalZone:{ effective:'Asia/Tokyo', confirmed:true } }))
+    await assert.rejects(pending, { code:'STALE_SESSION' })
+  } finally {
+    globalThis.fetch = originalFetch
+    setCsrf(null)
+    sessionScope.invalidate()
+  }
+})
+
 
 test('server read pin rejects cookie changes without changing the write CSRF contract', () => {
   assert.equal(hasReadSessionMismatch('GET', 'csrf-A', 'csrf-B'), true)

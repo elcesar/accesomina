@@ -18,7 +18,7 @@ import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS } from '../../sha
 import { materializeHelmetState, stampHelmetConfiguration } from '../../shared/helmet-policy.js';
 import { assertWorkerDocumentFileReferences, changedWorkerDocuments } from '../worker-document-evidence.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
-import { assertSubscriptionWorkerCapacity } from '../subscriptions.js';
+import { assertSubscriptionWorkerCapacity, lockSubscriptionTenant } from '../subscriptions.js';
 
 export const stateRouter = Router();
 const editors = allowRoles('domian_admin','client_admin','rrhh','prevencion','acreditacion');
@@ -325,6 +325,7 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   const versionConflict = new Error('MODULE_VERSION_CONFLICT');
   let result;
   try { result=await withTenant(req.auth.tenantId,async client=>{
+    if (typeof req.auth.subscriptionManaged !== 'boolean') await lockSubscriptionTenant(client,req.auth.tenantId);
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:requestedKeys});
     await ensureModules(client,req.auth.tenantId,req.auth.userId);
     const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricted'])]:keys;

@@ -168,6 +168,7 @@ function AppLayoutContent() {
         <div className="nk-app-content">
           <Header branding={branding} menuOpen={mobileMenuOpen} menuButtonRef={menuButtonRef} onToggleMenu={() => setMobileMenuOpen(value => !value)} />
           <main className="nk-app-main" data-page-domain={domain || undefined}>
+            {session?.tenant?.operationalTimeZoneConfirmed === false && <div className="nk-form-message" role="status">Zona operacional sin confirmar. Se usa {session.tenant.operationalTimeZone} temporalmente. {['client_admin','domian_admin'].includes(session?.user?.role) ? <Link to="/app/configuracion">Confirmar en Configuración</Link> : 'Solicita al administrador de tu empresa que la confirme.'}</div>}
             {domain && <div className="nk-page-domain nk-app-page-domain">{domain}</div>}
             <OperationFeedback><ModuleOutlet /></OperationFeedback>
             <FreePlanNotice />

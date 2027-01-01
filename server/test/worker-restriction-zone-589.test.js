@@ -71,8 +71,7 @@ test('bloquea la zona vigente por empresa y usa la zona final del respaldo', asy
   assert.equal(await assignmentWriteDay(client('America/Santiago'), 'A', {
     clock: instant, importedSettings: { catalogs: { operationalTimeZone: 'Asia/Tokyo' } },
   }), '2027-01-01');
-  await assert.rejects(assignmentWriteDay({ query: async () => ({ rows: [] }) }, 'A', { clock: instant }),
-    error => error.code === 'OPERATIONAL_SETTINGS_UNAVAILABLE' && error.status === 409);
+  assert.equal(await assignmentWriteDay({ query: async () => ({ rows: [] }) }, 'A', { clock: instant }), '2026-12-31');
 });
 
 

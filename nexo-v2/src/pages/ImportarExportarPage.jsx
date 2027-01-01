@@ -228,8 +228,8 @@ export default function ImportarExportarPage() {
     clearImportFeedback()
     try {
       if (backupImport) {
-        await api.upload('/data-transfer/import/backup', file, { mode: 'replace' })
-        setMessage('Respaldo restaurado correctamente.')
+        const result = await api.upload('/data-transfer/import/backup', file, { mode: 'replace' })
+        setMessage(result?.zonePreserved ? 'Respaldo restaurado. La zona operacional de la empresa se conservó porque la del respaldo era distinta o no válida. Puedes confirmarla o cambiarla en Configuración.' : 'Respaldo restaurado correctamente.')
       } else {
         const result = await api.upload(`/data-transfer/import/${importType}`, file, { mode })
         const count = result?.imported ?? result?.rows ?? result?.rowCount ?? result?.count

@@ -12,7 +12,7 @@ if (dbUrl) {
   }
 }
 
-test('zone updates and assignment validation serialize on settings; missing row fails closed', { skip: !dbUrl, timeout: 15000 }, async () => {
+test('tenant lock serializes zone updates and assignment validation even without settings', { skip: !dbUrl, timeout: 15000 }, async () => {
   const pool = new pg.Pool({ connectionString: dbUrl });
   const a = await pool.connect(), b = await pool.connect();
   const id = crypto.randomUUID(), missingId = crypto.randomUUID();
@@ -24,24 +24,39 @@ test('zone updates and assignment validation serialize on settings; missing row 
     await pool.query('INSERT INTO tenant_settings(tenant_id,catalogs) VALUES($1,$2::jsonb)', [id, JSON.stringify({ operationalTimeZone:'America/Santiago' })]);
 
     await a.query('BEGIN');
+    await a.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [id]);
     await a.query('UPDATE tenant_settings SET catalogs=$2::jsonb WHERE tenant_id=$1', [id, JSON.stringify({ operationalTimeZone:'Asia/Tokyo' })]);
     await b.query('BEGIN');
     await b.query("SET LOCAL lock_timeout = '200ms'");
-    await assert.rejects(assignmentWriteDay(b, id, { clock }), error => error.code === '55P03');
+    await assert.rejects(b.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [id]), error => error.code === '55P03');
     await b.query('ROLLBACK');
     await a.query('COMMIT');
 
     await b.query('BEGIN');
+    await b.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [id]);
     assert.equal(await assignmentWriteDay(b, id, { clock }), '2027-01-01');
     await a.query('BEGIN');
     await a.query("SET LOCAL lock_timeout = '200ms'");
-    await assert.rejects(a.query('UPDATE tenant_settings SET catalogs=$2::jsonb WHERE tenant_id=$1', [id, JSON.stringify({ operationalTimeZone:'America/Santiago' })]), error => error.code === '55P03');
+    await assert.rejects(a.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [id]), error => error.code === '55P03');
     await a.query('ROLLBACK');
     await b.query('COMMIT');
 
     await b.query('BEGIN');
-    await assert.rejects(assignmentWriteDay(b, missingId, { clock }), error => error.code === 'OPERATIONAL_SETTINGS_UNAVAILABLE');
-    await b.query('ROLLBACK');
+    await b.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [missingId]);
+    assert.equal(await assignmentWriteDay(b, missingId, { clock }), '2026-12-31');
+    await a.query('BEGIN');
+    await a.query("SET LOCAL lock_timeout = '200ms'");
+    await assert.rejects(a.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [missingId]), error => error.code === '55P03');
+    await a.query('ROLLBACK');
+    await b.query('COMMIT');
+    await a.query('BEGIN');
+    await a.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [missingId]);
+    await a.query('INSERT INTO tenant_settings(tenant_id,catalogs) VALUES($1,$2::jsonb)', [missingId, JSON.stringify({ operationalTimeZone:'Asia/Tokyo' })]);
+    await a.query('COMMIT');
+    await b.query('BEGIN');
+    await b.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [missingId]);
+    assert.equal(await assignmentWriteDay(b, missingId, { clock }), '2027-01-01');
+    await b.query('COMMIT');
   } finally {
     a.release(); b.release(); await pool.end();
   }

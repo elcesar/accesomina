@@ -24,6 +24,9 @@ jobs:
       NODE_ENV: test
       DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_accreditation_qa
       ACCREDITATION_QA_DATABASE_URL: postgres://qa:disposable-qa-only@127.0.0.1:5432/nexo_accreditation_qa
+      ZONE_QA_ISOLATED_CI: '1'
+      NEXO_ZONE_ISOLATED_QA: '1'
+      NEXO_ZONE_MIGRATION: database/postgres/043_tenant_operational_zone_confirmation.sql
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,4 +35,16 @@ jobs:
       - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node server/scripts/migrate.js
-      - run: node --test server/test/accreditation-guard.test.js server/test/accreditation-http-pg.test.js server/test/operational-write-day-pg.test.js server/test/worker-restriction-zone-589.test.js
+      - run: node --test server/test/accreditation-guard.test.js server/test/accreditation-http-pg.test.js server/test/operational-write-day-pg.test.js server/test/operational-zone-confirmation-pg.test.js server/test/operational-zone-review-http.test.js server/test/operational-zone-policy.test.js server/test/operational-session-scope.test.js server/test/worker-restriction-zone-589.test.js
+  operational-zone-interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm --dir nexo-v2 install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir nexo-v2 exec playwright install --with-deps chromium
+      - run: pnpm --dir nexo-v2 exec playwright test e2e/operational-zone-confirmation.spec.js --workers=1
