@@ -559,7 +559,7 @@ for (const terminalStatus of ['CANCELLED', 'REJECTED']) {
       return json({})
     })
     await page.goto('/app/administracion-clientes')
-    await expect(page.getByText('La solicitud inicial fue cancelada o rechazada.', { exact:false })).toBeVisible()
+    await expect(page.getByText('Si no hay contrato vigente, se requiere una nueva solicitud inicial autorizada.', { exact:false })).toBeVisible()
     await expect(page.getByRole('link',{name:'Continuar contratación'})).toHaveAttribute('href','/app/administracion-planes?empresa=qa-terminal-company')
     await expect(page.getByRole('button',{name:'Retomar contratación pendiente'})).toHaveCount(0)
   })
