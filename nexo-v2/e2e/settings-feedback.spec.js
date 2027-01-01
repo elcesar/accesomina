@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 
 const session = {
   user: { id: 'settings-admin', nombre: 'Administradora QA', role: 'client_admin' },
-  tenant: { id: 'settings-tenant', name: 'Empresa QA' },
+  tenant: { id: 'settings-tenant', name: 'Empresa QA', operationalTimeZone: 'America/Santiago' },
   csrfToken: 'settings-qa-csrf',
 }
 
@@ -49,7 +49,7 @@ async function mockSettingsApi(page, outcomes = {}) {
     const path = new URL(request.url()).pathname
     if (request.method() === 'GET') {
       if (path === '/api/auth/me') return json(route, session)
-      if (path === '/api/settings') return json(route, { settings, integrations })
+      if (path === '/api/settings') return json(route, { tenantId: session.tenant.id, settings, integrations })
       if (path === '/api/users') return json(route, [user])
       if (path === '/api/subscription') return json(route, { legacy: true, canOperate: true })
       if (path === '/api/subscriptions/admin/access') return json(route, { capabilities: [] })
@@ -71,7 +71,7 @@ async function mockSettingsApi(page, outcomes = {}) {
         : { status: 200, body: user }
     const outcome = next(key, fallback)
     if (outcome.waitFor) await outcome.waitFor
-    return json(route, outcome.body, outcome.status)
+    return json(route, key === 'settings' && outcome.status === 200 ? { ...outcome.body, tenantId: session.tenant.id } : outcome.body, outcome.status)
   })
 
   return { calls }

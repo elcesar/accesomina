@@ -94,7 +94,7 @@ export default function BodegasPage() {
     <div className="nk-warehouses-page">
       <header className="nk-page-header nk-warehouses-header">
         <div className="nk-page-heading">
-          <h1 className="nk-page-title">Bodegas y almacenes</h1>
+          <h1 className="nk-page-title">Bodegas</h1>
           <p className="nk-page-description">Administra bodegas, ubicaciones internas, responsables y existencias distribuidas por ubicación.</p>
         </div>
         <div className="nk-page-header-actions">

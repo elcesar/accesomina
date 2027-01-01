@@ -18,7 +18,7 @@ const PAGE_DOMAINS = [
   },
   {
     label: 'Terceros',
-    prefixes: ['/app/subcontratos', '/app/convenios', '/app/personal-contratista', '/app/habilitaciones-contratistas', '/app/evaluacion-desempeno'],
+    prefixes: ['/app/subcontratos', '/app/convenios', '/app/personal-contratista', '/app/habilitaciones-contratistas', '/app/personas-empresas-colaboradoras', '/app/habilitaciones-empresas-colaboradoras', '/app/evaluacion-desempeno'],
   },
   {
     label: 'Cumplimiento y calidad',

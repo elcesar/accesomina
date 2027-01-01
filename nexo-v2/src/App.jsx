@@ -1,9 +1,9 @@
 import AppErrorBoundary from './components/ui/AppErrorBoundary.jsx'
-import { createBrowserRouter, createRoutesFromElements, RouterProvider, Outlet, Route, Navigate, useParams } from 'react-router-dom'
+import { createBrowserRouter, createRoutesFromElements, RouterProvider, Outlet, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import { AuthProvider, useAuth } from './services/auth.jsx'
 import AppLayout from './components/layout/AppLayout.jsx'
 import LandingPage from './pages/LandingPage.jsx'
-import { PUBLIC_PAGES, PUBLIC_PLANS_APPROVED } from './config/public-pages.js'
+import { PUBLIC_PAGES, PUBLIC_PLANS_VISIBLE } from './config/public-pages.js'
 import LoginPage from './pages/LoginPage.jsx'
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx'
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx'
@@ -100,6 +100,11 @@ function LegacyClientAccreditationRedirect() {
   return <Navigate to="/app/habilitacion-cliente" replace />
 }
 
+function LegacyCompanyRouteRedirect({ to }) {
+  const { search, hash, state } = useLocation()
+  return <Navigate to={{ pathname: to, search, hash }} state={state} replace />
+}
+
 
 function AuthShell() {
   return (
@@ -113,8 +118,8 @@ function AuthShell() {
 const router = createBrowserRouter(createRoutesFromElements(
   <Route element={<AuthShell />}>
 
-          {Object.values(PUBLIC_PAGES).filter(page => PUBLIC_PLANS_APPROVED || page.path !== '/planes').map(page => <Route key={page.path} path={page.path} element={<LandingPage />} />)}
-          {!PUBLIC_PLANS_APPROVED && <Route path="/planes" element={<Navigate to="/contacto" replace />} />}
+          {Object.values(PUBLIC_PAGES).filter(page => PUBLIC_PLANS_VISIBLE || page.path !== '/planes').map(page => <Route key={page.path} path={page.path} element={<LandingPage />} />)}
+          {!PUBLIC_PLANS_VISIBLE && <Route path="/planes" element={<Navigate to="/contacto" replace />} />}
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
           <Route path="/recuperar-contrasena" element={<PublicRoute><ForgotPasswordPage /></PublicRoute>} />
           <Route path="/restablecer-contrasena" element={<PublicRoute><ResetPasswordPage /></PublicRoute>} />
@@ -146,8 +151,10 @@ const router = createBrowserRouter(createRoutesFromElements(
             <Route path="credenciales" element={<CredencialesPage />} />
             <Route path="subcontratos" element={<TercerosSubcontratosPage />} />
             <Route path="convenios" element={<ConveniosPage />} />
-            <Route path="personal-contratista" element={<PersonalEmpresaServiciosPage />} />
-            <Route path="habilitaciones-contratistas" element={<HabilitacionesCumplimientoPage />} />
+            <Route path="personas-empresas-colaboradoras" element={<PersonalEmpresaServiciosPage />} />
+            <Route path="habilitaciones-empresas-colaboradoras" element={<HabilitacionesCumplimientoPage />} />
+            <Route path="personal-contratista" element={<LegacyCompanyRouteRedirect to="/app/personas-empresas-colaboradoras" />} />
+            <Route path="habilitaciones-contratistas" element={<LegacyCompanyRouteRedirect to="/app/habilitaciones-empresas-colaboradoras" />} />
             <Route path="evaluacion-desempeno" element={<EvaluacionDesempenoPage />} />
             <Route path="acreditacion-empresa" element={<CumplimientoCorporativoPage />} />
             <Route path="habilitacion-cliente" element={<HabilitacionClientePage />} />

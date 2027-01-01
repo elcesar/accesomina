@@ -1,3 +1,5 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
+import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { localDate } from '../services/calendar-date.js'
 import { useEffect, useMemo, useState } from 'react'
@@ -61,7 +63,7 @@ const MODULES = {
   personalContratista: { label: 'Trabajadores de la empresa colaboradora', get: state => rows(state.personalContratista) },
   habilitaciones: { label: 'Habilitaciones', get: state => rows(state.habilitaciones) },
   evaluaciones: { label: 'Evaluaciones', get: state => rows(state.evaluaciones) },
-  alertas: { label: 'Alertas operacionales', get: state => operationalAlerts(state) },
+  alertas: { label: 'Alertas operacionales', get: (state,evidence) => operationalAlerts(state,evidence) },
 }
 
 const CATEGORIES = [
@@ -99,26 +101,34 @@ function downloadCsv(category, collections, onlyKey) {
 }
 
 export default function ReportesPage() {
+  const operationalCalendar = useOperationalCalendar()
   const [state, setState] = useState({})
   const [categoryId, setCategoryId] = useState('ejecutivos')
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
+  const [bookStatus, setBookStatus] = useState('loading')
 
   const load = async () => {
-    setLoading(true); setNotice('')
+    setLoading(true); setNotice(''); setBookStatus('loading')
     try {
-      const [result, workBookEntries] = await Promise.all([api.get('/state'), api.get('/work-books/entries')])
-      setState({ ...(result?.state || result || {}), workBookEntries: rows(workBookEntries) })
+      const [stateResult, bookResult] = await Promise.allSettled([api.get('/state'), api.get('/work-books/entries')])
+      if (stateResult.status === 'rejected') throw stateResult.reason
+      const result = stateResult.value
+      const bookStatus = bookResult.status === 'fulfilled' ? 'available' : bookResult.reason?.status === 403 ? 'denied' : 'error'
+      setBookStatus(bookStatus)
+      setState({ ...(result?.state || result || {}), workBookEntries: bookResult.status === 'fulfilled' ? rows(bookResult.value) : [] })
     }
-    catch (error) { setNotice(error?.message || 'No fue posible cargar la información.') }
+    catch (error) { setState({}); setBookStatus('error'); setNotice(error?.message || 'No fue posible cargar la información.') }
     finally { setLoading(false) }
   }
 
   useEffect(() => { load() }, [])
 
+  const evidence = useEvidenceAvailability(rows(state.trabajadores))
   const selected = CATEGORIES.find(item => item.id === categoryId) || CATEGORIES[0]
-  const collections = useMemo(() => selected.modules.map(key => [key, MODULES[key].get(state)]), [selected, state])
+  const collections = useMemo(() => selected.modules.map(key => [key, MODULES[key].get(state,evidence.files)]), [selected, state,evidence.files,operationalCalendar])
   const total = collections.reduce((sum, [, items]) => sum + items.length, 0)
+  const partialCategory = selected.modules.includes('libroObra') && bookStatus !== 'available'
 
   return (
     <section className="nk-module-page nk-reports-page">
@@ -128,34 +138,37 @@ export default function ReportesPage() {
           <p>Consulta indicadores y descarga información por categoría, respetando el ownership de cada módulo.</p>
         </div>
         <div className="nk-module-actions">
-          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={load} disabled={loading}><IconRefresh size={16} /> Actualizar</ActionButton>
-          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-primary" onClick={() => downloadCsv(selected, collections)} disabled={loading || total === 0}><IconDownload size={16} /> Descargar categoría</ActionButton>
+          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" onClick={() => { evidence.retry(); load() }} disabled={loading}><IconRefresh size={16} /> Actualizar</ActionButton>
+          <ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-primary" onClick={() => downloadCsv(selected, collections)} disabled={loading || total === 0}><IconDownload size={16} /> {partialCategory ? 'Descargar categoría parcial' : 'Descargar categoría'}</ActionButton>
         </div>
       </header>
 
-      {notice && <p className="nk-form-message">{notice}</p>}
+      {notice && <p className="nk-form-message" role="alert">{notice}</p>}
+      {!notice && bookStatus === 'denied' && <p role="status">Libro de Obra no está disponible con los permisos o la contratación actuales. Los demás reportes siguen disponibles; la categoría comercial y su descarga excluyen Libro de Obra.</p>}
+      {!notice && bookStatus === 'error' && <p role="alert">No fue posible cargar Libro de Obra. Los demás reportes siguen disponibles; la categoría comercial y su descarga excluyen Libro de Obra. Usa Actualizar para reintentar.</p>}
 
+      {evidence.canVerify === false && <p role="status">La disponibilidad documental no es verificable con tus permisos.</p>}
       <div className="nk-report-summary">
         <article className="nk-dashboard-metric"><IconCategory size={22} /><div><b>{CATEGORIES.length}</b><span>Categorías</span></div></article>
         <article className="nk-dashboard-metric teal"><IconChartBar size={22} /><div><b>{selected.name}</b><span>Categoría activa</span></div></article>
         <article className="nk-dashboard-metric amber"><IconStack2 size={22} /><div><b>{selected.modules.length}</b><span>Módulos incluidos</span></div></article>
-        <article className="nk-dashboard-metric"><IconFiles size={22} /><div><b>{loading ? '—' : total}</b><span>Registros disponibles</span></div></article>
+        <article className="nk-dashboard-metric"><IconFiles size={22} /><div><b>{loading ? '—' : total}</b><span>{partialCategory ? 'Registros disponibles (parcial)' : 'Registros disponibles'}</span></div></article>
       </div>
 
       <div className="nk-report-categories" role="tablist" aria-label="Categorías de reportes">
         {CATEGORIES.map(item => {
-          const count = item.modules.reduce((sum, key) => sum + MODULES[key].get(state).length, 0)
-          return <button type="button" role="tab" aria-selected={item.id === categoryId} className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => setCategoryId(item.id)}><b>{item.name}</b><span>{loading ? '…' : count}</span></button>
+          const count = item.modules.reduce((sum, key) => sum + MODULES[key].get(state,evidence.files).length, 0)
+          return <button type="button" role="tab" aria-selected={item.id === categoryId} className={item.id === categoryId ? 'active' : ''} key={item.id} onClick={() => setCategoryId(item.id)}><b>{item.name}</b><span>{loading ? '…' : `${count}${item.modules.includes('libroObra') && bookStatus !== 'available' ? ' (parcial)' : ''}`}</span></button>
         })}
       </div>
 
       <section className="nk-report-workspace">
-        <header><div><h2>{selected.name}</h2><p>{selected.description}</p></div><span className="nk-report-total">{loading ? 'Cargando…' : `${total} registros`}</span></header>
+        <header><div><h2>{selected.name}</h2><p>{selected.description}</p></div><span className="nk-report-total">{loading ? 'Cargando…' : `${total} registros${partialCategory ? ' (parcial)' : ''}`}</span></header>
         {loading ? <p className="nk-report-loading">Cargando datos…</p> : (
           <div className="nk-report-grid">
             {collections.map(([key, items]) => (
               <article key={key} className="nk-report-card">
-                <div className="nk-report-card-head"><div><b>{MODULES[key].label}</b><strong>{items.length}</strong></div><button type="button" className="nk-report-download" onClick={() => downloadCsv(selected, collections, key)} disabled={!items.length} title={`Descargar ${MODULES[key].label}`}><IconDownload size={15} /></button></div>
+                <div className="nk-report-card-head"><div><b>{MODULES[key].label}</b><strong>{key === 'libroObra' && bookStatus !== 'available' ? 'No disponible' : items.length}</strong></div><button type="button" className="nk-report-download" onClick={() => downloadCsv(selected, collections, key)} disabled={!items.length} title={`Descargar ${MODULES[key].label}`}><IconDownload size={15} /></button></div>
               </article>
             ))}
           </div>

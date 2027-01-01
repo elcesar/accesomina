@@ -1,24 +1,29 @@
 // Shared worker catalogs. Values preserve stored records; labels define the visible vocabulary.
 export const WORKER_SPECIALTIES = [
-  { value: 'Mecánico Industrial', label: 'Mecánico industrial' },
-  { value: 'Soldador 6G', label: 'Soldador 6G' },
-  { value: 'Eléctrico', label: 'Eléctrico' },
+  { value: 'Mecánico Industrial', label: 'Mecánico/a industrial' },
+  { value: 'Soldador 6G', label: 'Soldador/a 6G' },
+  { value: 'Eléctrico', label: 'Eléctrico/a' },
   { value: 'Instrumentista', label: 'Instrumentista' },
   { value: 'Rigger', label: 'Rigger' },
-  { value: 'Calderero', label: 'Calderero' },
-  { value: 'Maestro Andamios', label: 'Maestro andamios' },
-  { value: 'Operador de equipos', label: 'Operador de equipos' },
+  { value: 'Calderero', label: 'Calderero/a' },
+  { value: 'Maestro Andamios', label: 'Maestro/a andamios' },
+  { value: 'Operador de equipos', label: 'Operador/a de equipos' },
   { value: 'Prevencionista', label: 'Prevencionista' },
-  { value: 'Supervisor', label: 'Supervisor' },
-  { value: 'Técnico electrónico', label: 'Técnico electrónico' },
-  { value: 'Pintor industrial', label: 'Pintor industrial' },
-  { value: 'Operadora', label: 'Operadora' },
+  { value: 'Supervisor', label: 'Supervisor/a' },
+  { value: 'Técnico electrónico', label: 'Técnico/a electrónico/a' },
+  { value: 'Pintor industrial', label: 'Pintor/a industrial' },
+  { value: 'Operadora', label: 'Operador/a' },
   { value: 'Enfermero/a', label: 'Enfermero/a' },
-  { value: 'Paramédico', label: 'Paramédico' },
-  { value: 'Conductor', label: 'Conductor' },
-  { value: 'Administrativo', label: 'Administrativo' },
-  { value: 'Otro', label: 'Otro' },
+  { value: 'Paramédico', label: 'Paramédico/a' },
+  { value: 'Conductor', label: 'Conductor/a' },
+  { value: 'Administrativo', label: 'Administrativo/a' },
+  { value: 'Otro', label: 'Otra especialidad' },
 ]
+
+export function workerSpecialtyLabel(value) {
+  const raw = String(value || '').trim()
+  return WORKER_SPECIALTIES.find(item => item.value === raw)?.label || raw
+}
 
 export const WORKER_REGIMENS = [
   { value: '5x2', label: '5×2' },

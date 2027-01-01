@@ -78,10 +78,10 @@ function Field({ label, children, wide = false }) {
   )
 }
 
-function ModalNuevoTurno({ trabajadores, mantenciones, canSchedule, saving, recovering, conflictBlocked, error, onSave, onClose, onRefresh }) {
+function ModalNuevoTurno({ trabajadores, mantenciones, canSchedule, saving, recovering, conflictBlocked, error, onSave, onClose, onRefresh, openerRef }) {
   const [form, setForm] = useState({
-    trabId: trabajadores[0]?.id || '',
-    mantId: mantenciones[0]?.id || '',
+    trabId: '',
+    mantId: '',
     regimen: '7x7',
     turno: 'día',
     fecha: hoy(),
@@ -92,16 +92,64 @@ function ModalNuevoTurno({ trabajadores, mantenciones, canSchedule, saving, reco
   })
 
   const set = (key, value) => setForm(current => ({ ...current, [key]: value }))
-  const missingFields = [!form.trabId && 'persona', !form.mantId && 'orden de servicio', !form.fecha && 'fecha'].filter(Boolean)
+  const missingFields = [!form.trabId && 'la persona', !form.mantId && 'la orden de servicio', !form.fecha && 'la fecha'].filter(Boolean)
   const canSave = canSchedule && !conflictBlocked && !recovering && missingFields.length === 0
   const busy = saving || recovering
   const busyReason = recovering ? RECOVERING_REASON : SAVING_REASON
-  const disabledReason = !canSchedule ? PERMISSION_REASON : busy ? busyReason : conflictBlocked ? CONFLICT_BLOCKED_REASON : `Completa ${missingFields.join(', ')} antes de guardar la jornada.`
+  const dialogRef = useRef(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const opener = openerRef.current
+    const dialog = dialogRef.current
+    const closeButton = dialog?.querySelector('.nk-turnos-close:not([disabled])')
+    const initialFocus = closeButton || dialog
+    initialFocus?.focus()
+    return () => { if (opener?.isConnected && !opener.disabled) opener.focus() }
+  }, [openerRef])
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    // During save/recovery all interactive controls are disabled; retain focus in the dialog.
+    if (busy) dialog?.focus()
+
+    const keydown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!busy) onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || !dialog) return
+      const nodes = Array.from(dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]'))
+        .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length)
+      if (!nodes.length) {
+        event.preventDefault()
+        dialog.focus()
+        return
+      }
+      const first = nodes[0], last = nodes[nodes.length - 1], active = document.activeElement
+      if ((event.shiftKey && active === first) || (!event.shiftKey && active === last)
+        || active === dialog || !dialog.contains(active)) {
+        event.preventDefault()
+        const next = event.shiftKey ? last : first
+        next.focus()
+      }
+    }
+    document.addEventListener('keydown', keydown, true)
+    return () => document.removeEventListener('keydown', keydown, true)
+  }, [busy])
+
+  const missingFieldsText = missingFields.length <= 1
+    ? missingFields.join('')
+    : `${missingFields.slice(0, -1).join(', ')} y ${missingFields.at(-1)}`
+  const disabledReason = !canSchedule ? PERMISSION_REASON : busy ? busyReason : conflictBlocked ? CONFLICT_BLOCKED_REASON : `Completa ${missingFieldsText} antes de guardar la jornada.`
   const close = () => { if (!busy) onClose() }
 
   return (
     <div className="nk-dialog-backdrop" role="presentation" onMouseDown={e => e.target === e.currentTarget && close()}>
-      <div className="nk-dialog" role="dialog" aria-modal="true" aria-labelledby="nuevo-turno-title" aria-busy={busy}>
+      <div className="nk-dialog" role="dialog" aria-modal="true" aria-labelledby="nuevo-turno-title" aria-busy={busy} ref={dialogRef} tabIndex={-1}>
         <div className="nk-dialog-header">
           <div>
             <h2 id="nuevo-turno-title" className="nk-dialog-title">Programar jornada</h2>
@@ -177,6 +225,7 @@ export default function TurnosPage() {
   const mountedRef = useRef(true)
   const readVersionRef = useRef(0)
   const recoveryRef = useRef(false)
+  const programButtonRef = useRef(null)
   const [state, setState] = useState(null)
   const [moduleVersions, setModuleVersions] = useState({})
   const [loading, setLoading] = useState(true)
@@ -184,6 +233,7 @@ export default function TurnosPage() {
   const [showModal, setShowModal] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [saveMessage, setSaveMessage] = useState('')
   const [loadError, setLoadError] = useState('')
   const [recovering, setRecovering] = useState(false)
   const [conflictBlocked, setConflictBlocked] = useState(false)
@@ -326,10 +376,12 @@ export default function TurnosPage() {
       const result = await api.put('/state/modules', {
         changes: { turnos: { version: Number(moduleVersions.turnos || 0), data: nuevosTurnos } },
         reason: 'Nueva jornada registrada',
-      }, { feedback: true, successMessage: 'Jornada guardada correctamente.' })
+      }, { feedback: false })
       setState(current => ({ ...current, turnos: nuevosTurnos }))
       setModuleVersions(current => ({ ...current, ...result.moduleVersions }))
       setShowModal(false)
+      setSaveMessage('Jornada guardada correctamente.')
+      requestAnimationFrame(() => programButtonRef.current?.focus())
     } catch (error) {
       console.error('No fue posible guardar la jornada', error)
       if (error.code === 'MODULE_VERSION_CONFLICT') {
@@ -353,10 +405,11 @@ export default function TurnosPage() {
           <h1 className="nk-turnos-title">Turnos y asistencia</h1>
           <p className="nk-turnos-subtitle">Planifica cobertura, registra asistencia y controla horas hombre con foco en las personas.</p>
         </div>
-        <ActionButton disabledReason={programDisabledReason} className="nk-button nk-button-primary" type="button" onClick={() => { if (!programDisabledReason) { setSaveError(''); setShowModal(true) } }} disabled={Boolean(programDisabledReason)}>
+        <ActionButton ref={programButtonRef} disabledReason={programDisabledReason} className="nk-button nk-button-primary" type="button" onClick={() => { if (!programDisabledReason) { setSaveError(''); setSaveMessage(''); setShowModal(true) } }} disabled={Boolean(programDisabledReason)}>
           <IconPlus size={16} strokeWidth={2} /> Programar turno
         </ActionButton>
       </header>
+      {saveMessage && <p className="nk-form-message" role="status" aria-live="polite">{saveMessage}</p>}
       {loadError && <div className="nk-form-message" role="alert"><p id="turnos-load-error">{recovering ? RECOVERING_REASON : loadError}</p><button className="nk-button nk-button-secondary" type="button" onClick={() => showModal && conflictBlocked ? refreshConflict() : load()} disabled={recovering} title={recovering ? RECOVERING_REASON : undefined} aria-describedby={recovering ? 'turnos-load-error' : undefined}>Reintentar carga</button></div>}
 
       <div className="nk-tabs" role="tablist" aria-label="Vistas de turnos">
@@ -454,7 +507,7 @@ export default function TurnosPage() {
         )}
       </div>
 
-      {showModal && <ModalNuevoTurno trabajadores={trabajadoresProgramables} mantenciones={mantenciones} canSchedule={canSchedule} saving={saving} recovering={recovering} conflictBlocked={conflictBlocked} error={saveError} onSave={handleSave} onRefresh={refreshConflict} onClose={() => { if (!savingRef.current && !recoveryRef.current) { setSaveError(''); setShowModal(false) } }} />}
+      {showModal && <ModalNuevoTurno openerRef={programButtonRef} trabajadores={trabajadoresProgramables} mantenciones={mantenciones} canSchedule={canSchedule} saving={saving} recovering={recovering} conflictBlocked={conflictBlocked} error={saveError} onSave={handleSave} onRefresh={refreshConflict} onClose={() => { if (!savingRef.current && !recoveryRef.current) { setSaveError(''); setShowModal(false) } }} />}
     </div>
   )
 }

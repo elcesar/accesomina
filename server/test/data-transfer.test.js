@@ -21,6 +21,10 @@ test('worker CSV imports keep category, high-flow intent and availability separa
   assert.deepEqual({tipo:project.tipo,profile:project.employmentProfile,availability:project.disponibilidad},{tipo:'esporadico',profile:'esporadico',availability:'disponible'});
   assert.deepEqual({tipo:available.tipo,profile:available.employmentProfile,availability:available.disponibilidad},{tipo:'esporadico',profile:'disponible',availability:'disponible'});
   assert.deepEqual({tipo:blank.tipo,profile:blank.employmentProfile},{tipo:'',profile:''});
+  for(const row of [fixed,project,available,blank]){
+    assert.equal(row.epp.helmet.applicability,'unknown');
+    assert.equal(row.epp.helmet.legacyImport,true);
+  }
 });
 
 test('CSV templates declare required business columns',async()=>{

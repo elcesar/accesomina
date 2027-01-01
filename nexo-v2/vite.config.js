@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { PUBLIC_PAGES } from './src/config/public-pages.js'
+import { PUBLIC_PAGES, publicSitemapPages } from './src/config/public-pages.js'
 
 const packageJson = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8')
@@ -23,10 +23,18 @@ function getCommitHash() {
   }
 }
 
+const assetVersion = getCommitHash()
+
 export default defineConfig({
   plugins: [react(), {
     name: 'public-route-metadata',
     enforce: 'post',
+    transformIndexHtml(html) {
+      const version = encodeURIComponent(assetVersion)
+      return html
+        .replaceAll('/brand/nexoklar-og.png', `/brand/nexoklar-og.png?v=${version}`)
+        .replaceAll('/brand/NK-favico.svg', `/brand/NK-favico.svg?v=${version}`)
+    },
     generateBundle(_options, bundle) {
       const source = bundle['index.html'].source
       const escape = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
@@ -42,13 +50,14 @@ export default defineConfig({
         if (page.path === '/') bundle['index.html'].source = html
         else this.emitFile({ type: 'asset', fileName: `${page.path.slice(1)}/index.html`, source: html })
       }
-      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.values(PUBLIC_PAGES).filter(page => page.path !== '/crear-empresa').map(page => `<url><loc>https://nexoklar.com${page.path}</loc></url>`).join('')}</urlset>` })
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${publicSitemapPages().map(page => `<url><loc>https://nexoklar.com${page.path}</loc></url>`).join('')}</urlset>` })
     },
   }],
   base: '/',
   define: {
     __APP_VERSION__: JSON.stringify(packageJson.version),
-    __COMMIT_HASH__: JSON.stringify(getCommitHash()),
+    __COMMIT_HASH__: JSON.stringify(assetVersion),
+    __PUBLIC_ASSET_VERSION__: JSON.stringify(assetVersion),
   },
   build: {
     outDir: 'dist',

@@ -9,19 +9,27 @@ async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policies
     { userId: 'self', name: 'Responsable QA', email: 'responsable@ejemplo.test', role: 'domian_admin', active: true, profile: null },
     { userId: 'delegated', name: 'Persona QA', email: 'persona@ejemplo.test', role: 'consulta', active: true, profile: null },
   ], policies: capped ? Array.from({ length: 200 }, (_, index) => ({ id: `cancel-${203 - index}`, kind: 'CANCELLATION', version: 203 - index, status: 'DRAFT', noticeDays: null, retentionDays: null, reference: '', reason: 'Versión histórica QA' })) : [], latestVersions: { CANCELLATION: capped ? 203 : 0, RETENTION: capped ? 7 : 0 } }
-  const capabilities = profile === 'SUPER_ADMIN' ? allCapabilities : readOnlyCapabilities
+  state.identity = { profile, userId: 'self', csrfToken: 'qa-csrf' }
   state.newRequests = newRequests
+  state.countStatus = 200
+  state.nextCountGate = null
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, method = request.method()
     const payload = request.postData() && request.headers()['content-type']?.includes('application/json') ? request.postDataJSON() : null
     state.calls.push({ path, method, payload })
     const json = (body, status = 200) => route.fulfill({ status, json: body })
-    if (path === '/api/auth/me') return json({ user: { id: 'self', name: 'Responsable QA', role: profile === 'SUPER_ADMIN' ? 'domian_admin' : 'consulta', subscriptionAdminEligible: Boolean(profile), permissions: { modules: {} } }, tenant: { id: 'global-qa', name: 'Nexo QA' }, csrfToken: 'qa-csrf' })
+    if (path === '/api/auth/me') return json({ user: { id: state.identity.userId, name: 'Responsable QA', role: state.identity.profile === 'SUPER_ADMIN' ? 'domian_admin' : 'consulta', subscriptionAdminEligible: Boolean(state.identity.profile), permissions: { modules: {} } }, tenant: { id: 'global-qa', name: 'Nexo QA' }, csrfToken: state.identity.csrfToken })
     if (path === '/api/settings') return json({ settings: { modules: {}, branding: { theme: 'light' } } })
     if (path === '/api/state') return json({ state: { trabajadores: [], mantenciones: [], restricted: [], asignaciones: [], prospectos: [] } })
     if (path === '/api/subscription') return json({ legacy: true, managed: false, canOperate: true, capacity: { base: 15, additional: 0, total: 15, used: 0, available: 15 }, requests: [], packages: [], separateServices: {} })
-    if (path === '/api/subscriptions/admin/access') return json({ profile, capabilities })
-    if (path === '/api/subscriptions/admin/new-request-count') return json({ count: state.newRequests })
+    if (path === '/api/subscriptions/admin/access') return json({ profile: state.identity.profile, capabilities: state.identity.profile === 'SUPER_ADMIN' ? allCapabilities : readOnlyCapabilities })
+    if (path === '/api/subscriptions/admin/new-request-count') {
+      const count = state.newRequests, status = state.countStatus
+      const gate = state.nextCountGate
+      state.nextCountGate = null
+      if (gate) await gate
+      return json(status === 200 ? { count } : { error: status === 403 ? 'SUBSCRIPTION_PERMISSION_DENIED' : 'SERVER_ERROR' }, status)
+    }
     if (path === '/api/subscriptions/admin/operators') return json({ operators: state.operators })
     if (path === '/api/subscriptions/admin/operators/delegated' && method === 'PATCH') {
       state.operators[1].profile = payload.profile
@@ -48,6 +56,7 @@ async function fixture(page, { profile = 'SUPER_ADMIN', capped = false, policies
       return json({ hold: released })
     }
     if (path === '/api/subscriptions/admin/requests') return json({ requests: [], commercialRequests: [] })
+    if (path === '/api/subscriptions/admin/requests-pending') return json({ items: [], nextCursor: null })
     if (path === '/api/subscriptions/admin/catalog') return json({ plans: [], packages: [] })
     return json({})
   })
@@ -62,6 +71,7 @@ test('administrador global ve y revisa solicitudes nuevas; el aviso se actualiza
   await expect(notice).toHaveAttribute('href', '/app/administracion-planes?vista=solicitudes')
   await notice.click()
   await expect(page.getByRole('heading', { name: /Solicitudes (de cambio )?pendientes/ })).toBeVisible()
+  await expect.poll(() => state.calls.some(call => call.path === '/api/subscriptions/admin/requests-pending')).toBe(true)
   state.newRequests = 0
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(page.getByRole('link', { name: 'Planes y suscripciones', exact: true })).toBeVisible()
@@ -85,6 +95,52 @@ test('el administrador puede abrir el aviso de solicitudes en móvil', async ({ 
   await notice.click()
   await expect(page.getByRole('heading', { name: /Solicitudes (de cambio )?pendientes/ })).toBeVisible()
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('el aviso se oculta con error temporal y se recupera al actualizar', async ({ page }) => {
+  const state = await fixture(page, { newRequests: 2 })
+  await page.goto('/app/administracion-planes')
+  const notice = page.getByRole('link', { name: 'Planes y suscripciones, 2 solicitudes nuevas' })
+  await expect(notice).toBeVisible()
+  state.countStatus = 503
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('link', { name: 'Planes y suscripciones', exact: true })).toBeVisible()
+  await expect(notice).toHaveCount(0)
+  state.countStatus = 200
+  await page.evaluate(() => window.dispatchEvent(new Event('nexo:subscription-changed')))
+  await expect(notice).toBeVisible()
+  // A loss of write authority must hide the count even if the page still loads.
+  state.identity.profile = 'COMMERCIAL'
+  state.countStatus = 403
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('link', { name: 'Planes y suscripciones', exact: true })).toBeVisible()
+  await expect(notice).toHaveCount(0)
+})
+
+test('una respuesta tardía de otra sesión no restaura el aviso global', async ({ page }) => {
+  const state = await fixture(page, { newRequests: 2 })
+  await page.goto('/app/administracion-planes')
+  await expect(page.getByRole('link', { name: 'Planes y suscripciones, 2 solicitudes nuevas' })).toBeVisible()
+  let release
+  state.newRequests = 9
+  state.nextCountGate = new Promise(resolve => { release = resolve })
+  try {
+    const countRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/subscriptions/admin/new-request-count')
+    await page.evaluate(() => window.dispatchEvent(new Event('nexo:subscription-changed')))
+    await countRequest
+    await expect.poll(() => state.nextCountGate === null).toBe(true)
+    state.identity = { profile: 'COMMERCIAL', userId: 'delegated', csrfToken: 'qa-other-session' }
+    await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', {
+      key: 'nexo:session-signal', newValue: JSON.stringify({ kind: 'session' }),
+    })))
+    const plainLink = page.getByRole('link', { name: 'Planes y suscripciones', exact: true })
+    await expect(plainLink).toBeVisible()
+    const response = page.waitForResponse(response => new URL(response.url()).pathname === '/api/subscriptions/admin/new-request-count')
+    release()
+    await response
+    await expect(plainLink).toBeVisible()
+    await expect(page.getByRole('link', { name: /Planes y suscripciones, .*solicitud/ })).toHaveCount(0)
+  } finally { release() }
 })
 
 for (const width of [375, 1440]) {

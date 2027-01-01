@@ -48,7 +48,7 @@ before(async()=>{
 after(async()=>{if(server?.listening)await new Promise(resolve=>server.close(resolve));mock.restoreAll();await db?.close();await fs.rm(uploadDir,{recursive:true,force:true});});
 async function api(route,{account='super',method='GET',body}={}) {
  const response=await fetch(`${base}${route}`,{method,headers:{'x-qa-account':account,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});
- const text=await response.text();return{status:response.status,body:text?JSON.parse(text):null};
+ const text=await response.text();return{status:response.status,body:text?JSON.parse(text):null,cacheControl:response.headers.get('cache-control')};
 }
 const operatorsPath='/subscriptions/admin/operators';
 const policiesPath='/subscriptions/admin/policies';
@@ -70,20 +70,30 @@ test('access is based on active global database identity and keeps delegated pro
 test('only global decision makers see the live count of new requests without company data',async()=>{
  const endpoint='/subscriptions/admin/new-request-count';
  const initial=await api(endpoint);assert.equal(initial.status,200);assert.deepEqual(Object.keys(initial.body),['count']);
+ assert.equal(initial.cacheControl,'private, no-store');
  for(const account of ['commercial','operations','unassigned','inactive','client','forgedSuper'])assert.equal((await api(endpoint,{account})).status,403,account);
  const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' LIMIT 1")).rows[0];
- const changeId=randomUUID(), leadId=randomUUID();
+ const prefix='qa-count-'+randomUUID(),leadId=randomUUID();
  try{
-  await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash) VALUES($1,$2,'UPGRADE','REQUESTED',$3,'{}','Solicitud QA',$4,'qa')`,[changeId,ids.company,plan.id,`test-${changeId}`]);
-  await db.query(`INSERT INTO subscription_commercial_requests(id,company_name,rut,contact_name,contact_last_name,contact_email,phone,workers_quantity,requested_plan_code,proposal,terms_version,idempotency_key,payload_hash) VALUES($1,'Empresa QA','11.111.111-1','Persona','QA','qa@example.test','123',10,'LA_UNION','{}','qa',$2,'qa')`,[leadId,`test-${leadId}`]);
-  assert.equal((await api(endpoint)).body.count,initial.body.count+2);
-  await db.query("UPDATE subscription_requests SET status='UNDER_REVIEW' WHERE id=$1",[changeId]);
+  // Count independently of the historical limit and of the current inbox page.
+  await db.query(`INSERT INTO subscription_requests(tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+    SELECT $1::uuid,'UPGRADE','REQUESTED',$2::uuid,'{}'::jsonb,'Solicitud QA',$3::text||'-'||n,'qa'
+    FROM generate_series(1,507) AS n`,[ids.company,plan.id,prefix]);
+  await db.query(`INSERT INTO subscription_commercial_requests(id,company_name,rut,contact_name,contact_last_name,contact_email,phone,workers_quantity,requested_plan_code,proposal,terms_version,idempotency_key,payload_hash) VALUES($1,'Empresa QA','11.111.111-1','Persona','QA','qa@example.test','123',10,'LA_UNION','{}','qa',$2,'qa')`,[leadId,prefix]);
+  assert.equal((await api(endpoint)).body.count,initial.body.count+508);
+  const page=await api('/subscriptions/admin/requests-pending?limit=30');
+  assert.equal(page.status,200);assert.equal(page.body.items.length,30);assert.ok(page.body.nextCursor);
+  await db.query("UPDATE subscription_requests SET status='UNDER_REVIEW' WHERE idempotency_key=$1",[prefix+'-1']);
   await db.query("UPDATE subscription_commercial_requests SET status='REJECTED' WHERE id=$1",[leadId]);
-  assert.equal((await api(endpoint)).body.count,initial.body.count);
+  assert.equal((await api(endpoint)).body.count,initial.body.count+506);
+  // Revocation is checked with the current DB identity, not the stale session.
+  await db.query("UPDATE app_users SET role='consulta' WHERE id=$1",[ids.super]);
+  try{assert.equal((await api(endpoint)).status,403);}finally{await db.query("UPDATE app_users SET role='domian_admin' WHERE id=$1",[ids.super]);}
  }finally{
-  await db.query('DELETE FROM subscription_requests WHERE id=$1',[changeId]);
+  await db.query('DELETE FROM subscription_requests WHERE tenant_id=$1 AND idempotency_key LIKE $2',[ids.company,prefix+'-%']);
   await db.query('DELETE FROM subscription_commercial_requests WHERE id=$1',[leadId]);
  }
+ assert.equal((await api(endpoint)).body.count,initial.body.count);
 });
 test('delegated commercial and operations profiles can read but cannot mutate subscriptions or nonpayment holds',async()=>{
  const companyPath=`/subscriptions/admin/companies/${ids.company}`;
@@ -177,8 +187,8 @@ test('forced RLS and database constraints reject cross-tenant governance and aut
  await assert.rejects(()=>db.query(`INSERT INTO subscription_governance_policies(tenant_id,kind,version,status,reason,created_by,automatic_deletion) VALUES($1,'RETENTION',3,'DRAFT','QA forbidden',$2,true)`,[ids.global,ids.super]),/check constraint/);
 });
 
-async function upload(account,tenantId,{type='subscription_document',bytes='QA commercial',general=false,forged=false}={}) {
- const body=new FormData();body.append('file',new Blob([`%PDF-1.4\n${bytes}`],{type:'application/pdf'}),'qa.pdf');body.append('entityType',type);body.append('entityId','qa-commercial');
+async function upload(account,tenantId,{type='subscription_document',bytes='QA commercial',general=false,forged=false,entityId='qa-commercial'}={}) {
+ const body=new FormData();body.append('file',new Blob([`%PDF-1.4\n${bytes}`],{type:'application/pdf'}),'qa.pdf');body.append('entityType',type);body.append('entityId',entityId);
  if(forged)body.append('subscriptionDocumentsContext',JSON.stringify({tenantId,capabilities:['read','requests.documents']}));
  const response=await fetch(`${base}${general?'/files':`/subscriptions/admin/companies/${tenantId}/documents`}`,{method:'POST',headers:{'x-qa-account':account},body,signal:AbortSignal.timeout(15000)});
  return{status:response.status,body:await response.json()};
@@ -188,7 +198,11 @@ async function download(account,tenantId,fileId) {
  return{status:response.status,body:await response.text()};
 }
 test('delegated commercial and operations profiles remain read-only for subscription documents',async()=>{
- const uploaded=await upload('super',ids.company,{bytes:'QA solo lectura'});
+ const requestId=randomUUID();
+ const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' AND state='PUBLISHED' LIMIT 1")).rows[0];
+ await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+   VALUES($1,$2,'INITIAL','UNDER_REVIEW',$3,'{}','Documento QA',$4,'qa')`,[requestId,ids.company,plan.id,`qa-readonly-${requestId}`]);
+ const uploaded=await upload('super',ids.company,{bytes:'QA solo lectura',entityId:requestId});
  assert.equal(uploaded.status,201);
  for(const account of ['commercial','operations']){
   assert.equal((await upload(account,ids.company)).status,403,account);
@@ -196,4 +210,33 @@ test('delegated commercial and operations profiles remain read-only for subscrip
  }
  assert.equal((await download('commercial',ids.foreign,uploaded.body.id)).status,404);
  assert.equal((await upload('commercial',ids.company,{general:true,forged:true})).status,403);
+});
+
+test('only authorized global administration can upload private documents for the pending initial request',async()=>{
+ const tenantId=randomUUID(),requestId=randomUUID(),foreignRequestId=randomUUID();
+ const plan=(await db.query("SELECT id FROM subscription_plan_versions WHERE code='LA_UNION' AND state='PUBLISHED' LIMIT 1")).rows[0];
+ await db.query(`INSERT INTO tenants(id,tenant_code,company_name,rut,admin_email,status,is_domian_admin,subscription_managed)
+   VALUES($1,$2,'Empresa pendiente QA','90.000.001-9','pending@example.test','pending',false,true)`,[tenantId,`qa-pending-${tenantId}`]);
+ await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+   VALUES($1,$2,'INITIAL','UNDER_REVIEW',$3,'{}','Contratación inicial QA',$4,'qa')`,[requestId,tenantId,plan.id,`qa-initial-${requestId}`]);
+ await db.query(`INSERT INTO subscription_requests(id,tenant_id,type,status,target_plan_version_id,proposal,reason,idempotency_key,payload_hash)
+   VALUES($1,$2,'INITIAL','UNDER_REVIEW',$3,'{}','Otra empresa QA',$4,'qa')`,[foreignRequestId,ids.foreign,plan.id,`qa-initial-${foreignRequestId}`]);
+ for(const [status,kind] of [['REQUESTED','cotización'],['UNDER_REVIEW','orden de compra'],['APPROVED','factura']]){
+  await db.query('UPDATE subscription_requests SET status=$2 WHERE id=$1',[requestId,status]);
+  const result=await upload('super',tenantId,{entityId:requestId,bytes:`QA ${kind}`});
+  assert.equal(result.status,201,kind);assert.equal(result.body.malware_status,'clean');
+  const row=(await db.query('SELECT tenant_id,entity_type,entity_id FROM file_objects WHERE id=$1',[result.body.id])).rows[0];
+  assert.deepEqual(row,{tenant_id:tenantId,entity_type:'subscription_document',entity_id:requestId});
+  assert.equal((await download('super',tenantId,result.body.id)).status,200);
+  assert.equal((await download('super',ids.foreign,result.body.id)).status,404);
+ }
+ for(const account of ['commercial','operations','client','forgedSuper','inactive'])assert.equal((await upload(account,tenantId,{entityId:requestId})).status,403,account);
+ assert.equal((await upload('super',tenantId,{entityId:requestId,type:'general'})).status,400);
+ for(const entityId of [randomUUID(),foreignRequestId,'qa-commercial']){
+  const denied=await upload('super',tenantId,{entityId});assert.equal(denied.status,409);assert.equal(denied.body.error,'SUBSCRIPTION_PENDING_DOCUMENT_UNAVAILABLE');
+ }
+ await db.query("UPDATE subscription_requests SET status='CANCELLED' WHERE id=$1",[requestId]);
+ assert.equal((await upload('super',tenantId,{entityId:requestId})).status,409);
+ await db.query("UPDATE tenants SET status='suspended' WHERE id=$1",[tenantId]);
+ const suspended=await upload('super',tenantId,{entityId:requestId});assert.equal(suspended.status,409);assert.equal(suspended.body.error,'SUBSCRIPTION_DOCUMENT_COMPANY_UNAVAILABLE');
 });

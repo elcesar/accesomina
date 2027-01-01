@@ -2,7 +2,9 @@
 
 ## Condiciones confirmadas
 
-El catálogo conserva Free, La Unión, Purranque, Frutillar y Puerto Octay, con los módulos actuales y diferencias por capacidad. Los precios mensuales son CLP netos: 0 / 1.000 / 2.000 / 3.000 / 4.000. Los paquetes de capacidad +100 / +200 / +500 cuestan CLP 50.000 / 100.000 / 300.000 netos mensuales. Se informa IVA aparte; la tasa general es 19% ([SII](https://www.sii.cl/preguntas_frecuentes/impuestos_mensuales/001_130_0572.htm)). Libro de Obra y Gestor de Oportunidades permanecen separados. No se recalculan contratos existentes sin una operación comercial explícita.
+El catálogo conserva Free, La Unión, Purranque, Frutillar y Puerto Octay, con los módulos actuales y diferencias por capacidad. Hasta aprobación comercial, los precios de planes pagados y bolsas se muestran como «por definir» y el catálogo público permanece oculto. Los precios registrados en versiones anteriores no constituyen una oferta comercial aprobada. Libro de Obra y Gestor de Oportunidades permanecen separados. Los contratos históricos conservan sus importes aceptados.
+
+Antes de programar o ejecutar una contratación, la cotización aceptada debe registrar el monto mensual neto total en CLP del plan y las bolsas, y debe coincidir exactamente con el total de la propuesta de la solicitud. La misma verificación se repite al ejecutar, incluso para solicitudes ya programadas. Si el precio negociado difiere, un administrador global debe crear una nueva versión de catálogo con los importes y desglose aprobados, y tramitar una nueva solicitud; esta versión aún no permite editar el precio de una solicitud en curso. Las solicitudes antiguas sin importe mensual verificable deberán completar la cotización o cancelarse y tramitarse de nuevo si ya no permiten editarla. No se modifican contratos aceptados ni se asignan precios automáticamente.
 
 Free dura seis meses calendario; la gracia confirmada de 30 días corresponde a la finalización de períodos pagados y no amplía el beneficio gratuito. La renovación es manual: una solicitud no acredita pago ni activa por sí sola una nueva vigencia. Ningún cambio comercial borra documentos ni elimina una empresa.
 

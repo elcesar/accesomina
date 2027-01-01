@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {pool,withTenant} from '../db.js';
+import { createSubscriptionFixtureFile,cleanupSubscriptionFixtureFiles } from './subscription-document-fixtures.js';
 import {activateFreeSubscription,activateInitialSubscription,assertSubscriptionOperational,assertSubscriptionWorkerCapacity,calendarMonthsAfter,countSubscriptionWorkers,
- createSubscriptionRequest,executeSubscriptionRequest,getSubscriptionCatalog,getSubscriptionSummary,lockSubscriptionTenant,
+ createSubscriptionRequest,executeSubscriptionRequest,getSubscriptionCatalog,getPublicSubscriptionCatalog,publicSubscriptionRecommendation,getSubscriptionSummary,lockSubscriptionTenant,
  processDueSubscriptionRequests,reactivateSubscriptionAfterPayment,recommendSubscription,refreshSubscriptionLifecycle,resolvePackageComposition,saveSubscriptionCatalogVersion,
  suspendSubscriptionForNonpayment,transitionSubscriptionRequest,withSubscriptionAdmin} from '../subscriptions.js';
 
@@ -19,7 +20,7 @@ before(async()=>{
  mock.method(pool,'connect',async()=>{const previous=queue;let release;queue=new Promise(resolve=>{release=resolve;});await previous;return{query:(sql,params)=>db.query(sql,params),release};});
  mock.method(pool,'query',(sql,params)=>db.query(sql,params));
 });
-after(async()=>{mock.restoreAll();await db?.close();});
+after(async()=>{mock.restoreAll();await db?.close();await cleanupSubscriptionFixtureFiles();});
 beforeEach(async()=>{
  await db.exec('TRUNCATE tenants CASCADE');
  await db.query('INSERT INTO subscription_plan_versions SELECT * FROM jsonb_populate_recordset(NULL::subscription_plan_versions,$1::jsonb)',[JSON.stringify(initialPlans)]);
@@ -35,16 +36,17 @@ beforeEach(async()=>{
 const tx=fn=>withTenant(TENANT,fn),workers=n=>Array.from({length:n},(_,i)=>({id:`worker-${i}`,rut:`invalid-${i}`,nombre:`Persona ${i}`}));
 async function setWorkers(n){await db.query("UPDATE tenant_module_state SET data=$2::jsonb WHERE tenant_id=$1 AND module_key='trabajadores'",[TENANT,JSON.stringify(workers(n))]);}
 async function free(now=NOW){return tx(client=>activateFreeSubscription(client,{tenantId:TENANT,userId:ADMIN,now}));}
-async function documents(tenantId=TENANT){
+async function documents(tenantId=TENANT,requestId=null){
  const result={};
- for(const name of ['quote','purchaseOrder','invoice']){const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','qa','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenantId,tenantId===TENANT?ADMIN:null,`qa/subscription/${++sequence}`])).rows[0];result[name]={number:`QA-${name}-${sequence}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt:NOW.toISOString()}:{})};}
+ for(const name of ['quote','purchaseOrder','invoice']){const file=await createSubscriptionFixtureFile(db,{tenantId,userId:tenantId===TENANT?ADMIN:null});++sequence;if(requestId)await db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[tenantId,requestId,file.id,SUPER]);result[name]={number:`QA-${name}-${sequence}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt:NOW.toISOString()}:{})};}
  return result;
 }
 async function request(input={}){return tx(client=>createSubscriptionRequest(client,{tenantId:TENANT,userId:ADMIN,input:{type:'INITIAL',planCode:'LA_UNION',reason:'Solicitud QA',idempotencyKey:`request-qa-${++sequence}`,...input},now:NOW}));}
 async function transition(requestId,input,now=NOW){return tx(client=>transitionSubscriptionRequest(client,{tenantId:TENANT,requestId,userId:SUPER,input:{reason:'Decisión QA',...input},now}));}
 async function schedule(row,{effectiveAt=NOW,docs,immediateChangeTerms}={}){
  await transition(row.id,{action:'review'});await transition(row.id,{action:'approve'});
- return transition(row.id,{action:'schedule',effectiveAt:effectiveAt.toISOString(),documents:docs||await documents(),...(immediateChangeTerms?{immediateChangeTerms}:{})});
+ const supplied=docs||await documents(TENANT,row.id);if(!docs)supplied.quote.netAmount=row.proposal.monthlyNetPrice;
+ return transition(row.id,{action:'schedule',effectiveAt:effectiveAt.toISOString(),documents:supplied,...(immediateChangeTerms?{immediateChangeTerms}:{})});
 }
 async function paid(code='LA_UNION',packages=[]){const row=await request({planCode:code,packages});await schedule(row);await transition(row.id,{action:'execute'});return tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));}
 async function suspendForNonpayment(input={},now=NOW,userId=SUPER){return tx(client=>suspendSubscriptionForNonpayment(client,{tenantId:TENANT,userId,input:{reason:'Factura vencida de prueba',billingReference:'FAC-QA-001',effectiveAt:now.toISOString(),idempotencyKey:`nonpayment-qa-${++sequence}`,...input},now}));}
@@ -87,6 +89,9 @@ test('all five plans enforce exact hard worker capacity; inhabilitated/archive r
  await tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(20),workers(20),{now:NOW}));
  for(const [code,limit]of [['LA_UNION',60],['PURRANQUE',180],['FRUTILLAR',360],['PUERTO_OCTAY',720]]){
   if((await db.query('SELECT count(*)::int n FROM subscription_contracts')).rows[0].n)await db.exec('TRUNCATE subscription_contracts CASCADE');
+  // Each iteration emulates a separate existing legacy company: removing its
+  // fictitious contract must not leave a managed account with no contract.
+  await db.query('UPDATE tenants SET subscription_managed=false WHERE id=$1',[TENANT]);
   await paid(code);await tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(limit-1),workers(limit),{now:NOW}));
   await assert.rejects(()=>tx(c=>assertSubscriptionWorkerCapacity(c,TENANT,workers(limit),workers(limit+1),{now:NOW})),{code:'SUBSCRIPTION_WORKER_LIMIT'});
  }
@@ -115,7 +120,7 @@ test('workflow requires review, approval, private documents, acceptance and an e
  const r=await request();await assert.rejects(()=>transition(r.id,{action:'execute'}),{code:'SUBSCRIPTION_REQUEST_STATE'});
  await transition(r.id,{action:'review'});await transition(r.id,{action:'approve'});
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString()}),{code:'SUBSCRIPTION_DOCUMENT_REQUIRED'});
- const docs=await documents();delete docs.quote.acceptedAt;
+ const docs=await documents(TENANT,r.id);delete docs.quote.acceptedAt;
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:docs}),{code:'SUBSCRIPTION_ACCEPTANCE_REQUIRED'});
  docs.quote.acceptedAt=new Date(NOW.getTime()+86400000).toISOString();
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:docs}),{code:'SUBSCRIPTION_ACCEPTANCE_REQUIRED'});
@@ -126,7 +131,7 @@ test('workflow requires review, approval, private documents, acceptance and an e
 test('foreign, deleted and uncleared commercial attachments cannot satisfy activation evidence',async()=>{
  const r=await request(),docs=await documents(OTHER);await transition(r.id,{action:'review'});await transition(r.id,{action:'approve'});
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:docs}),{code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
- const own=await documents();await db.query("UPDATE file_objects SET malware_status='pending' WHERE id=$1",[own.invoice.fileId]);
+ const own=await documents(TENANT,r.id);await db.query("UPDATE file_objects SET malware_status='pending' WHERE id=$1",[own.invoice.fileId]);
  await assert.rejects(()=>transition(r.id,{action:'schedule',effectiveAt:NOW.toISOString(),documents:own}),{code:'SUBSCRIPTION_DOCUMENT_UNAVAILABLE'});
 });
 test('downgrade rechecks workers after approval without deleting data or releasing capacity by inhabilitation',async()=>{
@@ -146,7 +151,7 @@ test('paid grace is calendar-based, exact at end and never extended by a late li
  assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT))).contract.graceEndsAt,s.contract.graceEndsAt);
 });
 test('monthly renewal anchors the original day across February and cancels obsolete reminders atomically',async()=>{
- const start=new Date('2027-01-31T13:00:00Z');const r=await request();await transition(r.id,{action:'review'},start);await transition(r.id,{action:'approve'},start);await transition(r.id,{action:'schedule',effectiveAt:start.toISOString(),documents:await documents()},start);await transition(r.id,{action:'execute'},start);
+ const start=new Date('2027-01-31T13:00:00Z');const r=await request();await transition(r.id,{action:'review'},start);await transition(r.id,{action:'approve'},start);await transition(r.id,{action:'schedule',effectiveAt:start.toISOString(),documents:await documents(TENANT,r.id)},start);await transition(r.id,{action:'execute'},start);
  const original=await tx(c=>getSubscriptionSummary(c,TENANT,{now:start}));assert.equal(original.contract.endsAt,'2027-02-28T13:00:00.000Z');
  const renewal=await request({type:'RENEWAL'}),effective=new Date(original.contract.endsAt);await schedule(renewal,{effectiveAt:effective});await transition(renewal.id,{action:'execute'},effective);
  const renewed=await tx(c=>getSubscriptionSummary(c,TENANT,{now:effective}));assert.equal(renewed.contract.endsAt,'2027-03-31T13:00:00.000Z');assert.notEqual(renewed.contract.id,original.contract.id);
@@ -263,7 +268,8 @@ test('a pending paid initial request activates the tenant only after the authori
  assert.equal((await db.query('SELECT count(*)::int n FROM subscription_free_benefits WHERE tenant_id=$1',[pendingTenant])).rows[0].n,0);
  const docs={};
  for(const name of ['quote','purchaseOrder','invoice']){
-  const file=(await db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','pending-initial','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[pendingTenant,pendingAdmin,`qa/pending/${name}`])).rows[0];
+  const file=await createSubscriptionFixtureFile(db,{tenantId:pendingTenant,userId:pendingAdmin,entityId:'pending-initial'});
+  await db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[pendingTenant,created.id,file.id,SUPER]);
   docs[name]={number:`PENDING-${name}`,fileId:file.id,netAmount:1000,issuedAt:'2026-08-31',status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Responsable QA',observations:'Documento QA',...(name==='quote'?{acceptedAt:NOW.toISOString()}: {})};
  }
  const act=input=>withTenant(pendingTenant,client=>transitionSubscriptionRequest(client,{tenantId:pendingTenant,requestId:created.id,userId:SUPER,input:{reason:'Decisión independiente QA',...input},now:NOW}));
@@ -276,4 +282,129 @@ test('a pending paid initial request activates the tenant only after the authori
  assert.equal((await db.query('SELECT count(*)::int n FROM subscription_contracts WHERE tenant_id=$1 AND is_current',[pendingTenant])).rows[0].n,1);
  assert.equal((await db.query('SELECT count(*)::int n FROM subscription_free_benefits WHERE tenant_id=$1',[pendingTenant])).rows[0].n,0);
  assert.equal((await db.query("SELECT count(*)::int n FROM audit_log WHERE tenant_id=$1 AND action='tenant.activated_by_initial_subscription'",[pendingTenant])).rows[0].n,1);
+});
+
+test('UF catalogue requires exclusive precise values and quote-only offers do not disclose them',async()=>{
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'LA_UNION',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:125,priceVisibility:'QUOTE'}}));
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'FREE',action:'publish',postTrialPriceUfCents:225,priceVisibility:'QUOTE'}}));
+ const admin=await getSubscriptionCatalog(db),pub=await getPublicSubscriptionCatalog(db);
+ const la=admin.plans.find(p=>p.code==='LA_UNION'),shown=pub.plans.find(p=>p.code==='LA_UNION');
+ assert.equal(la.monthlyPriceUfCents,125);assert.equal(la.monthlyPrice,null);assert.equal(la.currency,'UF');
+ assert.equal(shown.monthlyPriceUfCents,null);assert.equal(shown.monthlyPrice,null);
+ assert.equal(pub.plans.find(p=>p.code==='FREE').postTrialPriceUfCents,null);
+ const freeRec=publicSubscriptionRecommendation(admin,{workers:10});assert.equal(freeRec.plan.postTrialPriceUfCents,null);
+ const paidRec=publicSubscriptionRecommendation(admin,{workers:20});assert.equal(paidRec.monthlyNetPriceUfCents,null);
+ await assert.rejects(()=>db.query("INSERT INTO subscription_package_versions(code,version,name,workers_quantity,monthly_price,pricing_basis,monthly_price_uf_cents) VALUES('EXTRA_400',1,'QA',400,NULL,'UF',NULL)"));
+});
+
+test('manual paid renewal of trial requires independent approval and retains UF plus accepted CLP without auto-renewal',async()=>{
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'FREE',action:'publish',postTrialPriceUfCents:125}}));
+ const trial=await free();assert.equal(trial.contract.commercialPhase,'TRIAL');assert.equal(trial.contract.monthlyNetPrice,0);
+ const renewal=await request({type:'RENEWAL',planCode:'FREE'});
+ assert.equal(renewal.proposal.pricingBasis,'UF');assert.equal(renewal.proposal.monthlyNetPriceUfCents,125);assert.equal(renewal.proposal.monthlyNetPrice,null);
+ assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}))).contract.id,trial.contract.id);
+ await transition(renewal.id,{action:'review'});
+ await assert.rejects(()=>tx(c=>transitionSubscriptionRequest(c,{tenantId:TENANT,requestId:renewal.id,userId:ADMIN,input:{action:'approve',reason:'QA independiente'},now:NOW})),{code:'SUBSCRIPTION_SELF_APPROVAL_DENIED'});
+ await transition(renewal.id,{action:'approve'});
+ const docs=await documents(TENANT,renewal.id);docs.quote.netAmount=12345;
+ await transition(renewal.id,{action:'schedule',effectiveAt:trial.contract.endsAt,documents:docs});
+ await assert.rejects(()=>transition(renewal.id,{action:'execute'}),{code:'SUBSCRIPTION_NOT_DUE'});
+ const due=new Date(trial.contract.endsAt);
+ await db.query("UPDATE subscription_requests SET documents=jsonb_set(documents,'{quote,netAmount}',to_jsonb($2::int)) WHERE id=$1",[renewal.id,12346]);
+ await assert.rejects(()=>transition(renewal.id,{action:'execute'},due),{code:'SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH'});
+ await db.query("UPDATE subscription_requests SET documents=jsonb_set(documents,'{quote,netAmount}',to_jsonb($2::int)) WHERE id=$1",[renewal.id,12345]);
+ await transition(renewal.id,{action:'execute'},due);
+ const renewed=await tx(c=>getSubscriptionSummary(c,TENANT,{now:due}));
+ assert.equal(renewed.contract.commercialPhase,'PAID');assert.equal(renewed.contract.monthlyNetPriceUfCents,125);assert.equal(renewed.contract.monthlyNetPrice,12345);
+ assert.equal(renewed.contract.snapshot.conversionMethod,'MANUAL_QUOTE_UNVERIFIED');assert.equal(renewed.contract.currency,'CLP');
+ assert.equal(renewed.contract.endsAt,(await calendarMonthsAfter(db,due,1,'America/Santiago',31)).toISOString());
+ assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:new Date(renewed.contract.endsAt)}))).contract.status,'GRACE_PERIOD');
+ await suspendForNonpayment({},due);assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:due}))).contract.status,'SUSPENDED_NONPAYMENT');
+ assert.equal((await db.query('SELECT count(*)::int n FROM subscription_free_benefits')).rows[0].n,1);
+});
+
+test('UF packages compose in exact hundredths and cannot mix with historic CLP packages',async()=>{
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'PUERTO_OCTAY',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:1001,priceVisibility:'PUBLISHED'}}));
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'package',code:'EXTRA_400',name:'QA package',workersQuantity:400,action:'publish',pricingBasis:'UF',monthlyPriceUfCents:125,priceVisibility:'PUBLISHED'}}));
+ const cat=await getSubscriptionCatalog(db),plan=cat.plans.find(p=>p.code==='PUERTO_OCTAY');
+ const r=recommendSubscription({...cat,packages:cat.packages.filter(p=>p.code==='EXTRA_400')},{workers:1000});
+ assert.equal(r.monthlyNetPriceUfCents,1126);assert.equal(r.monthlyNetPrice,null);
+ assert.equal(resolvePackageComposition(plan,[{code:'EXTRA_400',quantity:1}],cat.packages)[0].monthlyPriceUfCents,125);
+ assert.throws(()=>recommendSubscription({...cat,packages:cat.packages.filter(p=>p.code==='EXTRA_500')},{workers:1000}),{code:'SUBSCRIPTION_PACKAGE_CURRENCY'});
+});
+
+test('draft changes between UF and CLP never convert or rewrite accepted snapshots',async()=>{
+ const original=await paid('PURRANQUE');const oldSnapshot=JSON.stringify(original.contract.snapshot);
+ const uf=await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,input:{kind:'plan',code:'PURRANQUE',action:'draft',pricingBasis:'UF',monthlyPriceUfCents:470}}));
+ assert.equal(uf.pricingBasis,'UF');assert.equal(uf.monthlyPriceUfCents,470);assert.equal(uf.monthlyPrice,null);
+ const clp=await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,input:{kind:'plan',code:'PURRANQUE',versionId:uf.versionId,action:'draft',pricingBasis:'CLP',monthlyPrice:2500}}));
+ assert.equal(clp.pricingBasis,'CLP');assert.equal(clp.monthlyPrice,2500);assert.equal(clp.monthlyPriceUfCents,null);
+ const current=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));assert.equal(JSON.stringify(current.contract.snapshot),oldSnapshot);assert.equal(current.contract.monthlyNetPrice,2000);assert.equal(current.contract.currency,'CLP');
+});
+
+test('historic CLP package snapshot survives newer UF offers and package retirement',async()=>{
+ const original=await paid('PUERTO_OCTAY',[{code:'EXTRA_500',quantity:1}]);
+ assert.equal(original.capacity.total,1220);const oldId=original.contract.id,oldSnapshot=JSON.stringify(original.contract.snapshot),oldPackage=JSON.stringify(original.packages[0]);
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'PUERTO_OCTAY',action:'publish',pricingBasis:'UF',monthlyPriceUfCents:1999,priceVisibility:'QUOTE'}}));
+ for(const [code,workers,price] of [['EXTRA_100',100,150],['EXTRA_200',200,250],['EXTRA_400',400,350],['EXTRA_800',800,450],['EXTRA_1600',1600,550]])
+  await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'package',code,name:'QA test package',workersQuantity:workers,action:'publish',pricingBasis:'UF',monthlyPriceUfCents:price,priceVisibility:'QUOTE'}}));
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'package',code:'EXTRA_500',action:'publish',active:false}}));
+ const after=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));
+ assert.equal(after.contract.id,oldId);assert.equal(JSON.stringify(after.contract.snapshot),oldSnapshot);assert.equal(JSON.stringify(after.packages[0]),oldPackage);assert.equal(after.capacity.total,1220);assert.equal(after.contract.currency,'CLP');
+ const cat=await getSubscriptionCatalog(db);assert.equal(cat.packages.length,5);assert.equal(cat.packages.some(p=>p.code==='EXTRA_500'),false);
+ const recommendation=recommendSubscription(cat,{workers:1300,existingPackages:after.packages});assert.equal(recommendation.requiresQuote,true);assert.equal(recommendation.reason,'EXISTING_PACKAGE_NOT_OFFERED');
+ await assert.rejects(()=>request({type:'RENEWAL',planCode:'PUERTO_OCTAY',packages:[]}),{code:'SUBSCRIPTION_RENEWAL_PACKAGE_CHANGE'});
+ // An explicit replacement is a new reviewed proposal, not a mutation of
+ // the existing CLP contract or an automatic conversion of its old package.
+ const change=await request({type:'PACKAGES',planCode:'PUERTO_OCTAY',packages:[{code:'EXTRA_400',quantity:1}]});
+ assert.equal(change.proposal.pricingBasis,'UF');assert.equal(change.proposal.totalCapacity,1120);
+ assert.deepEqual(change.proposal.packages.map(p=>p.code),['EXTRA_400']);
+ let unchanged=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));
+ assert.equal(unchanged.contract.id,oldId);assert.equal(JSON.stringify(unchanged.contract.snapshot),oldSnapshot);
+ assert.equal(JSON.stringify(unchanged.packages[0]),oldPackage);
+ await transition(change.id,{action:'review'});
+ await assert.rejects(()=>tx(c=>transitionSubscriptionRequest(c,{tenantId:TENANT,requestId:change.id,userId:ADMIN,input:{action:'approve',reason:'QA propia no válida'},now:NOW})),{code:'SUBSCRIPTION_SELF_APPROVAL_DENIED'});
+ await transition(change.id,{action:'approve'});
+ const docs=await documents(TENANT,change.id);docs.quote.netAmount=12345;const due=new Date(after.contract.endsAt);
+ await transition(change.id,{action:'schedule',effectiveAt:due.toISOString(),documents:docs});
+ unchanged=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));assert.equal(unchanged.contract.id,oldId);
+ await assert.rejects(()=>transition(change.id,{action:'execute'}),{code:'SUBSCRIPTION_NOT_DUE'});
+ await transition(change.id,{action:'execute'},due);
+ const replaced=await tx(c=>getSubscriptionSummary(c,TENANT,{now:due}));
+ assert.notEqual(replaced.contract.id,oldId);assert.deepEqual(replaced.packages.map(p=>p.code),['EXTRA_400']);
+ assert.equal(replaced.contract.monthlyNetPrice,12345);assert.equal(replaced.contract.pricingBasis,'UF');
+ const historical=(await db.query('SELECT snapshot FROM subscription_contracts WHERE id=$1',[oldId])).rows[0];
+ assert.equal(JSON.stringify(historical.snapshot),oldSnapshot);
+});
+
+
+test('historical Free stays unchanged; late paid continuity rejects backdated scheduling/execution and starts a new period at the authorized date',async()=>{
+ const old=await free(),snapshot=JSON.stringify(old.contract.snapshot);
+ await withSubscriptionAdmin(c=>saveSubscriptionCatalogVersion(c,{userId:SUPER,allowAtomic:true,input:{kind:'plan',code:'FREE',name:'Semilla QA',action:'publish',postTrialPriceUfCents:200}}));
+ const historical=await tx(c=>getSubscriptionSummary(c,TENANT,{now:NOW}));
+ assert.equal(historical.contract.planName,'Free');
+ assert.equal(JSON.stringify(historical.contract.snapshot),snapshot);
+ const expired=new Date(old.contract.endsAt),approval=new Date(expired.getTime()+86400000),effective=new Date(approval.getTime()+86400000);
+ const renewal=await tx(c=>createSubscriptionRequest(c,{tenantId:TENANT,userId:ADMIN,input:{type:'RENEWAL',planCode:'FREE',reason:'Continuidad QA',idempotencyKey:'late-renewal-qa-'+(++sequence)},now:approval}));
+ assert.equal(renewal.proposal.commercialPhase,'PAID');
+ assert.equal(renewal.proposal.monthlyNetPriceUfCents,200);
+ await transition(renewal.id,{action:'review'},approval);
+ await transition(renewal.id,{action:'approve'},approval);
+ const docs=await documents(TENANT,renewal.id);docs.quote.netAmount=150000;docs.quote.acceptedAt=approval.toISOString();
+ await assert.rejects(()=>transition(renewal.id,{action:'schedule',effectiveAt:expired.toISOString(),documents:docs},approval),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});
+ const scheduledAt=new Date(approval.getTime()+3600000);
+ await assert.rejects(()=>transition(renewal.id,{action:'schedule',effectiveAt:approval.toISOString(),documents:docs},scheduledAt),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});
+ await transition(renewal.id,{action:'schedule',effectiveAt:effective.toISOString(),documents:docs},scheduledAt);
+ // Simulate an invalid persisted schedule created before this correction.
+ await db.query('UPDATE subscription_requests SET effective_at=$2 WHERE id=$1',[renewal.id,expired.toISOString()]);
+ await assert.rejects(()=>transition(renewal.id,{action:'execute'},effective),{code:'SUBSCRIPTION_TRIAL_CONTINUITY_DATE'});
+ assert.equal((await tx(c=>getSubscriptionSummary(c,TENANT,{now:effective}))).contract.id,old.contract.id);
+ await db.query('UPDATE subscription_requests SET effective_at=$2 WHERE id=$1',[renewal.id,effective.toISOString()]);
+ const lateWorker=new Date(effective.getTime()+3600000);
+ await transition(renewal.id,{action:'execute'},lateWorker);
+ const after=await tx(c=>getSubscriptionSummary(c,TENANT,{now:lateWorker}));
+ assert.equal(after.contract.startsAt,effective.toISOString());assert.equal(after.contract.commercialPhase,'PAID');
+ assert.equal(after.contract.monthlyNetPrice,150000);
+ assert.equal(after.contract.endsAt,(await calendarMonthsAfter(db,effective,1,'America/Santiago')).toISOString());
+ assert.equal(JSON.stringify((await db.query('SELECT snapshot FROM subscription_contracts WHERE id=$1',[old.contract.id])).rows[0].snapshot),snapshot);
 });

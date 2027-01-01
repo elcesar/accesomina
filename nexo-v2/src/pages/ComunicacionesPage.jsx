@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { includesSearch } from '../services/search.js'
@@ -36,6 +37,7 @@ function metricRate(item){
 }
 
 export default function ComunicacionesPage({createMode=false}){
+ const operationalCalendar=useOperationalCalendar()
  const {session}=useAuth();const canEdit=editors.has(session?.user?.role)
  const [response,setResponse]=useState(null);const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [selectedId,setSelectedId]=useState(null);const [creating,setCreating]=useState(createMode);const [draft,setDraft]=useState(emptyDraft);const [search,setSearch]=useState('');const [statusFilter,setStatusFilter]=useState('');const [message,setMessage]=useState('');const [messageTone,setMessageTone]=useState('')
  async function load(){setLoading(true);setMessage('');try{setResponse(await api.get('/state'))}catch{setMessage('No fue posible cargar las comunicaciones.');setMessageTone('error')}finally{setLoading(false)}}
@@ -64,7 +66,7 @@ export default function ComunicacionesPage({createMode=false}){
      const hasChannel=draft.canal==='Correo'?Boolean(worker.email):draft.canal==='WhatsApp y correo'?Boolean(worker.tel||worker.email):Boolean(worker.tel)
      return available&&specialty&&consent&&hasChannel
    })
- },[draft.tipo,draft.especialidades,draft.canal,workers,assignments,orders,restrictions])
+ },[draft.tipo,draft.especialidades,draft.canal,workers,assignments,orders,restrictions,operationalCalendar])
  useEffect(()=>{
    if(creating)return
    if(!selectedId){setDraft(emptyDraft());return}
@@ -102,7 +104,7 @@ export default function ComunicacionesPage({createMode=false}){
  return <section className="nk-comms-page">
   <header className="nk-comms-header"><div><h1>Comunicaciones y convocatorias</h1><p>Coordina mensajes, convocatorias y confirmaciones vinculadas a personas y órdenes de servicio.</p></div><div className="nk-actions"><ActionButton disabledReason="Espera mientras se completa la operación en curso." className="nk-button nk-button-secondary" type="button" onClick={load} disabled={loading}><IconRefresh size={16}/>Actualizar</ActionButton>{canEdit&&<button className="nk-button nk-button-primary" type="button" onClick={()=>{setCreating(true);setSelectedId(null);setDraft({...emptyDraft(),id:newId(),responsable:session?.user?.nombre||session?.user?.name||''});setMessage('');setMessageTone('')}}><IconPlus size={16}/>Nueva comunicación</button>}</div></header>
   {message&&<div className={`nk-comms-feedback ${messageTone}`}>{message}</div>}
-  <section className="nk-comms-filters nk-card"><label className="nk-search"><IconSearch size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar comunicación, OS o persona..." aria-label="Buscar comunicaciones"/></label><select className="nk-select" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} aria-label="Filtrar por estado"><option value="">Todos los estados</option><option value="pendiente">Pendiente</option><option value="enviado">Enviado</option><option value="confirmado">Confirmado</option><option value="cancelado">Cancelado</option></select></section>
+  <section className="nk-comms-filters nk-card"><label className="nk-search"><IconSearch size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar comunicación, orden de servicio o persona..." aria-label="Buscar comunicaciones"/></label><select className="nk-select" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} aria-label="Filtrar por estado"><option value="">Todos los estados</option><option value="pendiente">Pendiente</option><option value="enviado">Enviado</option><option value="confirmado">Confirmado</option><option value="cancelado">Cancelado</option></select></section>
   <section className="nk-comms-summary"><article><IconMessageCircle size={18}/><b>{callouts.length}</b><span>Total</span></article><article><IconUsers size={18}/><b>{pendingCount}</b><span>Pendientes</span></article><article><IconSend size={18}/><b>{sentCount}</b><span>Enviadas</span></article><article><IconCheck size={18}/><b>{confirmedCount}</b><span>Confirmadas</span></article></section>
   <section className="nk-card nk-comms-register">
    <div className="nk-comms-register-head"><div><strong>Historial de comunicaciones y convocatorias</strong><span>{visible.length}/{callouts.length} registros visibles</span></div></div>

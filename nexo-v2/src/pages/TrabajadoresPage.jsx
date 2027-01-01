@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
 import { calendarDaysUntil } from '../services/calendar-date.js'
@@ -15,14 +16,18 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { api } from '../services/api.js'
+import { formatRut } from '../services/rut.js'
 import { operationalStatus, workerOperationalAssignments, workerSegment } from '../services/worker-segments.js'
-import { workerComplianceSummary } from '../services/worker-document-status.js'
+import { verifiedWorkerSummary } from '../services/verified-document-status.js'
+import { useEvidenceAvailability } from '../services/use-evidence-availability.jsx'
+import { helmetCompliance, helmetComplianceBadgeClass } from '../services/helmet-compliance.js'
 import { matchesWorkerSearch, workerClientIds, workerListCsv } from '../services/worker-list.js'
 import { StatusBadge } from '../components/ui/StatusBadge.jsx'
+import { workerSpecialtyLabel } from '../config/worker-catalogs.js'
 import '../styles/trabajadores.css'
 
-function acreditacionPct(persona) {
-  return workerComplianceSummary(persona).percentage
+function acreditacionPct(persona, files) {
+  return verifiedWorkerSummary(persona, files).percentage
 }
 
 function nextExpiry(persona) {
@@ -87,7 +92,12 @@ function LinkTypeBadge({ segment }) {
   return <span className={`nk-badge ${className}`}>{label}</span>
 }
 
-function ProgressBar({ pct, expiry }) {
+function ProgressBar({ pct, label, retry, expiry, helmet }) {
+  if (pct === null) return <div className="nk-people-compliance">
+    <span role="status">{label || 'Verificación pendiente'}</span>
+    {label === 'No se pudo verificar' && <button type="button" className="nk-button nk-button-quiet" onClick={event => { event.stopPropagation(); retry() }} onKeyDown={event => event.stopPropagation()}>Reintentar verificación</button>}
+    {helmet && <span className={`nk-badge ${helmetComplianceBadgeClass(helmet)}`} title={helmet.detail}>{helmet.label}</span>}
+  </div>
   const stateClass = pct >= 85 ? 'is-ok' : pct >= 60 ? 'is-warn' : 'is-error'
 
   return (
@@ -101,6 +111,7 @@ function ProgressBar({ pct, expiry }) {
         </div>
         <span className={`nk-people-progress-value ${stateClass}`}>{pct}%</span>
       </div>
+      {helmet && <span className={`nk-badge ${helmetComplianceBadgeClass(helmet)}`} title={helmet.detail}>{helmet.label}</span>}
       <div className="nk-people-expiry">
         {expiry ? `Próx. vence: ${formatShortDate(expiry)}` : 'Sin vencimientos próximos'}
       </div>
@@ -123,6 +134,7 @@ const TAB_LABELS = {
 }
 
 export default function TrabajadoresPage() {
+  const operationalCalendar = useOperationalCalendar()
   const navigate = useNavigate()
   const [state, setState] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -180,6 +192,7 @@ export default function TrabajadoresPage() {
   }, [applyLoadedState])
 
   const personas = state?.trabajadores || []
+  const evidence = useEvidenceAvailability(personas)
   const clientes = state?.minas || []
   const proyectos = state?.mantenciones || []
   const contratos = state?.contratos || []
@@ -250,14 +263,16 @@ export default function TrabajadoresPage() {
         valueB = operationalStatus(b, asignaciones, restrictions, proyectos)
       }
       if (sortCol === 'acreditacion') {
-        valueA = acreditacionPct(a)
-        valueB = acreditacionPct(b)
+        valueA = acreditacionPct(a, evidence.files)
+        valueB = acreditacionPct(b, evidence.files)
+        // Unknown values remain last in either ordering; they are not 0%.
+        if (valueA === null || valueB === null) return valueA === valueB ? 0 : valueA === null ? 1 : -1
       }
       if (valueA < valueB) return sortAsc ? -1 : 1
       if (valueA > valueB) return sortAsc ? 1 : -1
       return 0
     })
-  }, [personas, proyectos, asignaciones, restrictions, tab, search, specialty, availability, clientId, projectId, contractId, qualification, sortCol, sortAsc])
+  }, [personas, proyectos, asignaciones, restrictions, tab, search, specialty, availability, clientId, projectId, contractId, qualification, sortCol, sortAsc, evidence.files, operationalCalendar])
 
   const secondaryFilters = [projectId, contractId, qualification].filter(Boolean).length
   const activeFilters = [search, specialty, availability, clientId, projectId, contractId, qualification].filter(Boolean).length
@@ -300,7 +315,7 @@ export default function TrabajadoresPage() {
         tipo: typeLabels[workerSegment(persona, asignaciones, proyectos, restrictions)],
         clientes: context.clients.join(' / '), ordenes: context.projects.join(' / '),
         disponibilidad: availabilityLabels[operationalStatus(persona, asignaciones, restrictions, proyectos)],
-        cumplimiento: `${acreditacionPct(persona)}%`,
+        cumplimiento: (() => { const result = verifiedWorkerSummary(persona, evidence.files); return result.percentage === null ? result.label : `${result.percentage}%` })(),
       }
     })
     const url = URL.createObjectURL(new Blob([workerListCsv(records)], { type: 'text/csv;charset=utf-8' }))
@@ -389,7 +404,7 @@ export default function TrabajadoresPage() {
 
         <select className={`nk-select nk-people-filter ${specialty ? 'is-active' : ''}`} value={specialty} onChange={event => setSpecialty(event.target.value)} aria-label="Filtrar por especialidad">
           <option value="">Especialidad</option>
-          {specialties.map(item => <option key={item} value={item}>{item}</option>)}
+          {specialties.map(item => <option key={item} value={item}>{workerSpecialtyLabel(item)}</option>)}
         </select>
 
         <select className={`nk-select nk-people-filter ${availability ? 'is-active' : ''}`} value={availability} onChange={event => setAvailability(event.target.value)} aria-label="Filtrar por disponibilidad">
@@ -495,7 +510,9 @@ export default function TrabajadoresPage() {
                 </tr>
               ) : filtered.map(persona => {
                 const segment = workerSegment(persona, asignaciones, proyectos, restrictions)
-                const pct = acreditacionPct(persona)
+                const verified = verifiedWorkerSummary(persona, evidence.files)
+                const pct = verified.percentage
+                const helmet = helmetCompliance(persona,state)
                 const expiry = nextExpiry(persona)
                 const context = getContext(persona)
                 const primaryClient = context.clients[0]
@@ -514,18 +531,18 @@ export default function TrabajadoresPage() {
                         <div className="nk-people-avatar" aria-hidden="true">{initials(persona.nombre)}</div>
                         <div>
                           <div className="nk-people-name">{persona.nombre || 'Sin nombre'}</div>
-                          <div className="nk-people-rut">{persona.rut || 'Sin RUT'}</div>
+                          <div className="nk-people-rut">{persona.rut ? formatRut(persona.rut) : 'Sin RUT'}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="nk-people-cell-muted">{persona.especialidad || '—'}</td>
+                    <td className="nk-people-cell-muted">{workerSpecialtyLabel(persona.especialidad) || '—'}</td>
                     <td><LinkTypeBadge segment={segment} /></td>
                     <td>
                       <div className="nk-people-context-primary">{primaryClient || '—'}</div>
                       {primaryProject && <div className="nk-people-muted">{primaryProject}{extraContext > 0 ? ` · +${extraContext} más` : ''}</div>}
                     </td>
                     <td><AvailabilityBadge value={operationalStatus(persona, asignaciones, restrictions, proyectos)} blocked={segment === 'bloqueados'} /></td>
-                    <td><ProgressBar pct={pct} expiry={expiry} /></td>
+                    <td><ProgressBar pct={pct} label={verified.label} retry={evidence.retry} expiry={expiry} helmet={helmet} /></td>
                     <td onClick={event => event.stopPropagation()}>
                       <button className="nk-button nk-button-quiet" type="button" onClick={() => navigate(`/app/trabajadores/${persona.id}`)}>Ficha</button>
                     </td>

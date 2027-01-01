@@ -1,4 +1,5 @@
 import { operationalDay } from '../../../shared/operational-date.js'
+import { operationalDate } from './calendar-date.js'
 
 export { operationalDay }
 
@@ -19,7 +20,8 @@ const OPERATIONAL_ASSIGNMENT_STATES = new Set([
 const CLOSED_RESTRICTION_STATES = new Set(['levantada', 'cerrada', 'inactiva'])
 const normalized = value => String(value || '').trim().toLocaleLowerCase()
 
-const localDay = operationalDay
+// The browser session supplies its company zone; server callers must pass an explicit day.
+const localDay = operationalDate
 
 function dateValue(record, keys) {
   return keys.map(key => record?.[key]).find(Boolean) || ''

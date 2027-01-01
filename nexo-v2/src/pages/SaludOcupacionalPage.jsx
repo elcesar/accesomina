@@ -1,3 +1,4 @@
+import { useOperationalCalendar } from '../services/use-operational-calendar.jsx'
 import { COMPLIANCE_FILTERS, COMPLIANCE_STATES, complianceStatus } from '../services/semantic-status.js'
 import EmptyState from '../components/ui/EmptyState.jsx'
 import { ActionButton } from '../components/ui/ActionButton.jsx'
@@ -316,6 +317,8 @@ function HealthDialog({ workers, clients, onClose, onSaved }) {
 }
 
 export default function SaludOcupacionalPage() {
+  const operationalCalendar = useOperationalCalendar()
+
   const navigate = useNavigate()
   const [response, setResponse] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -394,7 +397,7 @@ export default function SaludOcupacionalPage() {
       ].some(value => includesSearch(String(value || ''), term))
       return matchesQuery && (statusFilter === 'todos' || status.key === statusFilter)
     })
-  }, [records, query, statusFilter])
+  }, [records, query, statusFilter, operationalCalendar])
 
   const summary = useMemo(() => records.reduce((acc, item) => {
     acc.total += 1
@@ -404,7 +407,7 @@ export default function SaludOcupacionalPage() {
     if (key === 'error') acc.error += 1
     if (key === 'none') acc.none += 1
     return acc
-  }, { total: 0, ok: 0, warn: 0, error: 0, none: 0 }), [records])
+  }, { total: 0, ok: 0, warn: 0, error: 0, none: 0 }), [records, operationalCalendar])
 
   return (
     <div className="nk-compliance-page">
@@ -441,7 +444,7 @@ export default function SaludOcupacionalPage() {
           </label>
           <div className="nk-field">
             <label className="nk-label" htmlFor="nk-saludocupacional-7">Estado</label>
-            <select id="nk-saludocupacional-7" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+            <select data-readonly-consultation id="nk-saludocupacional-7" className="nk-select" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
               <option value="todos">Todos</option>
               {COMPLIANCE_FILTERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
             </select>

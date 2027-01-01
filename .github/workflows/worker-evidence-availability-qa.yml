@@ -1,0 +1,41 @@
+name: Worker evidence availability QA (partial)
+on:
+  pull_request:
+    paths:
+      - 'server/worker-evidence-availability*.js'
+      - 'server/routes/files.js'
+      - 'server/test/worker-evidence-availability*.test.js'
+      - 'server/test/verified-document-status.test.js'
+      - 'nexo-v2/src/services/*evidence-availability*'
+      - 'nexo-v2/src/services/verified-document-status.js'
+      - 'nexo-v2/src/pages/FichaTrabajadorPage.jsx'
+      - 'nexo-v2/e2e/evidence-availability-qa.spec.js'
+      - 'nexo-v2/e2e/evidence-consumers-277.spec.js'
+      - 'nexo-v2/e2e/worker-compliance-parity.spec.js'
+      - 'nexo-v2/e2e/worker-document-labels-r04.spec.js'
+      - 'nexo-v2/e2e/fixtures/evidence-harness.*'
+      - 'nexo-v2/src/services/operational-alerts.js'
+      - 'server/test/worker-evidence-alerts.test.js'
+      - '.github/workflows/worker-evidence-availability-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  availability-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://qa:qa@127.0.0.1:5432/qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node --test server/test/files-route-order.test.js server/test/worker-document-rules.test.js server/test/worker-document-status.test.js server/test/worker-evidence-availability.test.js server/test/worker-evidence-availability-route.test.js server/test/verified-document-status.test.js server/test/worker-evidence-alerts.test.js
+      - run: pnpm --dir nexo-v2 install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir nexo-v2 exec playwright install --with-deps chromium
+      - run: pnpm --dir nexo-v2 run build
+      - run: pnpm --dir nexo-v2 exec playwright test e2e/evidence-availability-qa.spec.js e2e/evidence-consumers-277.spec.js e2e/worker-compliance-parity.spec.js e2e/worker-document-labels-r04.spec.js e2e/worker-evidence-required.spec.js --workers=1

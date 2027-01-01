@@ -3,28 +3,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { IconCheck, IconDeviceFloppy, IconRefresh, IconUsers } from '@tabler/icons-react'
 import { api } from '../services/api.js'
 import { applyTenantBranding } from '../services/theme.js'
-import { setOperationalTimeZone } from '../services/calendar-date.js'
+import { useAuth } from '../services/auth.jsx'
+import { sessionScope } from '../services/session-scope.js'
 import { EmailInput } from '../components/ui/EmailInput.jsx'
 import { validateEmail } from '../services/email-validation.js'
 import { roleCanReadModule, userCanReadModule } from '../../../shared/role-access.js'
+import { ASSIGNABLE_MODULES } from '../../../shared/access-modules.js'
 import '../styles/configuracion.css'
-
-const MODULE_OPTIONS = [
-  ['trabajadores', 'Personas'],
-  ['minas', 'Clientes'],
-  ['turnos', 'Turnos y asistencia'],
-  ['epp', 'Protección personal / EPP'],
-  ['mantenciones', 'Órdenes de servicio'],
-  ['contratos', 'Contratos y firmas'],
-  ['hoteleria', 'Alojamientos y estadías'],
-  ['llamados', 'Comunicaciones y convocatorias'],
-  ['vehiculos', 'Flota y equipos móviles'],
-  ['subcontratos', 'Terceros y subcontratos'],
-  ['credenciales', 'Credenciales de acceso'],
-  ['incidentes', 'Incidentes y no conformidades'],
-  ['auditoria', 'Auditoría'],
-  ['reportes', 'Reportes'],
-]
 
 const emptyIntegration = { enabled: false, publicConfig: {}, secret: {}, configured: false }
 const normalizeTheme = value => value === 'dark' ? 'dark' : 'light'
@@ -34,8 +19,12 @@ function lineList(value) {
 }
 
 export default function ConfiguracionPage() {
+  const { commitOperationalSettings } = useAuth()
   const [loading, setLoading] = useState(true)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [saving, setSaving] = useState('')
+  const [operationalZone, setOperationalZone] = useState(null)
+  const [zoneCandidate, setZoneCandidate] = useState('America/Santiago')
   const [message, setMessage] = useState('')
   const [messageType, setMessageType] = useState('')
   const [logoPreview, setLogoPreview] = useState('')
@@ -58,20 +47,27 @@ export default function ConfiguracionPage() {
   const specialtiesText = useMemo(() => (settings.catalogs?.specialties || []).join('\n'), [settings.catalogs?.specialties])
   const showMessage = (type, text) => { setMessageType(type); setMessage(text) }
   const clearMessage = () => { setMessageType(''); setMessage('') }
-  const isBusy = loading || Boolean(saving)
+  const isBusy = loading || Boolean(saving) || !settingsLoaded
   const actionDisabledReason = operation => {
     if (loading) return 'La configuración se está cargando o actualizando.'
+    if (!settingsLoaded) return 'Actualiza la configuración para continuar.'
     if (saving === operation) return 'Esta operación se está guardando. Espera antes de continuar.'
     if (saving) return 'Hay otra operación de guardado en curso. Espera antes de continuar.'
     return ''
   }
 
   const load = async () => {
+    const scope = sessionScope.capture()
     setLoading(true)
+    setSettingsLoaded(false)
     clearMessage()
     try {
       const data = await api.get('/settings')
+      if (!sessionScope.isSettingsCurrent(scope)) return
+      if (data?.tenantId !== scope.tenantId) throw new Error('No fue posible verificar la empresa de la configuración.')
       const current = data?.settings || {}
+      setOperationalZone(data.operationalZone || null)
+      setZoneCandidate(data.operationalZone?.effective || 'America/Santiago')
       const nextSettings = {
         branding: {
           displayName: current.branding?.displayName || '',
@@ -85,11 +81,12 @@ export default function ConfiguracionPage() {
           warningDays: Number(current.alerts?.warningDays) || 30,
           criticalDays: Number(current.alerts?.criticalDays) || 7,
         },
-        catalogs: { ...(current.catalogs || {}), specialties: current.catalogs?.specialties || [], operationalTimeZone: current.catalogs?.operationalTimeZone || 'America/Santiago' },
+        catalogs: { ...(current.catalogs || {}), specialties: current.catalogs?.specialties || [], operationalTimeZone: data.operationalZone?.effective || 'America/Santiago' },
       }
       setSettings(nextSettings)
       applyTenantBranding(nextSettings.branding)
       const accountUsers = await api.get('/users')
+      if (!sessionScope.isSettingsCurrent(scope)) return
       setUsers(accountUsers)
       setSelectedUserId(currentId => currentId && accountUsers.some(user => user.id === currentId && !['client_admin', 'domian_admin'].includes(user.role)) ? currentId : (accountUsers.find(user => user.active && !['client_admin', 'domian_admin'].includes(user.role))?.id || ''))
 
@@ -99,11 +96,13 @@ export default function ConfiguracionPage() {
         whatsapp: { ...emptyIntegration, ...byProvider.whatsapp, publicConfig: byProvider.whatsapp?.public_config || byProvider.whatsapp?.publicConfig || {}, secret: {} },
         signature: { ...emptyIntegration, ...byProvider.signature, publicConfig: byProvider.signature?.public_config || byProvider.signature?.publicConfig || {}, secret: {} },
       })
+      setSettingsLoaded(true)
     } catch (error) {
+      if (!sessionScope.isSettingsCurrent(scope)) return
       applyTenantBranding({ theme: 'light' })
       showMessage('error', error.message || 'No fue posible cargar la configuración.')
     } finally {
-      setLoading(false)
+      if (sessionScope.isCurrent(scope)) setLoading(false)
     }
   }
 
@@ -134,23 +133,43 @@ export default function ConfiguracionPage() {
       showMessage('error', 'La alerta crítica no puede tener más días que la alerta preventiva.')
       return
     }
+    const scope = sessionScope.capture()
     setSaving('settings')
     clearMessage()
     try {
       const result = await api.put('/settings', settings, { feedback: false })
+      if (!sessionScope.isSettingsCurrent(scope)) return
+      if (!commitOperationalSettings(scope, result)) throw new Error('No fue posible verificar la empresa de la configuración guardada.')
+      const { tenantId: _tenantId, operationalZone: zone, ...savedSettings } = result
+      setOperationalZone(zone || null)
       const nextBranding = { ...(result?.branding || settings.branding), theme: normalizeTheme(result?.branding?.theme || settings.branding.theme) }
       const nextModules = result?.modules || settings.modules
-      setSettings(current => ({ ...current, ...result, modules: nextModules, branding: nextBranding }))
-      setOperationalTimeZone(result?.catalogs?.operationalTimeZone || settings.catalogs?.operationalTimeZone)
+      setSettings(current => ({ ...current, ...savedSettings, modules: nextModules, branding: nextBranding }))
       applyTenantBranding(nextBranding)
       window.dispatchEvent(new CustomEvent('nexo:branding-changed', { detail: nextBranding }))
       window.dispatchEvent(new CustomEvent('nexo:modules-changed', { detail: { modules: nextModules } }))
       showMessage('success', 'Configuración guardada correctamente.')
     } catch (error) {
-      showMessage('error', error.message || 'No fue posible guardar la configuración.')
+      if (sessionScope.isCurrent(scope)) showMessage('error', error.message || 'No fue posible guardar la configuración.')
     } finally {
-      setSaving('')
+      if (sessionScope.isCurrent(scope)) setSaving('')
     }
+  }
+
+  const confirmZone = async () => {
+    const scope = sessionScope.capture()
+    setSaving('zone')
+    clearMessage()
+    try {
+      const result = await api.post('/settings/operational-time-zone/confirm', { zone:zoneCandidate }, { feedback:false })
+      if (!sessionScope.isSettingsCurrent(scope)) return
+      if (!commitOperationalSettings(scope, result)) throw new Error('No fue posible verificar la empresa de la configuración.')
+      setOperationalZone(result.operationalZone)
+      setSettings(current => ({ ...current, catalogs:{ ...current.catalogs, operationalTimeZone:result.operationalZone.effective } }))
+      showMessage('success', 'Zona operacional confirmada.')
+    } catch (error) {
+      if (sessionScope.isCurrent(scope)) showMessage('error', error.message || 'No fue posible confirmar la zona operacional.')
+    } finally { if (sessionScope.isCurrent(scope)) setSaving('') }
   }
 
   const saveIntegration = async provider => {
@@ -201,7 +220,13 @@ export default function ConfiguracionPage() {
     clearMessage()
     try {
       const current = users.find(user => user.id === selectedUser.id) || selectedUser
-      const updated = await api.patch(`/users/${current.id}`, { permissions: current.permissions || { modules: {} } }, { feedback: false })
+      const modules = Object.fromEntries(ASSIGNABLE_MODULES.map(({ key }) => [
+        key,
+        settings.modules?.[key] !== false
+          && roleCanReadModule(current.role, key)
+          && userCanReadModule({ role: current.role, modules: current.permissions?.modules || {} }, key),
+      ]))
+      const updated = await api.patch(`/users/${current.id}`, { permissions: { ...(current.permissions || {}), modules } }, { feedback: false })
       setUsers(all => all.map(user => user.id === updated.id ? { ...user, ...updated } : user))
       showMessage('success', `Vistas guardadas para ${updated.full_name}. Tendrá efecto en su próximo acceso.`)
     } catch (error) {
@@ -219,7 +244,7 @@ export default function ConfiguracionPage() {
           <p>Parámetros exclusivos de este sitio privado</p>
         </div>
         <div className="nk-config-header-actions">
-          <ActionButton disabledReason={actionDisabledReason('refresh')} className="nk-button nk-button-secondary" onClick={load} disabled={isBusy}><IconRefresh size={16}/> Actualizar</ActionButton>
+          <ActionButton disabledReason={loading ? 'La configuración se está cargando.' : saving ? 'Hay otra operación de guardado en curso.' : ''} className="nk-button nk-button-secondary" onClick={load} disabled={loading || Boolean(saving)}><IconRefresh size={16}/> Actualizar</ActionButton>
           <ActionButton disabledReason={actionDisabledReason('settings')} className="nk-button nk-button-primary" onClick={saveSettings} disabled={isBusy}><IconDeviceFloppy size={16}/> {saving === 'settings' ? 'Guardando…' : 'Guardar configuración'}</ActionButton>
         </div>
       </header>
@@ -237,30 +262,30 @@ export default function ConfiguracionPage() {
             {(logoPreview || settings.branding.logoFileId) && <img alt="Vista previa del logo de la empresa" src={logoPreview || `/api/settings/logo?v=${encodeURIComponent(settings.branding.logoFileId)}`} style={{maxWidth:180,maxHeight:80,objectFit:'contain'}} />}
             <label className="nk-config-field"><span>Alerta preventiva (días)</span><input className="nk-input" type="number" min="1" max="365" value={settings.alerts.warningDays} onChange={e => setAlert('warningDays', e.target.value)} /></label>
             <label className="nk-config-field"><span>Alerta crítica (días)</span><input className="nk-input" type="number" min="1" max="365" value={settings.alerts.criticalDays} onChange={e => setAlert('criticalDays', e.target.value)} /></label>
-            <label className="nk-config-field"><span>Zona horaria operacional</span><input className="nk-input" value={settings.catalogs?.operationalTimeZone || 'America/Santiago'} onChange={e => setSettings(current => ({ ...current, catalogs: { ...current.catalogs, operationalTimeZone: e.target.value } }))} placeholder="America/Santiago" /></label><label className="nk-config-field full"><span>Especialidades disponibles</span><textarea className="nk-input nk-config-textarea" value={specialtiesText} onChange={e => setSettings(current => ({ ...current, catalogs: { ...current.catalogs, specialties: lineList(e.target.value) } }))} placeholder="Una especialidad por línea" /></label>
+            <div className="nk-config-field full"><label htmlFor="operational-zone">Zona horaria operacional</label><p>{operationalZone?.confirmed ? `Confirmada: ${operationalZone.effective}.` : `Sin confirmar. Se usa ${operationalZone?.effective || 'America/Santiago'} temporalmente; confirma que corresponde a tu empresa.`}</p><input id="operational-zone" className="nk-input" value={zoneCandidate} onChange={e => setZoneCandidate(e.target.value)} placeholder="America/Santiago" /><button type="button" className="nk-button nk-button-secondary" disabled={isBusy} onClick={confirmZone}>Confirmar zona operacional</button></div><label className="nk-config-field full"><span>Especialidades disponibles</span><textarea className="nk-input nk-config-textarea" value={specialtiesText} onChange={e => setSettings(current => ({ ...current, catalogs: { ...current.catalogs, specialties: lineList(e.target.value) } }))} placeholder="Una especialidad por línea" /></label>
           </div>
         </section>
 
         <section className="nk-module-card nk-config-card">
-          <header><div><h2>Módulos habilitados</h2><p>Configuración declarativa de los módulos disponibles para esta empresa.</p></div></header>
+          <header><div><h2>Módulos disponibles para la empresa</h2><p>Define el techo de módulos contratados y disponibles en este sitio privado.</p></div></header>
           <div className="nk-config-modules">
-            {MODULE_OPTIONS.map(([key, label]) => {
+            {ASSIGNABLE_MODULES.map(({ key, label }) => {
               const enabled = settings.modules?.[key] !== false
               return <label className="nk-config-module" key={key}><input type="checkbox" checked={enabled} onChange={() => toggleModule(key)} /><span className="nk-config-module-check">{enabled && <IconCheck size={14}/>}</span><span>{label}</span></label>
             })}
           </div>
-          <p className="nk-config-note">Estos valores se guardan por empresa. La visibilidad efectiva también depende de los permisos del usuario.</p>
+          <p className="nk-config-note">Estos valores se guardan por empresa. Ninguna cuenta ordinaria puede acceder a un módulo deshabilitado, aunque su rol o permiso individual lo permita.</p>
         </section>
       </div>
 
       <section className="nk-module-card nk-config-card nk-config-user-views">
-        <header><div><h2><IconUsers size={18}/> Vistas por persona</h2><p>El administrador define qué módulos puede consultar cada cuenta no administradora de esta empresa.</p></div></header>
+        <header><div><h2><IconUsers size={18}/> Accesos por persona</h2><p>El administrador define qué módulos puede usar cada cuenta no administradora, dentro de lo disponible para la empresa y de su rol.</p></div></header>
         <div className="nk-config-user-access">
           <label className="nk-config-field"><span>Persona con acceso</span><select className="nk-input" value={selectedUserId} onChange={event => setSelectedUserId(event.target.value)} disabled={isBusy || !selectableUsers.length}><option value="">{selectableUsers.length ? 'Seleccionar persona' : 'No hay usuarios no administradores activos'}</option>{selectableUsers.map(user => <option value={user.id} key={user.id}>{user.full_name} · {user.email}</option>)}</select></label>
           {selectedUser && <div className="nk-config-user-access-actions"><span>{selectedUser.role === 'consulta' ? 'Solo lectura' : 'Acceso según su rol'}</span><ActionButton disabledReason={actionDisabledReason('user-views')} className="nk-button nk-button-primary" type="button" onClick={saveUserViews} disabled={isBusy}><IconDeviceFloppy size={16}/>{saving === 'user-views' ? 'Guardando…' : 'Guardar vistas'}</ActionButton></div>}
         </div>
         {selectedUser ? <div className="nk-config-modules nk-config-user-module-list">
-          {MODULE_OPTIONS.map(([key, label]) => {
+          {ASSIGNABLE_MODULES.map(({ key, label }) => {
             const enabledForCompany = settings.modules?.[key] !== false
             const enabledForRole = roleCanReadModule(selectedUser.role, key)
             const enabledForUser = userCanSee(key)

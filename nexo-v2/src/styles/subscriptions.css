@@ -1,8 +1,17 @@
 .nk-plans-section, .nk-subscription-page, .nk-subscription-admin { min-width: 0; }
 .nk-plans-section { display: grid; gap: 2.5rem; }
-/* PlansSection renders its header directly, unlike the other public sections
-   whose direct div child receives the shared content constraint. */
-.nk-plans-section > .nk-plans-hero {
+/* PlansSection renders direct children, unlike the other public sections
+   whose direct div child receives the shared content constraint. Keep every
+   commercial block inside the public content gutter when publication is approved. */
+.nk-plans-section > .nk-plans-hero,
+.nk-plans-section > .nk-plan-grid,
+.nk-plans-section > .nk-plan-comparison,
+.nk-plans-section > .nk-plan-recommender,
+.nk-plans-section > .nk-plan-request,
+.nk-plans-section > .nk-plan-faq,
+.nk-plans-section > [role='status'],
+.nk-plans-section > .nk-subscription-error,
+.nk-plans-section > .nk-button {
   width: min(calc(100% - (2 * var(--nk-page-padding))), var(--nk-content-max-width));
   margin-inline: auto;
 }
@@ -44,6 +53,8 @@
 .nk-subscription-card { margin-bottom: 1.25rem; padding: 1.25rem; }
 .nk-subscription-card > header, .nk-subscription-overview > header, .nk-subscription-company-header, .nk-subscription-lead > header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .nk-subscription-card h2, .nk-subscription-overview h2 { margin-top: 0; }
+/* QA #122: h3 inherited the browser default 1.17em (16.38px on a 14px base). */
+.nk-subscription-page h3 { font-size: var(--nk-text-xl); }
 .nk-subscription-page, .nk-subscription-admin {
   display: grid;
   gap: 1.25rem;
