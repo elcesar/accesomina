@@ -1,0 +1,43 @@
+name: Contractor forms layout QA
+
+on:
+  pull_request:
+    paths:
+      - 'nexo-v2/src/pages/HabilitacionesCumplimientoPage.jsx'
+      - 'nexo-v2/src/pages/PersonalEmpresaServiciosPage.jsx'
+      - 'nexo-v2/src/styles/contractors-secondary.css'
+      - 'nexo-v2/src/styles/components.css'
+      - 'nexo-v2/src/styles/tokens.css'
+      - 'nexo-v2/src/components/ui/ActionButton.jsx'
+      - 'nexo-v2/package.json'
+      - 'nexo-v2/pnpm-lock.yaml'
+      - 'nexo-v2/playwright.config.js'
+      - 'nexo-v2/e2e/contractor-form-layout.spec.js'
+      - '.github/workflows/contractor-forms-layout-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: nexo-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && corepack prepare pnpm@10.11.0 --activate
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test e2e/contractor-form-layout.spec.js --workers=1
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: contractor-form-layout-report
+          path: nexo-v2/test-results
+          retention-days: 7
