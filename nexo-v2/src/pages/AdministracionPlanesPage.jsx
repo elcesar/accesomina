@@ -151,7 +151,7 @@ function RequestEditor({ request, tenantId, company, currentContract, onSaved, c
     catch (error) {
       if (error?.code === 'SUBSCRIPTION_NOT_DUE') {
         // The persisted effective date, not an edited input, controls execution.
-        const due = request.effectiveAt && Number.isFinite(Date.parse(request.effectiveAt)) ? dateTime(request.effectiveAt) : ''
+        const due = request.effectiveAt && Number.isFinite(Date.parse(request.effectiveAt)) ? dateTime(request.effectiveAt).replace(/\.$/, '') : ''
         setFailure(due ? `El cambio se podrá ejecutar desde ${due}. Actualiza la vista si cambió la fecha acordada.` : errorMessage(error))
       } else if (error?.code === 'SUBSCRIPTION_DOCUMENT_LINK_REQUIRED' && ['SCHEDULED', 'EXECUTION_FAILED'].includes(request.status)) {
         setFailure(capabilities.includes('requests.documents') ? 'Antes de continuar, revisa y vuelve a cargar los archivos originales de esta solicitud en la sección de documentos.' : 'Antes de continuar, pide a una persona autorizada que revise y vuelva a cargar los archivos originales de esta solicitud.')
@@ -162,7 +162,7 @@ function RequestEditor({ request, tenantId, company, currentContract, onSaved, c
     finally { setBusy(false) }
   }
   const submit = event => {
-    event.preventDefault(); if (!actions.includes(action)) return; const errors = {}
+    event.preventDefault(); if (!actions.includes(action)) return; const form = event.currentTarget; const errors = {}
     if (reason.trim().length < 3) errors.reason = 'Registra el motivo de esta decisión.'
     const paid = requestNeedsPaidDocuments(request)
     if (['review', 'approve', 'documents'].includes(action)) {
@@ -214,8 +214,13 @@ function RequestEditor({ request, tenantId, company, currentContract, onSaved, c
       else if (request.type !== 'RENEWAL' && immediateChangeTerms.trim().length < 10) errors.immediateChangeTerms = 'Documenta las condiciones aceptadas del cambio inmediato (mínimo 10 caracteres).'
     }
     setFieldErrors(errors)
-    if (Object.keys(errors).length) { document.getElementById(`request-${request.id}-${Object.keys(errors)[0]}`)?.focus(); return }
-    confirmation.ask({ title: actionNames[action], description: `Solicitud de ${requestTypes[request.type] || request.type}: ${requestPlanName(request)}. ${action === 'execute' ? 'Se aplicarán las condiciones autorizadas, conservando los registros de la empresa.' : 'La decisión quedará registrada en la auditoría.'}`, confirmLabel: actionNames[action], variant: ['reject', 'cancel'].includes(action) ? 'danger' : undefined, onConfirm: execute })
+    if (Object.keys(errors).length) {
+      const prefix = `request-${request.id}-`
+      const firstInvalid = Array.from(form.elements).find(control => control.id?.startsWith(prefix) && errors[control.id.slice(prefix.length)] && !control.disabled)
+      firstInvalid?.focus()
+      return
+    }
+    confirmation.ask({ title: actionNames[action], description: `Solicitud de ${requestTypes[request.type] || request.type}: ${requestPlanName(request)} · Empresa: ${companyName(company || {})}. ${action === 'execute' ? 'Se aplicarán las condiciones autorizadas, conservando los registros de la empresa.' : 'La decisión quedará registrada en la auditoría.'}`, confirmLabel: actionNames[action], variant: ['reject', 'cancel'].includes(action) ? 'danger' : undefined, onConfirm: execute })
   }
   const error = field => fieldErrors[field] && <p id={`request-${request.id}-${field}-error`} className="nk-field-error" role="alert">{fieldErrors[field]}</p>
   const updateDocument = (kind, name, value) => { setDocuments(current => ({ ...current, [kind]: { ...current[kind], [name]: value } })); setFieldErrors(current => ({ ...current, [`${kind}-${name}`]: '' })) }
