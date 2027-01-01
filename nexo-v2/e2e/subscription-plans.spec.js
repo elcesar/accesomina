@@ -411,9 +411,8 @@ test('administración publica versión sin reescribir contrato y valida document
   await expect(page.getByRole('heading', { name: 'Empresa de pruebas QA', exact: true })).toBeVisible()
   await expect(page.getByText('Monto mensual neto de referencia de esta propuesta:', { exact: false })).toContainText('$1.000')
   await expect(page.getByLabel('Monto mensual neto CLP (plan y bolsas)')).toBeVisible()
-  await page.locator('#request-request-qa-reason').fill('Programación QA aprobada.')
   await page.getByRole('button', { name: 'Programar', exact: true }).click()
-  await expect(page.locator('#request-request-qa-quote-number')).toBeFocused()
+  await expect(page.locator('#request-request-qa-effectiveAt')).toBeFocused()
   for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
     for (const field of ['number', 'file', 'netAmount', 'issuedAt', 'status', 'responsible']) {
       const control = page.locator(`#request-request-qa-${kind}-${field}`)
@@ -423,8 +422,13 @@ test('administración publica versión sin reescribir contrato y valida document
   }
   await expect(page.locator('#request-request-qa-quote-acceptedAt')).toHaveAttribute('aria-invalid', 'true')
   await expect(page.locator('#request-request-qa-effectiveAt')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('#request-request-qa-reason')).toHaveAttribute('aria-invalid', 'true')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(state.calls.filter(item => item.method === 'PATCH')).toHaveLength(0)
+  await page.locator('#request-request-qa-effectiveAt').fill('2026-12-05T10:00')
+  await page.getByRole('button', { name: 'Programar', exact: true }).click()
+  await expect(page.locator('#request-request-qa-quote-number')).toBeFocused()
+  await page.locator('#request-request-qa-reason').fill('Programación QA aprobada.')
   for (const kind of ['quote', 'purchaseOrder', 'invoice']) {
     await page.locator(`#request-request-qa-${kind}-number`).fill(`${kind}-QA-001`)
     await page.locator(`#request-request-qa-${kind}-netAmount`).fill('1000')
@@ -437,6 +441,7 @@ test('administración publica versión sin reescribir contrato y valida document
   await page.locator('#request-request-qa-quote-acceptedAt').fill('2026-11-05T10:00')
   await page.locator('#request-request-qa-effectiveAt').fill('2026-12-05T10:00')
   await page.getByRole('button', { name: 'Programar', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Empresa: Empresa de pruebas QA')
   await page.getByRole('dialog').getByRole('button', { name: 'Programar', exact: true }).click()
   await expect(page.getByText('Estado:', { exact: false }).filter({ hasText: 'Programada' })).toBeVisible()
   expect(state.summary.requests[0].documents.quote.fileId).toBe('file-qa-1')
@@ -484,9 +489,11 @@ test('ejecución anticipada explica la fecha efectiva en lugar de error genéric
   await page.goto('/app/administracion-planes?empresa=company-qa')
   await page.locator('#request-request-qa-reason').fill('Ejecutar cambio QA')
   await page.getByRole('button', { name: 'Ejecutar cambio', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Empresa: Empresa de pruebas QA')
   await page.getByRole('dialog').getByRole('button', { name: 'Ejecutar cambio', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toBeVisible()
   await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).toContainText('2035')
+  await expect(page.getByRole('alert').filter({ hasText: 'El cambio se podrá ejecutar desde' })).not.toContainText('..')
   expect(state.summary.requests[0].status).toBe('SCHEDULED')
   const execution = state.calls.filter(call => call.method === 'PATCH' && call.payload?.action === 'execute')
   expect(execution).toHaveLength(1)
@@ -509,7 +516,7 @@ test('continuidad pagada exige todos los campos de documentos parciales sin bloq
   await expect(page.locator('dialog.nk-free-notice[open]')).toHaveCount(0)
   await page.locator('#request-request-qa-reason').fill('Validación de documentación QA')
   await page.getByRole('button', { name: 'Programar', exact: true }).click()
-  await expect(page.locator('#request-request-qa-purchaseOrder-file')).toBeFocused()
+  await expect(page.locator('#request-request-qa-effectiveAt')).toBeFocused()
   await expect(page.locator('#request-request-qa-purchaseOrder-file')).toHaveAttribute('aria-invalid', 'true')
   for (const field of ['netAmount', 'issuedAt', 'status', 'responsible']) {
     await expect(page.locator(`#request-request-qa-quote-${field}`)).toHaveAttribute('aria-invalid', 'true')

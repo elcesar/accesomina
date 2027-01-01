@@ -163,6 +163,10 @@ export default function AdministracionClientesPage() {
       adminName: newCompany.adminName.trim(), email: newCompany.email.trim(),
       initialPlan: paid ? { planCode: selectedPlan.code, versionId: selectedPlan.versionId, packages: selectedPackages } : { planCode: 'FREE' }
     }
+    // The confirmation dialog restores focus to the active control when closed.
+    // A form submitted with Enter may still have focus on an input.
+    const submitter = event.nativeEvent.submitter || form.querySelector('button[type="submit"]')
+    submitter?.focus()
     confirmation.ask({
       title: paid ? 'Crear empresa pendiente de contratación' : `Crear empresa ${selectedPlan.name}`,
       description: paid ? 'Se creará la empresa con ' + selectedPlan.name + '. Quedará pendiente: no tendrá acceso ni recibirá invitación hasta que la contratación sea revisada, documentada, programada y ejecutada.' : `Se creará la empresa con ${selectedPlan.name} durante ${selectedPlan.trialMonths || 6} meses gratis. Al finalizar el alta se mostrará la credencial temporal sólo para que la entregues por un canal seguro.`,
