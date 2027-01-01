@@ -29,7 +29,7 @@ const cases = [
   ['/app/herramientas', 'Herramientas', '.nk-invcat-table--tools'],
   ['/app/asignaciones-prestamos', 'Asignaciones y préstamos', '.nk-assign-table'],
 ]
-for (const width of [375, 768, 1024, 1440]) {
+for (const width of [375, 768, 1024, 1440, 1920]) {
   for (const [url, title, selector] of cases) {
     test(`${title}: encabezados y evidencia no se superponen a ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
@@ -60,7 +60,7 @@ for (const width of [375, 768, 1024, 1440]) {
         const helmetCell = workerRow.locator('td').nth(4)
         await expect(helmetCell).toContainText('Casco pendiente de definir')
         const historicalDetail = helmetCell.locator('small')
-        await expect(historicalDetail).toHaveText('Dato histórico: talla Talla única.')
+        await expect(historicalDetail).toHaveText('Dato histórico: Talla única.')
         expect(await historicalDetail.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(13)
         const helmetFit = await helmetCell.evaluate(td => {
           const cell = td.getBoundingClientRect()
@@ -71,6 +71,12 @@ for (const width of [375, 768, 1024, 1440]) {
           })
         })
         expect(helmetFit).toBe(true)
+        const badge = helmetCell.locator('.nk-badge')
+        expect(await badge.evaluate(el => {
+          const box = el.getBoundingClientRect(), range = document.createRange()
+          range.selectNodeContents(el)
+          return [...range.getClientRects()].every(rect => rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1)
+        })).toBe(true)
         const firstRow = table.locator('tbody tr').first()
         const responsible = firstRow.getByRole('textbox', { name: 'Responsable', exact: true })
         await expect(responsible).toHaveValue('Responsable QA')
