@@ -210,7 +210,7 @@ function nonpaymentHoldView(row,{includeDetails=false,now=new Date()}={}) {
 }
 function safeAuditValue(value) {
  if(!value||typeof value!=='object')return null;
- const fields=['code','name','version','planCode','status','contractId','reason','effectiveAt','startsAt','endsAt','type','requiresPaidActivation','workerLimit','workersQuantity','monthlyPrice','pricingBasis','monthlyPriceUfCents','postTrialPriceUfCents','totalCapacity','trialMonths','active','displayOrder','workersAtRequest','description','ctaText','publicVisible','recommended','priceVisibility','taxRate','graceDays','warningPercent','criticalPercent','repeatable','stackable','maxQuantity','referenceFingerprint'];
+ const fields=['approvedBy','scheduledBy','code','name','version','planCode','status','contractId','reason','effectiveAt','startsAt','endsAt','type','requiresPaidActivation','workerLimit','workersQuantity','monthlyPrice','pricingBasis','monthlyPriceUfCents','postTrialPriceUfCents','totalCapacity','trialMonths','active','displayOrder','workersAtRequest','description','ctaText','publicVisible','recommended','priceVisibility','taxRate','graceDays','warningPercent','criticalPercent','repeatable','stackable','maxQuantity','referenceFingerprint'];
  const result=Object.fromEntries(fields.filter(k=>['string','number','boolean'].includes(typeof value[k])||value[k]===null).map(k=>[k,value[k]]));
  for(const field of ['publicFeatures','allowedUpgradeTargets'])if(Array.isArray(value[field]))result[field]=value[field].filter(v=>typeof v==='string');
  return result;
@@ -237,7 +237,7 @@ export async function getSubscriptionAuditPage(client,tenantId,{cursor,limit=200
    AND ($2::timestamptz IS NULL OR (a.created_at,a.id)<($2::timestamptz,$3::uuid))
   ORDER BY a.created_at DESC,a.id DESC LIMIT $4`,[tenantId,after?.at||null,after?.id||null,Number(limit)+1])).rows;
  const page=rows.slice(0,Number(limit)),last=page.at(-1);
- return {events:page.map(row=>({id:row.id,action:row.action,entityType:row.entity_type,entityId:row.entity_id,createdAt:iso(row.created_at),actorId:row.user_id,actorName:row.actor_name||'Sistema',requestedBy:row.requested_by||null,requesterName:row.requester_name||null,contractCreatedBy:row.contract_created_by||null,reason:row.new_value?.reason||row.old_value?.reason||'',oldValue:safeAuditValue(row.old_value),newValue:safeAuditValue(row.new_value)})),nextCursor:rows.length>Number(limit)?Buffer.from(JSON.stringify({at:last.cursor_created_at,id:last.id})).toString('base64url'):null};
+ return {events:page.map(row=>({id:row.id,action:row.action,entityType:row.entity_type,entityId:row.entity_id,createdAt:iso(row.created_at),actorId:row.user_id,actorName:row.user_id?(row.actor_name||'Usuario no disponible'):'Sistema',requestedBy:row.requested_by||null,requesterName:row.requester_name||null,contractCreatedBy:row.contract_created_by||null,reason:row.new_value?.reason||row.old_value?.reason||'',oldValue:safeAuditValue(row.old_value),newValue:safeAuditValue(row.new_value)})),nextCursor:rows.length>Number(limit)?Buffer.from(JSON.stringify({at:last.cursor_created_at,id:last.id})).toString('base64url'):null};
 }
 export async function getSubscriptionSummary(client,tenantId,{now=new Date(),includeAudit=false,includeEnforcementDetails=false}={}) {
  const tenant=(await client.query('SELECT id,subscription_managed,subscription_services,status,rut FROM tenants WHERE id=$1',[tenantId])).rows[0];
@@ -536,15 +536,15 @@ export async function executeSubscriptionRequest(client,{tenantId,requestId,user
  const start=new Date(request.effective_at);
  if(!trialContinuityStartAllowed(request,current,start))fail('SUBSCRIPTION_TRIAL_CONTINUITY_DATE','La continuidad pagada no puede comenzar antes del fin gratuito ni de la aprobación. Cancela y vuelve a tramitar la fecha.',409);
  const offer=request.proposal.pricingBasis==='UF'?{...request.proposal,monthlyNetPrice:request.documents.quote.netAmount,currency:'CLP',commercialCurrency:'UF',conversionMethod:'MANUAL_QUOTE_UNVERIFIED'}:request.proposal;
- const contract=await createContract(client,{tenantId,userId:userId||request.approved_by,offer,start,now,
+ const contract=await createContract(client,{tenantId,userId:userId||null,offer,start,now,
   anchorDay:request.type==='RENEWAL'&&!(isTrialPaidRenewal(request,current)&&start.getTime()>new Date(current.ends_at).getTime())?current?.anchor_day:undefined});
  if(activatesPendingInitial){
   const activated=(await client.query("UPDATE tenants SET status='active',updated_at=now() WHERE id=$1 AND status='pending' RETURNING id,status",[tenantId])).rows[0];
   if(!activated)fail('SUBSCRIPTION_COMPANY_DISABLED','No fue posible habilitar la empresa tras ejecutar la contratación inicial.',409);
-  await appendAudit(client,{tenantId,userId:userId||request.approved_by,entityType:'tenant',entityId:tenantId,action:'tenant.activated_by_initial_subscription',oldValue:{status:'pending'},newValue:{status:'active',contractId:contract.id,requestId}});
+  await appendAudit(client,{tenantId,userId:userId||null,entityType:'tenant',entityId:tenantId,action:'tenant.activated_by_initial_subscription',oldValue:{status:'pending'},newValue:{status:'active',contractId:contract.id,requestId}});
  }
  const result=(await client.query("UPDATE subscription_requests SET status='EXECUTED',executed_at=$3,result_contract_id=$4,last_error=NULL,updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING *",[tenantId,requestId,iso(now),contract.id])).rows[0];
- await audit(client,tenantId,userId||request.approved_by,request.type==='RENEWAL'?'subscription.renewed':'subscription.changed',requestId,current?{contractId:current.id}:null,{contractId:contract.id,proposal:request.proposal,reason});
+ await audit(client,tenantId,userId||null,request.type==='RENEWAL'?'subscription.renewed':'subscription.changed',requestId,current?{contractId:current.id}:null,{contractId:contract.id,proposal:request.proposal,reason,approvedBy:request.approved_by||null,scheduledBy:request.reviewed_by||null});
  return {...requestView(result),tenantActivated:activatesPendingInitial};
 }
 
