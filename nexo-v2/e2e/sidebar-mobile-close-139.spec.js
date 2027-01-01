@@ -49,3 +49,36 @@ test('NK-R01-067: escritorio no muestra botón X al lado del logo', async ({ pag
   await expect(page.locator('.nk-sidebar-brand-link')).toBeVisible()
   await expect(page.locator('.nk-sidebar-mobile-close')).toHaveCount(0)
 })
+
+for (const motion of ['no-preference', 'reduce']) {
+  test(`el menú móvil mantiene y devuelve el foco (movimiento: ${motion})`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.emulateMedia({ reducedMotion: motion })
+    await mockSession(page)
+    await page.goto('/app')
+    const toggle = page.getByRole('button', { name: 'Abrir navegación' })
+    const sidebar = page.locator('#nk-primary-sidebar')
+    const close = sidebar.getByRole('button', { name: 'Cerrar menú' })
+    const brand = sidebar.getByRole('link', { name: 'Ir al Panel de control' })
+
+    await toggle.click()
+    await expect(close).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect.poll(() => sidebar.evaluate(el => el.contains(document.activeElement))).toBe(true)
+    await brand.focus()
+    const last = sidebar.locator('a[href], button:not([disabled])').filter({ visible: true }).last()
+    await page.keyboard.press('Shift+Tab')
+    await expect(last).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(brand).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(toggle).toBeFocused()
+    await expect(close).toHaveCount(0)
+
+    await toggle.click()
+    await expect(close).toBeFocused()
+    await page.locator('.nk-mobile-backdrop').click({ position: { x: 380, y: 500 } })
+    await expect(toggle).toBeFocused()
+    await expect(close).toHaveCount(0)
+  })
+}
