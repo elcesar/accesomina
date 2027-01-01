@@ -11,7 +11,7 @@ const benefits = [
 ]
 const questions = [
   ['¿Los planes traen módulos distintos?', 'No. Los cinco comparten los módulos principales. Elige el plan por la cantidad de trabajadores que necesitas gestionar.'],
-  ['¿Qué pasa al terminar los seis meses de Semilla?', 'Si no hay pago confirmado, se bloquea el uso y se conservan tus datos. Para continuar por 2 UF netas al mes más IVA, Nexo Klar confirma el pago y activa tu plan. No hay cobro automático.'],
+  ['¿Qué pasa al terminar los seis meses de Semilla?', 'Si no hay pago confirmado, el uso queda no habilitado y tu información se conserva. Para continuar por 2 UF netas al mes más IVA, Nexo Klar confirma el pago y activa tu plan. No hay cobro automático.'],
   ['¿Puedo agregar una Rama a otro plan?', 'No. Las Ramas amplían únicamente la capacidad de Roble. Puedes combinar distintos tramos con una unidad de cada uno, según la cotización.'],
   ['¿Libro de Obra y Gestor de Oportunidades están incluidos?', 'No. Se cotizan por separado y no agregan cupos de trabajadores.'],
   ['¿Cómo se muestran los precios?', 'En UF netas por mes. Se agrega IVA. Solicitar una cotización no genera un cobro.'],
@@ -29,7 +29,7 @@ export default function CommercialPlansSection() {
     <header className="nk-cp-hero">
       <div className="nk-cp-wrap nk-cp-hero-layout">
         <div>
-          <p className="nk-eyebrow nk-cp-kicker"><span /> NEXO KLAR / PLANES Y PRECIOS</p>
+          <p className="nk-eyebrow nk-cp-kicker"><span /> Nexo Klar / Planes y precios</p>
           <h1 id="commercial-pricing-title">Ordena tu operación.<br /><em>Crece sin cambiar<br className="nk-cp-break" /> de plataforma.</em></h1>
           <p className="nk-cp-lead">Conecta personas, documentos y órdenes de servicio en un solo lugar. Elige tu plan por el tamaño de tu equipo, no por la cantidad de módulos.</p>
           <div className="nk-cp-actions">
@@ -63,7 +63,7 @@ export default function CommercialPlansSection() {
             <Link className="nk-cp-button nk-cp-button-outline" to={contact(plan.name)}>{plan.trialMonths ? 'Consultar por Semilla' : `Cotizar ${plan.name}`} <IconArrowRight size={15} aria-hidden="true" /></Link>
           </article>)}
         </div>
-        <p className="nk-cp-note">Semilla no cobra automáticamente: al vencer la prueba, el uso se bloquea hasta confirmar el pago. Tus datos se conservan.</p>
+        <p className="nk-cp-note">Semilla no cobra automáticamente: al terminar la prueba, el uso queda no habilitado hasta confirmar el pago. Tu información se conserva.</p>
       </section>
 
       <section className="nk-cp-benefits" aria-labelledby="cp-benefits-title">
