@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { alertTitle, alertMessage, alertStatus } from '../../nexo-v2/src/services/alert-presentation.js'
+import { deriveOperationalAlerts } from '../../nexo-v2/src/services/operational-alerts.js'
 
 test('alert types and existing custom titles remain readable', () => {
   assert.equal(alertTitle({ tipo: 'documento' }), 'Documento')
@@ -24,6 +25,28 @@ test('critical and uncertain alerts keep distinct, understandable labels', () =>
   assert.equal(alertStatus({ urgencia: 'critico' }).label, 'Requiere atención')
   assert.equal(alertStatus({ urgencia: 'revision' }).label, 'Por verificar')
   assert.equal(alertStatus({ urgencia: 'proximo' }).label, 'Por vencer')
+})
+
+test('missing worker evidence has the same status as the worker profile without changing other alerts', () => {
+  const state = { trabajadores: [{ id: 'qa', nombre: 'Persona QA', workerItems: [] }] }
+  for (const evidence of [null, {}]) {
+    const missing = deriveOperationalAlerts(state, evidence).find(item => item.msg.includes('falta Cédula'))
+    assert.deepEqual(alertStatus(missing), { label: 'No habilitado · faltante', cls: 'nk-badge-error' })
+  }
+  const uncertain = deriveOperationalAlerts({ trabajadores: [{ id: 'qa', nombre: 'Persona QA', workerItems: [
+    { id: 'doc', type: 'documento', name: 'Certificado AFP', fileId: '11111111-1111-4111-8111-111111111111' },
+  ] }] }, { '11111111-1111-4111-8111-111111111111': 'forbidden' }).find(item => item.msg.includes('No verificable con tus permisos'))
+  assert.equal(alertStatus(uncertain).label, 'Por verificar')
+  assert.equal(alertStatus({ urgencia: 'critico', msg: 'Orden: falta contrato asociado' }).label, 'Requiere atención')
+})
+
+test('expired worker documents use gender-neutral punctuation in the message', () => {
+  const alerts = deriveOperationalAlerts({ trabajadores: [{ id: 'qa', nombre: 'Persona QA', workerItems: [
+    { id: 'cedula', type: 'documento', name: 'Cédula de identidad', vence: '2000-01-01' },
+  ] }] })
+  const expired = alerts.find(item => item.id === 'derived-person-expired-qa-cedula')
+  assert.equal(alertMessage(expired), 'Persona QA: Cédula de identidad: vencido')
+  assert.equal(alertStatus(expired).label, 'No habilitado · vencido')
 })
 
 
