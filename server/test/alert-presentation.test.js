@@ -38,6 +38,14 @@ test('missing worker evidence has the same status as the worker profile without 
   ] }] }, { '11111111-1111-4111-8111-111111111111': 'forbidden' }).find(item => item.msg.includes('No verificable con tus permisos'))
   assert.equal(alertStatus(uncertain).label, 'Por verificar')
   assert.equal(alertStatus({ urgencia: 'critico', msg: 'Orden: falta contrato asociado' }).label, 'Requiere atención')
+  const optional = deriveOperationalAlerts({ trabajadores: [{ id: 'qa', nombre: 'Persona QA', workerItems: [
+    { id: 'opcional', type: 'documento', name: 'Antecedente opcional', estado: 'faltante' },
+  ] }] }).find(item => item.id === 'derived-person-missing-qa-opcional')
+  assert.equal(alertStatus(optional).label, 'Requiere atención')
+  const required = deriveOperationalAlerts({ trabajadores: [{ id: 'qa', nombre: 'Persona QA', workerItems: [
+    { id: 'afp', type: 'documento', name: 'Certificado AFP', estado: 'faltante' },
+  ] }] }).find(item => item.id === 'derived-person-missing-qa-afp')
+  assert.equal(alertStatus(required).label, 'No habilitado · faltante')
 })
 
 test('expired worker documents use gender-neutral punctuation in the message', () => {
