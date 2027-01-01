@@ -115,3 +115,13 @@ test('canonical imports retain archived records in the audit log for restoration
   assert.deepEqual(audit.old_value.records,[legacy]);
   assert.equal(audit.new_value.canonicalStore,'prospectos');
 });
+
+test('audit failure rolls back all opportunity collections and does not create an audit entry',async()=>{
+  await seed({prospectos:[current],oportunidades:[legacy],opportunities:[{id:'other',company:'Otro QA'}]});
+  const original=(await db.query('SELECT module_key,data,version FROM tenant_module_state ORDER BY module_key')).rows;
+  await db.exec("ALTER TABLE audit_log ADD CONSTRAINT qa_reject_import CHECK (action <> 'module.imported') NOT VALID");
+  await assert.rejects(invoke('/import/:type','post',{file:'tipo,empresa,etapa\nnuevo_cliente,Reemplazo QA,prospecto\n',mode:'replace',confirmReplace:'REEMPLAZAR'}),{code:'23514'});
+  assert.deepEqual(await stored(),{prospectos:[current],oportunidades:[legacy],opportunities:[{id:'other',company:'Otro QA'}]});
+  assert.deepEqual((await db.query('SELECT module_key,data,version FROM tenant_module_state ORDER BY module_key')).rows,original);
+  assert.equal((await db.query('SELECT * FROM audit_log')).rows.length,0);
+});

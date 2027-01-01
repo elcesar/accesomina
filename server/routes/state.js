@@ -325,7 +325,7 @@ stateRouter.put('/modules',editors,async(req,res,next)=>{
   const versionConflict = new Error('MODULE_VERSION_CONFLICT');
   let result;
   try { result=await withTenant(req.auth.tenantId,async client=>{
-    if (typeof req.auth.subscriptionManaged !== 'boolean') await lockSubscriptionTenant(client,req.auth.tenantId);
+    if (requestedKeys.includes('asignaciones') && typeof req.auth.subscriptionManaged !== 'boolean') await lockSubscriptionTenant(client,req.auth.tenantId);
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:requestedKeys});
     await ensureModules(client,req.auth.tenantId,req.auth.userId);
     const lockKeys=accreditation?[...new Set([...keys,'asignaciones','trabajadores','restricted'])]:keys;

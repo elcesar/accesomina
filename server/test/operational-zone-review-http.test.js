@@ -77,9 +77,9 @@ test('zone settings, roles, restore, audit and RLS in isolated HTTP QA', { skip:
       const res = await fetch(base + path,{method,headers,body:body instanceof FormData ? body : body ? JSON.stringify(body) : undefined});
       return {status:res.status,body:await res.json()};
     };
-    const backup = async (zone, account='a') => {
+    const backup = async (zone, account='a', extraSettings={}) => {
       const form = new FormData();
-      form.set('file',new Blob([JSON.stringify({format:'nexo-klar-backup',modules:{},settings:{catalogs:{operationalTimeZone:zone,operationalTimeZoneConfirmed:true}}})],{type:'application/json'}),'qa.json');
+      form.set('file',new Blob([JSON.stringify({format:'nexo-klar-backup',modules:{},settings:{...extraSettings,catalogs:{operationalTimeZone:zone,operationalTimeZoneConfirmed:true}}})],{type:'application/json'}),'qa.json');
       return call('/api/data-transfer/import/backup',{account,method:'POST',body:form});
     };
 
@@ -112,6 +112,16 @@ test('zone settings, roles, restore, audit and RLS in isolated HTTP QA', { skip:
     }
     assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_log WHERE tenant_id=$1 AND action='settings.restore_zone_preserved'",[a])).rows[0].n,2);
     assert.deepEqual((await call('/api/settings',{account:'b'})).body.operationalZone,{effective:'America/New_York',confirmed:false});
+
+    // A late audit failure must roll back the entire restored settings update.
+    result=await call('/api/settings',{method:'PUT',body:{branding:{displayName:'Antes QA'},catalogs:{operationalTimeZone:'Europe/Madrid'}}});
+    assert.equal(result.status,200);
+    await db.exec("ALTER TABLE audit_log ADD CONSTRAINT qa_reject_restore CHECK (action <> 'settings.restore_zone_preserved') NOT VALID");
+    assert.equal((await backup('America/Santiago','a',{branding:{displayName:'Después QA'}})).status,500);
+    result=await call('/api/settings');
+    assert.equal(result.body.settings.branding.displayName,'Antes QA');
+    assert.deepEqual(result.body.operationalZone,{effective:'Europe/Madrid',confirmed:true});
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM audit_log WHERE tenant_id=$1 AND action='settings.restore_zone_preserved'",[a])).rows[0].n,2);
 
     // Simulate an audit failure and verify the zone + confirmation roll back.
     await db.exec("ALTER TABLE audit_log ADD CONSTRAINT qa_reject_confirm CHECK (action <> 'settings.operational_zone_confirmed') NOT VALID");

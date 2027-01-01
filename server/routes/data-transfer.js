@@ -146,7 +146,7 @@ dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
   try{result=await withTenant(req.auth.tenantId,async client=>{
     // Follow the established write lock order: subscription/tenant first, then
     // tenant module state. This avoids deadlocks with ordinary state writes.
-    if (typeof req.auth.subscriptionManaged !== 'boolean') await lockSubscriptionTenant(client,req.auth.tenantId);
+    if ((type==='backup' || Object.hasOwn(importModules,'asignaciones')) && typeof req.auth.subscriptionManaged !== 'boolean') await lockSubscriptionTenant(client,req.auth.tenantId);
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:type==='backup'?undefined:Object.keys(importModules)});
     let zonePreserved=false;
     if (importSettings) {
