@@ -28,7 +28,7 @@ test('Alertas recalcula al cruzar medianoche sin recargar la página',async({pag
   await page.getByRole('button',{name:/Mostrar .*alertas de Persona QA/}).click()
   await expect(page.getByText('Persona QA: Certificado AFP vence hoy',{exact:true})).toBeVisible()
   await page.clock.runFor(31000)
-  await expect(page.getByText('Persona QA: Certificado AFP vencido',{exact:true})).toBeVisible()
+  await expect(page.getByText('Persona QA: Certificado AFP: vencido',{exact:true})).toBeVisible()
 })
 
 for (const [label, start, before, after] of [
