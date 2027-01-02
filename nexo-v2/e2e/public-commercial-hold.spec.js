@@ -8,6 +8,10 @@ for (const width of [375, 1440]) {
     await page.goto('/planes')
     if (PUBLIC_PLANS_APPROVED) {
       await expect(page).toHaveTitle('Nexo Klar · Planes y precios')
+      await expect(page.getByText('Nexo Klar / Planes y precios', { exact: true })).toBeVisible()
+      await expect(page.getByText('Semilla no cobra automáticamente: al terminar la prueba, el uso queda no habilitado hasta confirmar el pago. Tu información se conserva.', { exact: true })).toBeVisible()
+      await page.getByText('¿Qué pasa al terminar los seis meses de Semilla?', { exact: true }).click()
+      await expect(page.getByText('Si no hay pago confirmado, el uso queda no habilitado y tu información se conserva. Para continuar por 2 UF netas al mes más IVA, Nexo Klar confirma el pago y activa tu plan. No hay cobro automático.', { exact: true })).toBeVisible()
       await expect(page.getByRole('heading', { level: 1 })).toContainText('Ordena tu operación')
       await expect(page.locator('.nk-cp-plan')).toHaveCount(5)
       await expect(page.locator('.nk-cp-options input')).toHaveCount(5)
