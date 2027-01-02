@@ -25,6 +25,7 @@ export function alertStatus(item) {
   const cls = badgeClass(kind)
   const text = String(item.msg || item.mensaje || item.descripcion || '')
   if (urgency === 'vencido' || urgency === 'vencida') return { label: 'No habilitado · vencido', cls: 'nk-badge-error' }
+  if (item.requirementStatus === 'missing') return { label: 'No habilitado · faltante', cls: 'nk-badge-error' }
   const match = text.match(/vence\s+(?:en\s+(\d+)(?:d\b|\s+días?\b)|(hoy)\b)/i)
   if (match) {
     const days = match[2] ? 0 : Number(match[1])

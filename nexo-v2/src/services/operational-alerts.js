@@ -48,7 +48,7 @@ export function deriveOperationalAlerts(state, evidence = null) {
         const match = matches.find(item => hasRequiredEvidence(item)) || matches[0]
         if (!match || !hasRequiredEvidence(match)) {
           const detail = match ? ` (${documentEvidenceMessage(match)})` : ''
-          derived.push({ id: `derived-person-required-${person.id}-${requirement.name}`, tipo: requirement.type, urgencia: 'critico', trabId: person.id, msg: `${person.nombre}: falta ${requirement.name}${detail}`, derived: true })
+          derived.push({ id: `derived-person-required-${person.id}-${requirement.name}`, tipo: requirement.type, urgencia: 'critico', requirementStatus: 'missing', trabId: person.id, msg: `${person.nombre}: falta ${requirement.name}${detail}`, derived: true })
         }
         return
       }
@@ -62,7 +62,7 @@ export function deriveOperationalAlerts(state, evidence = null) {
         derived.push({ id: `derived-person-required-${person.id}-${requirement.name}`,tipo:requirement.type,urgencia:'revision',trabId:person.id,msg:`${person.nombre}: ${requirement.name}: ${uncertain.label}`,derived:true,advisory:true,blocksOperation:false })
       } else {
         const detail=structural.length?' (Archivo no disponible)':matches[0]?` (${documentEvidenceMessage(matches[0])})`:''
-        derived.push({ id:`derived-person-required-${person.id}-${requirement.name}`,tipo:requirement.type,urgencia:'critico',trabId:person.id,msg:`${person.nombre}: falta ${requirement.name}${detail}`,derived:true })
+        derived.push({ id:`derived-person-required-${person.id}-${requirement.name}`,tipo:requirement.type,urgencia:'critico',requirementStatus:'missing',trabId:person.id,msg:`${person.nombre}: falta ${requirement.name}${detail}`,derived:true })
       }
     })
 
@@ -71,8 +71,8 @@ export function deriveOperationalAlerts(state, evidence = null) {
       const rejected = normalize(item.estado) === 'rechazado'
       const missing = normalize(item.estado) === 'faltante'
       if (rejected) derived.push({ id: `derived-person-rejected-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'critico', trabId: person.id, msg: `${person.nombre}: ${item.name || 'antecedente'} rechazado`, derived: true })
-      if (missing) derived.push({ id: `derived-person-missing-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'critico', trabId: person.id, msg: `${person.nombre}: falta ${item.name || 'antecedente'}`, derived: true })
-      if (left !== null && left < 0) derived.push({ id: `derived-person-expired-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'vencido', trabId: person.id, msg: `${person.nombre}: ${item.name || 'antecedente'} vencido`, derived: true })
+      if (missing) derived.push({ id: `derived-person-missing-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'critico', ...(REQUIRED_WORKER_ITEMS.some(requirement => itemMatchesRequirement(item, requirement)) ? { requirementStatus: 'missing' } : {}), trabId: person.id, msg: `${person.nombre}: falta ${item.name || 'antecedente'}`, derived: true })
+      if (left !== null && left < 0) derived.push({ id: `derived-person-expired-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'vencido', trabId: person.id, msg: `${person.nombre}: ${item.name || 'antecedente'}: vencido`, derived: true })
       else if (left !== null && left <= 7) derived.push({ id: `derived-person-critical-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'critico', trabId: person.id, msg: left === 0 ? `${person.nombre}: ${item.name || 'antecedente'} vence hoy` : `${person.nombre}: ${item.name || 'antecedente'} vence en ${left}d`, derived: true })
       else if (left !== null && left <= 30) derived.push({ id: `derived-person-upcoming-${person.id}-${item.id || item.name}`, tipo: item.type || 'documento', urgencia: 'proximo', trabId: person.id, msg: `${person.nombre}: ${item.name || 'antecedente'} vence en ${left}d`, derived: true })
     })

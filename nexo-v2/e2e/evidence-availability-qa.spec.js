@@ -177,5 +177,5 @@ for (const width of [1440, 375]) test(`vencimiento hoy: ficha habilitada y alert
   await expect(requirement.getByText('No habilitado',{exact:true})).toBeVisible()
   await page.goto('/app/alertas')
   await page.getByRole('button',{name:/Mostrar .*alertas de Persona ficticia QA/}).click()
-  await expect(page.getByText('Persona ficticia QA: Certificado AFP vencido',{exact:true})).toBeVisible()
+  await expect(page.getByText('Persona ficticia QA: Certificado AFP: vencido',{exact:true})).toBeVisible()
 })
