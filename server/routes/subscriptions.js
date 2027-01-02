@@ -35,15 +35,25 @@ const customerOffer=offer=>!offer?offer:offer.code==='FREE'?{...offer,monthlyPri
  offer.pricingBasis==='UF'&&offer.priceVisibility==='PUBLISHED'?offer:
  {...offer,monthlyPrice:null,netPrice:null,monthlyPriceUfCents:null,postTrialPriceUfCents:null,priceVisibility:'QUOTE'};
 function customerRequest(request){
- if(!request||request.status==='EXECUTED'||!request.proposal)return request;
+ if(!request||request.status==='EXECUTED')return request;
+ const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>{
+  if(!value||typeof value!=='object'||Array.isArray(value))return [key,value];
+  const masked={...value};
+  for(const field of ['netAmount','scheduledNetAmount'])if(field in masked)masked[field]=null;
+  return [key,masked];
+ })):request.documents;
  const proposal=request.proposal;
- const documents=request.documents?Object.fromEntries(Object.entries(request.documents).map(([key,value])=>[key,value&&typeof value==='object'&&'netAmount' in value?{...value,netAmount:null}:value])):request.documents;
+ // Mask document amounts even for historical rows without a usable proposal.
+ if(!proposal)return {...request,documents};
  const showUf=proposal.pricingBasis==='UF'&&proposal.plan?.priceVisibility==='PUBLISHED'&&(proposal.packages||[]).every(p=>p.priceVisibility==='PUBLISHED');
  return {...request,documents,proposal:{...proposal,plan:customerOffer(proposal.plan),packages:(proposal.packages||[]).map(customerOffer),monthlyNetPrice:null,monthlyNetPriceUfCents:showUf?proposal.monthlyNetPriceUfCents:null}};
 }
 function customerAudit(page){
- const clean=value=>value&&typeof value==='object'?Object.fromEntries(Object.entries(value).filter(([key])=>!['monthlyPrice','monthlyPriceUfCents','postTrialPriceUfCents'].includes(key))):value;
- return {...page,events:(page.events||[]).map(event=>event.entityType==='subscription_catalog'?{...event,oldValue:clean(event.oldValue),newValue:clean(event.newValue)}:event)};
+ // The customer history never exposes internal commercial operator identifiers.
+ // Global subscription administrators retain the full values on /subscriptions/admin.
+ const clean=(value,catalog)=>value&&typeof value==='object'
+  ?Object.fromEntries(Object.entries(value).filter(([key])=>!['approvedBy','scheduledBy'].includes(key)&&(!catalog||!['monthlyPrice','monthlyPriceUfCents','postTrialPriceUfCents'].includes(key)))):value;
+ return {...page,events:(page.events||[]).map(event=>({...event,oldValue:clean(event.oldValue,event.entityType==='subscription_catalog'),newValue:clean(event.newValue,event.entityType==='subscription_catalog')}))};
 }
 // Company and operational users only need service status, not the agreement's
 // private reference or arbitrary historical metadata stored alongside it.
@@ -149,6 +159,14 @@ subscriptionRouter.get('/subscription/notifications',ownAdmin,wrap(async(req,res
 }));
 
 subscriptionRouter.use('/subscriptions/admin',requireSubscriptionAdmin,requireSubscriptionCapability('read'));
+// Only global decision makers can see the cross-company count. It is counted in
+// the database, independently of the paginated inbox, and contains no tenant data.
+subscriptionRouter.get('/subscriptions/admin/new-request-count',requireSubscriptionCapability('requests.review'),wrap(async(req,res)=>{
+ const count=await withSubscriptionAdmin(async client=>(await client.query(`SELECT
+  (SELECT count(*)::int FROM subscription_requests WHERE status='REQUESTED') +
+  (SELECT count(*)::int FROM subscription_commercial_requests WHERE status='NEW') AS count`)).rows[0].count);
+ res.set('Cache-Control','private, no-store');res.json({count});
+}));
 subscriptionRouter.get('/subscriptions/admin/catalog',wrap(async(req,res)=>res.json(await getSubscriptionCatalog(undefined,{admin:true}))));
 subscriptionRouter.post('/subscriptions/admin/catalog',requireSubscriptionCapability('catalog.manage'),wrap(async(req,res)=>{
  const common={code:z.string().max(40),versionId:id.optional(),action:z.enum(['draft','publish']),name:z.string().trim().min(1).max(100).optional(),monthlyPrice:z.number().int().min(0).max(1000000000).optional(),pricingBasis:z.enum(['CLP','UF']).optional(),monthlyPriceUfCents:z.number().int().min(1).max(100000000000).optional(),postTrialPriceUfCents:z.number().int().min(1).max(100000000000).optional(),taxRate:z.number().min(0).max(1).optional(),active:z.boolean().optional(),displayOrder:z.number().int().min(0).max(10000).optional(),priceVisibility:z.enum(['PUBLISHED','QUOTE']).optional()};
@@ -210,8 +228,9 @@ subscriptionRouter.patch('/subscriptions/admin/companies/:id/requests/:requestId
  const {result,pendingInvitation}=await withSubscriptionAdmin(async client=>{
   const result=await transitionSubscriptionRequest(client,{tenantId,requestId,userId:req.auth.userId,input});
   if(!result.tenantActivated)return {result,pendingInvitation:null};
-  const admin=(await client.query("SELECT t.company_name,t.rut,u.id,u.email,u.full_name FROM tenants t JOIN app_users u ON u.tenant_id=t.id WHERE t.id=$1 AND u.role='client_admin' AND u.active ORDER BY u.created_at LIMIT 1 FOR UPDATE",[tenantId])).rows[0];
-  if(!admin)return {result,pendingInvitation:null};
+  const administrators=(await client.query("SELECT t.company_name,t.rut,u.id,u.email,u.full_name FROM tenants t JOIN app_users u ON u.tenant_id=t.id WHERE t.id=$1 AND u.role='client_admin' AND u.active ORDER BY u.created_at FOR UPDATE",[tenantId])).rows;
+  const admin=administrators.find(user=>z.string().email().max(254).safeParse(user.email).success);
+  if(!admin)fail('SUBSCRIPTION_INITIAL_ADMIN_REQUIRED','La empresa necesita un administrador activo con correo válido antes de ejecutar la contratación inicial.',409);
   const invitation=await createUserInvitation(client,{tenantId,userId:admin.id,requestedBy:req.auth.userId});
   return {result,pendingInvitation:{admin,invitation}};
  },tenantId);

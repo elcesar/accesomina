@@ -73,6 +73,31 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   return contract;
  }
 
+ test('HTTP customer history hides commercial actor identifiers while global audit retains them and tenants stay isolated',async()=>{
+  const action='subscription.qa.actor-isolation';
+  const oldValue={approvedBy:QA_IDS.approver,scheduledBy:QA_IDS.super,status:'APPROVED'};
+  const newValue={approvedBy:QA_IDS.approver,scheduledBy:QA_IDS.super,status:'EXECUTED',reason:'Ejecución automática QA'};
+  for(const tenant of [QA_IDS.tenant,QA_IDS.legacy])await fixture.db.query("INSERT INTO audit_log(tenant_id,entity_type,entity_id,action,old_value,new_value) VALUES($1,'subscription',$1,$2,$3::jsonb,$4::jsonb)",[tenant,action,JSON.stringify(oldValue),JSON.stringify(newValue)]);
+  for(const path of ['/subscription','/subscription/audit']){
+   const result=await api(path);assert.equal(result.status,200);
+   const events=path.endsWith('/audit')?result.body.events:result.body.audit;
+   const event=events.find(row=>row.action===action);assert.ok(event);assert.equal(event.entityId,QA_IDS.tenant);
+   for(const value of [event.oldValue,event.newValue]){
+    assert.equal(Object.hasOwn(value,'approvedBy'),false);assert.equal(Object.hasOwn(value,'scheduledBy'),false);
+   }
+   assert.equal(event.newValue.status,'EXECUTED');assert.equal(event.newValue.reason,'Ejecución automática QA');
+   assert.equal(events.filter(row=>row.action===action).length,1);
+  }
+  assert.equal((await api(`/subscriptions/admin/companies/${QA_IDS.legacy}/audit`)).status,403);
+  for(const path of [`/subscriptions/admin/companies/${QA_IDS.tenant}`,`/subscriptions/admin/companies/${QA_IDS.tenant}/audit`]){
+   const result=await api(path,{account:'global'});assert.equal(result.status,200);
+   const events=path.endsWith('/audit')?result.body.events:result.body.audit;
+   const event=events.find(row=>row.action===action);assert.ok(event);assert.equal(event.entityId,QA_IDS.tenant);
+   for(const value of [event.oldValue,event.newValue]){assert.equal(value.approvedBy,QA_IDS.approver);assert.equal(value.scheduledBy,QA_IDS.super);}
+   assert.equal(events.filter(row=>row.action===action).length,1);
+  }
+  const legacy=await api('/subscription/audit',{account:'legacy'});assert.equal(legacy.status,200);const legacyEvents=legacy.body.events.filter(row=>row.action===action);assert.equal(legacyEvents.length,1);assert.equal(legacyEvents[0].entityId,QA_IDS.legacy);assert.equal(Object.hasOwn(legacyEvents[0].newValue,'approvedBy'),false);
+ });
  test('HTTP hides unapproved public plans while keeping private catalogue available',async()=>{
   const publicPlans=await api('/plans');assert.equal(publicPlans.status,404);assert.equal(publicPlans.body.error,'PUBLIC_PLANS_NOT_AVAILABLE');
   const publicRecommendation=await api('/plans/recommend',{method:'POST',body:{workers:850}});assert.equal(publicRecommendation.status,404);
@@ -219,7 +244,8 @@ if(process.env.SUBSCRIPTIONS_FIXTURE_SERVER!=='1'){
   const issuedAt=new Date(Date.now()-24*60*60*1000).toISOString().slice(0,10),acceptedAt=new Date(Date.now()-60*60*1000).toISOString();
   const docs={};
   for(const name of ['quote','purchaseOrder','invoice']){
-   const file=(await fixture.db.query("INSERT INTO file_objects(tenant_id,uploaded_by,entity_type,entity_id,original_name,content_type,byte_size,storage_provider,storage_key,sha256,malware_status) VALUES($1,$2,'subscription_document','http-initial','qa.pdf','application/pdf',5,'local',$3,'qa','clean') RETURNING id",[tenantId,created.body.user.id,`qa/http-initial/${tenantId}/${name}`])).rows[0];
+   const form=new FormData();form.append('file',new Blob([`%PDF-1.4 QA ${name}`],{type:'application/pdf'}),`qa-${name}.pdf`);form.append('entityType','subscription_document');form.append('entityId',created.body.initialPlan.request.id);
+   const response=await fetch(`${fixture.base}/api/subscriptions/admin/companies/${tenantId}/documents`,{method:'POST',headers:{'x-qa-account':'global'},body:form});assert.equal(response.status,201,`${name} debe cargarse en la empresa pendiente`);const file=await response.json();assert.equal(file.malware_status,'clean');
    docs[name]={number:`HTTP-${name}`,fileId:file.id,netAmount:1000,issuedAt,status:name==='quote'?'ACCEPTED':'ISSUED',responsible:'Aprobadora QA',observations:'Documento ficticio',...(name==='quote'?{acceptedAt}: {})};
   }
   const requestPath=`/subscriptions/admin/companies/${tenantId}/requests/${created.body.initialPlan.request.id}`;

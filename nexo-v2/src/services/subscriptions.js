@@ -92,11 +92,14 @@ export const requestKey = () => globalThis.crypto?.randomUUID?.() || `request-${
 export const isCompanyAdministrator = session => ['client_admin', 'domian_admin'].includes(session?.user?.role)
 export function errorMessage(error) {
   const messages = {
+    SUBSCRIPTION_NOT_DUE: 'Todavía no se cumple la fecha acordada. Revisa la fecha y hora efectivas de la solicitud.',
     SUBSCRIPTION_TRIAL_CONTINUITY_DATE: 'La continuidad pagada debe comenzar después de la gratuidad y nunca antes de la aprobación ni de la programación. Revisa la fecha efectiva.',
     SUBSCRIPTION_DOCUMENT_METADATA: 'Completa monto neto, fecha de emisión, estado y responsable del documento comercial.',
     SUBSCRIPTION_DOCUMENT_NOT_CURRENT: 'Los documentos en borrador o anulados no permiten activar la contratación.',
     SUBSCRIPTION_DOCUMENT_DATE: 'Revisa la fecha de emisión: debe ser anterior o igual a la aceptación y no estar en el futuro.',
     SUBSCRIPTION_DOCUMENT_UNAVAILABLE: 'El archivo comercial ya no está disponible en esta empresa. Adjunta el documento vigente.',
+    SUBSCRIPTION_DOCUMENT_PHYSICAL_UNAVAILABLE: 'No se puede encontrar o verificar un documento comercial. Contacta a soporte para revisarlo antes de continuar.',
+    SUBSCRIPTION_DOCUMENT_VERIFICATION_UNAVAILABLE: 'No fue posible verificar un documento comercial. Intenta nuevamente o contacta a soporte.',
     SUBSCRIPTION_DOCUMENTS_INVALID: 'Revisa los datos de cotización, orden de compra y factura.',
     SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_REQUIRED: 'Registra en la cotización aceptada el monto mensual neto del plan y sus bolsas. Si la solicitud antigua no admite cambios, cancélala y crea una nueva.',
     SUBSCRIPTION_QUOTE_MONTHLY_AMOUNT_MISMATCH: 'El monto mensual neto de la cotización no coincide con la propuesta. Revisa la oferta aprobada y crea una nueva solicitud.',

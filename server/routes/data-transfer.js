@@ -1,3 +1,5 @@
+import { operationalDay, normalizeOperationalTimeZone } from '../../shared/operational-date.js';
+import { assignmentWriteDay } from '../operational-write-day.js';
 import { Router } from 'express';
 import { enteringAccreditation } from '../accreditation-guard.js';
 import crypto from 'node:crypto';
@@ -16,7 +18,8 @@ import { assertModuleAccess, filterAccessibleModules } from '../module-access.js
 import { canonicalizeOpportunityState, OPPORTUNITY_COLLECTIONS, opportunityRows, opportunityFields } from '../../shared/opportunity-domain.js';
 import { lockSubscriptionForWrite } from '../subscription-access.js';
 import { csvExportShape, csvFormatVersion, csvDownloadName, clientReferenceExporter, normalizeCsvAliases, remapDiagnosticColumns } from '../transfer-schema.js';
-import { assertSubscriptionWorkerCapacity } from '../subscriptions.js';
+import { assertSubscriptionWorkerCapacity, lockSubscriptionTenant } from '../subscriptions.js';
+import { planOperationalZoneUpdate } from '../operational-zone-policy.js';
 import {
   canonicalWorkerAfp,
   canonicalWorkerCommune,
@@ -143,7 +146,15 @@ dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
   try{result=await withTenant(req.auth.tenantId,async client=>{
     // Follow the established write lock order: subscription/tenant first, then
     // tenant module state. This avoids deadlocks with ordinary state writes.
+    if ((type==='backup' || Object.hasOwn(importModules,'asignaciones')) && typeof req.auth.subscriptionManaged !== 'boolean') await lockSubscriptionTenant(client,req.auth.tenantId);
     const subscriptionTenant=await lockSubscriptionForWrite(client,req.auth,{modules:type==='backup'?undefined:Object.keys(importModules)});
+    let zonePreserved=false;
+    if (importSettings) {
+      const existing=(await client.query('SELECT catalogs FROM tenant_settings WHERE tenant_id=$1 FOR SHARE',[req.auth.tenantId])).rows[0];
+      const planned=planOperationalZoneUpdate({currentCatalogs:existing?.catalogs,incomingCatalogs:importSettings.catalogs,restore:true});
+      zonePreserved=planned.zonePreserved===true;
+      importSettings={...importSettings,catalogs:planned.catalogs};
+    }
     const rows=await moduleRows(client,req.auth.tenantId,true),state=aggregate(rows),before={};
     const legacyHelmetImportIds=new Set();
     if(type!=='backup'){
@@ -181,7 +192,10 @@ dataTransferRouter.post('/import/:type',upload.single('file'),async(req,res)=>{
       before[key]=state[key];
       next[key]=mode==='append'&&Array.isArray(value)&&!OPPORTUNITY_COLLECTIONS.includes(key)?[...(state[key]||[]),...value]:value;
     }
-const clean = validateTenantState(next, { previousState: state, legacyHelmetImportIds: legacyHelmetImportIds.size ? legacyHelmetImportIds : null });
+const today = Object.hasOwn(importModules, 'asignaciones')
+  ? await assignmentWriteDay(client, req.auth.tenantId, { importedSettings: importSettings || null })
+  : operationalDay(new Date(), normalizeOperationalTimeZone(req.auth.operationalTimeZone));
+const clean = validateTenantState(next, { previousState: state, legacyHelmetImportIds: legacyHelmetImportIds.size ? legacyHelmetImportIds : null, today });
 if (Object.hasOwn(importModules,'asignaciones') && enteringAccreditation(state.asignaciones,clean.asignaciones).length) throw Object.assign(new Error('El respaldo contiene nuevas acreditaciones. Revísalas y envíalas desde Gestión de trabajadores después de restaurar.'), {status:409,code:'ACCREDITATION_IMPORT_REQUIRES_REVIEW'});
 if(subscriptionTenant && Object.hasOwn(importModules,'trabajadores'))await assertSubscriptionWorkerCapacity(client,req.auth.tenantId,state.trabajadores,clean.trabajadores);
 
@@ -215,7 +229,8 @@ if (Object.hasOwn(importModules, 'trabajadores')) {
       VALUES($1,$2,$3,$4,$5,$6)
       ON CONFLICT(tenant_id) DO UPDATE SET branding=$2,modules=$3,alerts=$4,catalogs=$5,updated_by=$6,updated_at=now()`,
       [req.auth.tenantId,importSettings.branding||{},importSettings.modules||{},importSettings.alerts||{},importSettings.catalogs||{},req.auth.userId]);
-    return{modules:Object.keys(importModules),rows:rowCount,imported:rowCount,mode};
+    if(zonePreserved)await appendAudit(client,{tenantId:req.auth.tenantId,userId:req.auth.userId,entityType:'tenant_settings',action:'settings.restore_zone_preserved',newValue:{reason:'backup_zone_differs_or_invalid'}});
+    return{modules:Object.keys(importModules),rows:rowCount,imported:rowCount,mode,zonePreserved};
   });}catch(error){
     if(error?.code==='SUBSCRIPTION_WORKER_LIMIT')return res.status(error.status||409).json({
       error:error.code,message:error.message,persisted:false,...(error.details||{})
