@@ -5,6 +5,7 @@ import { scheduleSubscriptionNotifications } from './subscription-notifications.
 import { isUfPrice, sumUfPrices, isTrialOffer, isTrialContract, assertManualClpQuote, trialContinuityStartAllowed, isTrialPaidRenewal } from './subscription-money.js';
 import { publicCatalogReady } from './subscription-readiness.js';
 import { hasSubscriptionDocumentLink, historicalDocumentFileId } from './subscription-document-links.js';
+import { subscriptionDocumentFileName } from './subscription-document-filename.js';
 import { verifySubscriptionDocumentPhysical } from './subscription-document-physical.js';
 
 export const SUBSCRIPTION_PLAN_CODES = ['FREE','LA_UNION','PURRANQUE','FRUTILLAR','PUERTO_OCTAY'];
@@ -460,13 +461,16 @@ function normalizedDocuments(input={},existing={}) {
   if(name==='quote'&&d.acceptedAt&&!validDate(d.acceptedAt))fail('SUBSCRIPTION_ACCEPTANCE_REQUIRED','Revisa la fecha de aceptación de la cotización.',400);
   if(name==='quote'&&d.validUntil&&!validDate(d.validUntil))fail('SUBSCRIPTION_QUOTE_EXPIRY','Revisa la vigencia de la cotización.',400);
   const previous=existing[name],legacy=previous&&previous.number===number&&previous.fileId===fileId&&previous.netAmount===undefined;
+  // Preserve the name selected for this document across reloads. It is a
+  // display label only; the file reference and authorization stay unchanged.
+  const fileName=subscriptionDocumentFileName(d.fileName===undefined&&previous?.fileId===fileId?previous.fileName:d.fileName);
   const metadataPresent=['netAmount','issuedAt','status','responsible','observations'].some(key=>d[key]!==undefined);
   let metadata={};
   if(!legacy||metadataPresent){
    if(typeof d.netAmount!=='number'||!integer(d.netAmount,0,1000000000000)||!documentDate(d.issuedAt)||!DOCUMENT_STATUSES.includes(d.status)||typeof d.responsible!=='string'||text(d.responsible).length<2||text(d.responsible).length>160||d.observations!==undefined&&(typeof d.observations!=='string'||text(d.observations).length>2000))fail('SUBSCRIPTION_DOCUMENT_METADATA','Completa monto neto CLP, fecha de emisión, estado y responsable válidos del documento comercial.',400);
    metadata={netAmount:Number(d.netAmount),issuedAt:d.issuedAt,status:d.status,responsible:text(d.responsible),observations:text(d.observations)};
   }
-  return [name,{...(legacy?previous:{}),number,fileId,url:`/api/files/${fileId}`,...metadata,...(name==='quote'&&d.acceptedAt?{acceptedAt:iso(d.acceptedAt)}:{}),...(name==='quote'&&d.validUntil?{validUntil:iso(d.validUntil)}:{})}];
+  return [name,{...(legacy?previous:{}),number,fileId,url:`/api/files/${fileId}`,...(fileName?{fileName}:{}),...metadata,...(name==='quote'&&d.acceptedAt?{acceptedAt:iso(d.acceptedAt)}:{}),...(name==='quote'&&d.validUntil?{validUntil:iso(d.validUntil)}:{})}];
  }));
 }
 async function requireDocumentLinks(client,tenantId,requestId,documents) {

@@ -443,6 +443,46 @@ test('administración publica versión sin reescribir contrato y valida document
   expect(state.summary.requests[0].status).toBe('SCHEDULED')
 })
 
+test('documentos comerciales coincidentes se advierten, conservan nombre y permiten guardar', async ({ page }) => {
+  const summary = fixtureSummary({ code: 'PURRANQUE', used: 45 })
+  summary.requests = [{ id: 'request-qa', tenantId: 'company-qa', type: 'DOWNGRADE', planCode: 'LA_UNION', status: 'APPROVED', reason: 'Ajustar dotación QA', documents: {}, proposal: { monthlyNetPrice: 1000, currency: 'CLP' } }]
+  const state = await fixture(page, { role: 'domian_admin', summary })
+  let uploads = 0
+  await page.route('**/api/subscriptions/admin/companies/company-qa/documents', async route => {
+    uploads++
+    await route.fulfill({ status: uploads === 2 ? 200 : 201, json: { id: uploads <= 2 ? 'same-file' : 'new-file', original_name: 'orden QA.pdf', deduplicated: uploads === 2 } })
+  })
+  await page.goto('/app/administracion-planes?empresa=company-qa')
+  await page.getByLabel('Acción autorizada').selectOption('documents')
+  for (const kind of ['purchaseOrder', 'invoice']) {
+    await page.locator(`#request-request-qa-${kind}-number`).fill(`${kind}-QA`)
+    await page.locator(`#request-request-qa-${kind}-netAmount`).fill('1000')
+    await page.locator(`#request-request-qa-${kind}-issuedAt`).fill('2026-11-05')
+    await page.locator(`#request-request-qa-${kind}-status`).selectOption('ISSUED')
+    await page.locator(`#request-request-qa-${kind}-responsible`).fill('Responsable QA')
+    await page.locator(`#request-request-qa-${kind}-file`).setInputFiles({ name: kind === 'invoice' ? 'factura QA.pdf' : 'orden QA.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF QA idéntico') })
+    await expect.poll(() => uploads).toBe(kind === 'invoice' ? 2 : 1)
+  }
+  const input = page.locator('#request-request-qa-invoice-file')
+  const warning = page.locator('#request-request-qa-invoice-duplicate')
+  await expect(warning).toContainText('mismo contenido que la orden de compra')
+  await expect(warning).toHaveAttribute('role', 'status')
+  await expect(input).toHaveAttribute('aria-describedby', /request-request-qa-invoice-duplicate/)
+  await expect(page.getByRole('link', { name: 'Ver factura QA.pdf' })).toBeVisible()
+  await page.locator('#request-request-qa-reason').fill('Revisión de documentos QA')
+  const save = page.getByRole('button', { name: 'Guardar documentación', exact: true })
+  await expect(save).toBeEnabled()
+  await save.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Guardar documentación', exact: true }).click()
+  await expect.poll(() => state.summary.requests[0].documents.invoice?.fileName).toBe('factura QA.pdf')
+  await page.reload()
+  await expect(page.locator('#request-request-qa-invoice-duplicate')).toContainText('mismo contenido')
+  await expect(page.getByRole('link', { name: 'Ver factura QA.pdf' })).toBeVisible()
+  await page.locator('#request-request-qa-invoice-file').setInputFiles({ name: 'factura distinta QA.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF QA distinto') })
+  await expect(page.locator('#request-request-qa-invoice-duplicate')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Ver factura distinta QA.pdf' })).toBeVisible()
+})
+
 test('contrataciones independientes se guardan con referencia y auditoría requerida', async ({ page }) => {
   const state = await fixture(page, { role: 'domian_admin' })
   await page.goto('/app/administracion-planes?empresa=company-qa')

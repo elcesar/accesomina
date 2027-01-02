@@ -173,6 +173,28 @@ test('new commercial documents require complete metadata and accepted current ev
  const valid=await transition(row.id,'schedule',{effectiveAt:new Date().toISOString(),documents:docs});assert.equal(valid.status,200,JSON.stringify(valid.body));assert.equal(valid.body.documents.invoice.netAmount,1000);assert.equal((await transition(row.id,'execute')).status,200);
 });
 
+test('commercial documents retain each selected name when identical content is reused',async()=>{
+ const row=await request(),docs=await documents(row.id);await approve(row);
+ docs.purchaseOrder.fileName='orden QA.pdf';
+ docs.invoice.fileId=docs.purchaseOrder.fileId;docs.invoice.fileName='factura QA.pdf';
+ let saved=await transition(row.id,'documents',{documents:docs});
+ assert.equal(saved.status,200,JSON.stringify(saved.body));
+ assert.equal(saved.body.documents.purchaseOrder.fileId,saved.body.documents.invoice.fileId);
+ assert.equal(saved.body.documents.purchaseOrder.fileName,'orden QA.pdf');
+ assert.equal(saved.body.documents.invoice.fileName,'factura QA.pdf');
+ const {fileName:omitted,...invoiceWithoutName}=docs.invoice;
+ saved=await transition(row.id,'documents',{documents:{...docs,invoice:invoiceWithoutName}});
+ assert.equal(saved.status,200,JSON.stringify(saved.body));
+ assert.equal(saved.body.documents.invoice.fileName,'factura QA.pdf');
+ const invalid=await transition(row.id,'documents',{documents:{...docs,invoice:{...docs.invoice,fileName:'../factura.pdf'}}});
+ assert.equal(invalid.status,400);
+ const other=await createSubscriptionFixtureFile(fixture.db,{tenantId:QA_IDS.legacy,userId:QA_IDS.legacyAdmin});
+ await fixture.db.query('INSERT INTO subscription_document_links(tenant_id,request_id,file_id,linked_by) VALUES($1,$2,$3,$4)',[QA_IDS.legacy,row.id,other.id,QA_IDS.super]);
+ saved=await transition(row.id,'documents',{documents:{...docs,invoice:{...invoiceWithoutName,fileId:other.id}}});
+ assert.equal(saved.status,200,JSON.stringify(saved.body));
+ assert.equal(saved.body.documents.invoice.fileName,undefined);
+});
+
 test('legacy quotes without an explicit monthly amount require completion; grace periods remain unchanged',async()=>{
  const row=await request(),docs=await documents(row.id),legacy=Object.fromEntries(Object.entries(docs).map(([name,d])=>[name,{number:d.number,fileId:d.fileId,...(name==='quote'?{acceptedAt:d.acceptedAt}:{})}]));
  await fixture.db.query('UPDATE subscription_requests SET documents=$2::jsonb WHERE id=$1',[row.id,JSON.stringify(legacy)]);
